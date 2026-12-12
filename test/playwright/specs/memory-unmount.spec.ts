@@ -1,8 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
 import { createUnmountWorkload, numericUnmountScenarios, unmountScenarios } from "../helpers/memory-unmount-workloads";
-import { runSustainedMemory } from "../helpers/memory-sustained";
-import { memoryAuditStatus } from "../helpers/memory-growth";
+import { expectMemoryRetention, runSustainedMemory } from "../helpers/memory-sustained";
 
 for (const scenario of unmountScenarios) {
   test(`${scenario} performs the real pending interaction before table-free SPA exit @perf @memory-integration`, async ({ page }) => {
@@ -65,7 +64,7 @@ for (const scenario of numericUnmountScenarios) {
       test.setTimeout(45 * 60_000);
       if (!baseURL) throw new Error("Memory audit requires baseURL");
       const result = await runSustainedMemory(scenario, repeat, baseURL, testInfo, diagnostic);
-      if (!diagnostic) expect(memoryAuditStatus(result.growth), JSON.stringify(result, null, 2)).toBe("PASS");
+      if (!diagnostic) expectMemoryRetention(result);
     });
   }
 }

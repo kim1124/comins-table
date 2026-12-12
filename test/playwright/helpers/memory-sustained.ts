@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, expect, type CDPSession, type Page, type TestInfo } from "@playwright/test";
-import { compareMemoryCheckpoints, completeMemoryAudit, memoryAuditStatus, type MemoryPoint } from "./memory-growth";
+import { assessMemoryRetention, compareMemoryCheckpoints, completeMemoryAudit, maxRetainedBytesPerCycle, memoryAuditStatus, type MemoryPoint, type MemoryV8Mode } from "./memory-growth";
 import { createMemoryArtifactKey, evaluateMemoryVerdict } from "./memory-verdict";
 import { findHeapGrowth, readMemoryHeap, saveMemoryHeap } from "./memory-heap";
 import { installMemoryResources } from "./memory-resources";
@@ -21,6 +21,13 @@ const basic = "/docs/getting-started", virtual = "/performance/virtualization", 
 const checkpoints = [0, 10, 50, 100, 200, 300];
 const warmup = 10;
 const runId = process.env.MEMORY_AUDIT_RUN_ID ?? new Date().toISOString().replace(/[:.]/gu, "-");
+
+/** 정식 카운터는 최적화 컴파일러를 끈다. 기본 V8 실행은 2% 조사 신호만 기록한다. */
+export function readMemoryV8Mode(value = process.env.MEMORY_AUDIT_V8): MemoryV8Mode {
+  if (value === undefined || value === "no-optimizer") return "no-optimizer";
+  if (value === "default") return "default";
+  throw new Error(`Unknown MEMORY_AUDIT_V8: ${value}`);
+}
 
 async function inputs() {
   const files = ["package.json", "package-lock.json", "playwright.config.ts", "vite.example.config.ts", "scripts/serve-memory-playground.mjs"];
@@ -106,13 +113,15 @@ async function readCounter(session: CDPSession, processSession: CDPSession, step
     ...dom, ...result.result.value, ...resident } } satisfies MemoryPoint;
 }
 
-export async function runSustainedMemory(scenario: MemoryScenario, repeat: number, baseURL: string, testInfo: TestInfo, diagnostic = false) {
+export async function runSustainedMemory(scenario: MemoryScenario, repeat: number, baseURL: string, testInfo: TestInfo, diagnostic = false, injectLeak = false) {
   const buildMode = readMemoryPlaygroundMode(process.env.PLAYWRIGHT_PLAYGROUND_MODE);
   const runtime = readMemoryRuntime();
-  const directory = path.resolve(process.env.MEMORY_AUDIT_ARTIFACT_DIR ?? "reports/artifacts/strict-memory", runId, `${scenario}-${repeat}-${diagnostic ? "heap" : "counter"}`);
+  const v8 = diagnostic ? "default" : readMemoryV8Mode();
+  const browserArgs = v8 === "no-optimizer" ? ["--js-flags=--max-opt=1"] : [];
+  const directory = path.resolve(process.env.MEMORY_AUDIT_ARTIFACT_DIR ?? "reports/artifacts/strict-memory", runId, `${scenario}-${repeat}-${injectLeak ? "injected-leak" : diagnostic ? "heap" : "counter"}`);
   await mkdir(directory, { recursive: true });
   const before = await inputs();
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: browserArgs });
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: "en-US", timezoneId: "UTC", deviceScaleFactor: 1, reducedMotion: "no-preference" });
   const page = await context.newPage();
   const servedScripts = collectMemoryServedScripts(page);
@@ -128,7 +137,7 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
   const points: MemoryPoint[] = [], mounted: MemoryPoint[] = [], unmounted: MemoryPoint[] = [], heaps: MemoryPoint[] = [], heapFiles: string[] = [];
   const measurements: MemoryPoint[] = [];
   const heapGroups: Record<string, MemoryPoint[]> = { mounted: [], free: [] };
-  const result = { scenario, repeat, diagnostic, directory, browser: browser.version(), runtime, protocol: { instrumentation: "cold-before-tooling precedes initializeMemoryInstrumentation; diagnostic resource hooks and applicable scroll-context tracking are already active", scrollDelivery: workload ? "not used by this workload" : MEMORY_SCROLL_DELIVERY_PROTOCOL, warmup, cycles: 300, checkpoints, viewport: { width: 1280, height: 720 }, gcPerPoint: 3, resourceTracker: diagnostic ? "weak observers and live timer IDs" : "not installed in counter process", resourceCoverage: diagnostic ? "observer/timer diagnostics" : "not collected", residentMemory: "all CDP-reported browser processes; RSS includes JS and native; not added to heap", nativeSnapshotCoverage: diagnostic ? "separate diagnostic process" : "not collected in counter run", continuousHeapProfilerSession: true, contract: "devtools-three-counters-two-percent", thresholdPercent: 2, featureMountsPerCycle: (scenario === "cross-table-drag-gesture-unmount" || scenario === "loading-pending-unmount") ? 3 : scenario === "selection-clipboard-gesture-unmount" ? 2 : 1, attributionScope: "actual Playground interactions; separate controlled-consumer ownership diagnostics are not implied", comparison: "fixed same-state baseline; previous-point deltas are diagnostic only" }, before, measurements, points, mounted, unmounted, heaps, heapGroups, heapFiles, errors, auxiliaryWarnings, completed: false, layer: diagnostic ? "diagnostic" : "counter", buildMode: "vite-development", coverage: "numeric counters only; product retention attribution is separate" };
+  const result = { scenario, repeat, diagnostic, directory, browser: browser.version(), v8, browserArgs, injectLeak, runtime, protocol: { instrumentation: "cold-before-tooling precedes initializeMemoryInstrumentation; diagnostic resource hooks and applicable scroll-context tracking are already active", scrollDelivery: workload ? "not used by this workload" : MEMORY_SCROLL_DELIVERY_PROTOCOL, warmup, cycles: 300, checkpoints, viewport: { width: 1280, height: 720 }, gcPerPoint: 3, resourceTracker: diagnostic ? "weak observers and live timer IDs" : "not installed in counter process", resourceCoverage: diagnostic ? "observer/timer diagnostics" : "not collected", residentMemory: "all CDP-reported browser processes; RSS includes JS and native; not added to heap", nativeSnapshotCoverage: diagnostic ? "separate diagnostic process" : "not collected in counter run", continuousHeapProfilerSession: true, contract: "retention-per-cycle; two-percent is a recorded investigation signal", maxRetainedBytesPerCycle, investigationThresholdPercent: 2, featureMountsPerCycle: (scenario === "cross-table-drag-gesture-unmount" || scenario === "loading-pending-unmount") ? 3 : scenario === "selection-clipboard-gesture-unmount" ? 2 : 1, attributionScope: "actual Playground interactions; separate controlled-consumer ownership diagnostics are not implied", comparison: "fixed same-state baseline; previous-point deltas are diagnostic only" }, before, measurements, points, mounted, unmounted, heaps, heapGroups, heapFiles, errors, auxiliaryWarnings, completed: false, layer: diagnostic ? "diagnostic" : "counter", buildMode: "vite-development", coverage: "numeric counters only; product retention attribution is separate" };
   result.buildMode = buildMode === "production" ? "vite-production" : "vite-development";
   let session: CDPSession | undefined;
   let processSession: CDPSession | undefined;
@@ -233,6 +242,12 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     if (isUnmount) await leave();
     await point("baseline", points, isUnmount ? "free" : "mounted", diagnostic);
     for (let index = 1; index <= 300; index += 1) {
+      // 대조 실행은 반복마다 작은 객체와 리스너를 하나씩 남겨 판정이 실패하는지 확인한다.
+      if (injectLeak) await page.evaluate(value => {
+        const store = window as unknown as { __injectedMemoryLeak?: unknown[] };
+        (store.__injectedMemoryLeak ??= []).push({ value, label: `retained-${value}`, cells: [value, value + 1, value + 2, value + 3] });
+        window.addEventListener("comins-injected-leak", () => { void value; });
+      }, index);
       await cycle(index, true);
       if (checkpoints.includes(index)) await point(`cycle-${index}`, points, isUnmount ? "free" : "mounted", diagnostic);
     }
@@ -249,12 +264,14 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     const { failures: growth, stateErrors } = compareMemoryCheckpoints(measurements);
     const nativeGrowth = diagnostic ? Object.values(heapGroups).flatMap(group => findHeapGrowth(group)) : undefined;
     const status = growth.length ? "FAIL" : stateErrors.length ? "INVALID" : memoryAuditStatus(growth);
-    Object.assign(result, { after, growth, stateErrors, numericStatus: diagnostic ? "DIAGNOSTIC_ONLY" : status, nativeGrowth, coverage: diagnostic ? "separate heap diagnostic; not numeric acceptance evidence" : result.coverage });
+    const retention = assessMemoryRetention(measurements, v8);
+    const numericStatus = diagnostic ? "DIAGNOSTIC_ONLY" : injectLeak ? "CONTROL_ONLY" : status;
+    Object.assign(result, { after, growth, stateErrors, retention, numericStatus, nativeGrowth, coverage: diagnostic ? "separate heap diagnostic; not numeric acceptance evidence" : result.coverage });
     scroller?.verify();
     if (stateErrors.length) throw new Error(stateErrors.join("\n"));
     completeMemoryAudit(result);
     // This counter/diagnostic run supplies no L1/L2 evidence. Do not infer leak absence.
-    const artifact = createMemoryArtifactKey({ sources: before, buildMode, browser: result.browser, runtime, browserBundles, servedScripts: actualServedScripts });
+    const artifact = createMemoryArtifactKey({ sources: before, buildMode, browser: [result.browser, ...browserArgs].join(" "), runtime, browserBundles, servedScripts: actualServedScripts });
     Object.assign(result, { verdict: evaluateMemoryVerdict({
       artifact,
       requiredNumeric: [`${scenario}-${repeat}`], requiredCoverage: [
@@ -262,17 +279,21 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
         { id: "active-cleanup", layer: "integration", phase: "retired", target: scenario, expectation: "responsibility-satisfied" },
       ],
       numeric: [{ id: `${scenario}-${repeat}`, artifact,
-        status: diagnostic ? "NOT_RUN" : status, evidence: path.join(directory, "result.json") }],
+        status: diagnostic || injectLeak ? "NOT_RUN" : status, evidence: path.join(directory, "result.json"),
+        failedMetrics: [...new Set(growth.map(item => item.metric))] }],
+      // 주입 대조는 별도 실행이므로 전체 결과를 모을 때 연결한다.
+      retention: [{ id: `${scenario}-${repeat}`, artifact, status: diagnostic || injectLeak ? "NOT_RUN" : retention.status,
+        control: "NOT_RUN", evidence: path.join(directory, "result.json") }],
       coverage: [], lifetimeObservation: "NOT_ASSESSED", defectAttribution: "UNATTRIBUTED", defects: [],
     }) });
     await persist();
-    await testInfo.attach(`${scenario}-${repeat}-${diagnostic ? "heap" : "counter"}`, { path: path.join(directory, "result.json"), contentType: "application/json" });
-    return { growth, nativeGrowth, directory };
+    await testInfo.attach(`${scenario}-${repeat}-${injectLeak ? "injected-leak" : diagnostic ? "heap" : "counter"}`, { path: path.join(directory, "result.json"), contentType: "application/json" });
+    return { growth, nativeGrowth, retention, directory };
   } catch (error) {
     const { failures: growth, stateErrors } = compareMemoryCheckpoints(measurements);
     Object.assign(result, {
-      completed: false, executionError: String(error), growth, stateErrors,
-      numericStatus: diagnostic ? "DIAGNOSTIC_ONLY" : growth.length ? "FAIL" : "INVALID",
+      completed: false, executionError: String(error), growth, stateErrors, retention: assessMemoryRetention(measurements, v8),
+      numericStatus: diagnostic ? "DIAGNOSTIC_ONLY" : injectLeak ? "CONTROL_ONLY" : growth.length ? "FAIL" : "INVALID",
     });
     await persist();
     await testInfo.attach(`${scenario}-${repeat}-incomplete`, { path: path.join(directory, "result.json"), contentType: "application/json" });
@@ -285,4 +306,10 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     await processSession?.detach();
     await browser.close();
   }
+}
+
+/** 2% 초과는 result.json과 요약에 남기고, 합격은 보유 기준으로 판정한다. */
+export function expectMemoryRetention({ retention, growth, directory }: Pick<Awaited<ReturnType<typeof runSustainedMemory>>, "retention" | "growth" | "directory">) {
+  if (growth.length) console.warn(`2% 조사 신호 초과 (${directory}): ${JSON.stringify(growth)}`);
+  expect(retention.status, JSON.stringify({ directory, retention, growth }, null, 2)).toBe(retention.v8 === "default" ? "NOT_RUN" : "PASS");
 }

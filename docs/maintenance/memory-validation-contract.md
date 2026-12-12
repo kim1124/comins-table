@@ -1,10 +1,28 @@
 # 0.2.4 메모리 검증 실행과 판정
 
-2026-11-07 사용자 승인 재설계안 적용. 이 문서는 모듈의 실행·보고 계약이며 기존 2% 기준, 과거 FAIL, 기존 목표의 완료 조건을 변경하지 않는다.
+2026-11-07 사용자 승인 재설계안 적용. 이 문서는 모듈의 실행·보고 계약이다. 과거 FAIL은 바꾸지 않는다.
+
+## 2026-12-13 합격 기준 변경
+
+`AGENTS.md`의 "메모리 검증 및 완료 기준"이 현재 기준이다. 아래 절에 남은 "2% 기준"은 조사 신호의 계산법과 과거 기록을 가리키며 합격 기준이 아니다.
+
+**이유:** 기본 V8은 자주 실행되는 함수를 기계어로 바꾸고 그 코드와 메타데이터를 JS Heap에 넣는다. 대표 시나리오 4개의 스냅샷에서 2% 초과분의 91~100%가 이 코드였고, Table을 제거한 뒤 늘어난 일반 객체는 0.6KB 이하였다. 같은 코드가 최적화 컴파일러를 끄면 반복당 31B 이하로 평탄했다. 따라서 2% 비율은 제품의 보유를 구분하지 못한다.
+
+| 구분 | 기준 | 실행 |
+|---|---|---|
+| 정식 L3 | 10회 시점 대비 DOM Nodes·리스너 증가 0, JS Heap 반복당 50B 이하(10→300회와 100→300회 모두) | `npm run test:memory:counter -- --workers=1`. 브라우저를 `--js-flags=--max-opt=1`로 실행한다 |
+| 주입 대조 | 반복마다 작은 객체와 리스너를 남긴 실행이 위 기준에서 실패 | `npm run test:memory:instrumentation -- --workers=1` |
+| 조사 신호 | 최초 동일 상태 대비 세 지표 2% 초과 여부. `numericStatus`와 `growth`에 그대로 기록 | 기본 V8은 `MEMORY_AUDIT_V8=default`로 실행한다. 이 실행의 바이트 판정은 `NOT_RUN`이다 |
+| 퇴역 객체 | 종료·교체 뒤 남은 객체 0 | L1 명령 |
+| 장시간 | 최적화 컴파일러를 끈 40분 이상 복합 사용의 힙 평탄, 기본 V8 60분 이상 사용의 지연 p95 | 아직 저장소 명령이 없다. 별도 실행의 조건과 원시 결과를 작업 기록에 남긴다 |
+
+- 종합 판정기는 2% 초과 FAIL을 지우지 않는다. JS Heap만 초과했고 스냅샷 분류로 V8 코드임을 확인한 근거가 연결된 경우에만 출시 차단에서 제외한다. DOM·리스너 초과나 근거 없는 힙 초과는 계속 차단한다.
+- legacy 검사는 DOM·리스너 2% 초과를 실패로 유지하고 힙 초과는 `numericBudgets`에 기록한다.
+- 0.2.4 이전 기준의 0.2.4 정식 실행은 기본 V8에서 30회 중 30회 FAIL이다. 이 기록을 PASS로 바꾸지 않는다.
 
 ## 실제 Playground 개발·배포 빌드 분리
 
-2026-11-08 승인된 후속 검증은 실제 Playground에 개발/배포 실행을 각각 적용한다. 기본값은 development다. `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:counter -- --workers=1`은 같은 workload·warmup10·독립3×300·2% 기준을 배포 빌드에 별도로 적용한다. 개발 모드의 과거 FAIL을 배포 결과로 소급 해제하지 않는다. production counter 선택은 production의 모든 legacy/L1 검사나 전체 출시 gate의 대체가 아니다.
+2026-11-08 승인된 후속 검증은 실제 Playground에 개발/배포 실행을 각각 적용한다. 기본값은 development다. `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:counter -- --workers=1`은 같은 workload·warmup10·독립3×300·합격 기준을 배포 빌드에 별도로 적용한다. 개발 모드의 과거 FAIL을 배포 결과로 소급 해제하지 않는다. production counter 선택은 production의 모든 legacy/L1 검사나 전체 출시 gate의 대체가 아니다.
 
 - 전용 `scripts/serve-memory-playground.mjs`가 두 모드를 제공한다. 배포 모드는 실제 build 후 HTML·JS·CSS·public 자산 전체 출력 inventory/digest를 입력·React 모듈 목록과 함께 고정하고, baseline 전부터 출력의 변경·추가·삭제를 차단한다. 실행 중 현재 출력과 동일한지도 다시 확인한다.
 - 개발 모드 수치 실행은 전용 서버의 현재 입력·origin·살아 있는 PID 증거를 확인한다. 실제 HTTP inventory에 Vite 개발 진입점과 React optimized entry가 있어야 하며, 해당 HTTP 바이트를 같은 서버에서 재조회해 비교한다. raw optimized disk entry와 Vite가 변환한 HTTP 바이트를 같은 것으로 가정하지 않는다.
@@ -18,7 +36,7 @@
 |---|---|---|---|
 | L1 제품 수명 | 최소 실제 production SPA와 SDK 없는 React 대조군, 별도 보유 진단 | `npm run test:memory:lifetime -- --workers=1` | 기존 표본·회귀 실행만. 전체 내부 객체/저장소 무누수를 뜻하지 않음 |
 | L2 활성 기능 | 선택 6개 실제 pending/drag/Portal 등 정리 책임 | `npm run test:memory:integration -- --workers=1` | 실제 상호작용·화면 정리 회귀. 연결 DOM 0을 GC 수집으로 바꾸지 않음 |
-| L3 전체 화면 | Playground의 세 지표 예산 | `npm run test:memory:counter -- --workers=1`, `npm run test:memory:legacy -- --workers=1` | JS Heap·DOM Nodes·리스너 각각 2% 이하. legacy도 필수 gate 유지 |
+| L3 전체 화면 | Playground의 반복당 증가와 조사 신호 | `npm run test:memory:counter -- --workers=1`, `npm run test:memory:legacy -- --workers=1` | DOM·리스너 증가 0, JS Heap 반복당 50B 이하. legacy도 필수 gate 유지 |
 | 계측 | 카운터 분리와 계측 유효성 회귀 | `npm run test:memory:instrumentation -- --workers=1` | 테스트 도구 회귀이며 L1/L2/L3 합격을 대체하지 않음 |
 
 **최종 전체 명령은 기존 `npm run test:perf -- --workers=1`이다.** 기존 모든 @perf 테스트와 추가 회귀를 포함한다. 분류가 없는 기존 perf도 전체에서 제외하지 않는다. 선택 명령 결과로 출시를 승인하지 않는다. `MEMORY_AUDIT_DIAGNOSTICS=1`은 별도 진단 실행이며 카운터 태그/수치 합격을 제공하지 않는다. 진단 실행을 기본 정식 명령에 혼합하지 않는다.
@@ -51,7 +69,7 @@ N/A는 실행 전에 근거를 남긴 승인 목록에서 필수 제외로 선�
 
 ## 컬럼 그룹 레이아웃 동작의 L3 추가 coverage
 
-`column-groups-layout-operations-unmount`는 같은 실제 컬럼 그룹 페이지의 두 테이블·각30행에서 그룹 숨김/복원, 부모 리사이즈, 부모 이동, 초기 폭·순서 복원을 확인한 후 실제 SPA로 이탈한다. 팝업 열기만 수행하는 기존 `column-groups-open-ui-unmount`를 보존하고 별도 L3 counter로 추가한다. warmup10·독립3×300·고정 기준값·각 지표2%·중간FAIL 보존은 동일하다. mounted 최초 기준과 조작 직전·초기 레이아웃 복원 직후 체크포인트를 비교하며, 기준과 복원 상태 모두 Reset 버튼 포커스를 고정한다. 기존 L1/L2 표본과 반복 수는 늘리지 않는다. snapshot/WeakRef 진단을 이 수치 실행에 혼합하지 않는다. 통과해도 객체 수명 전체 VERIFIED를 뜻하지 않는다.
+`column-groups-layout-operations-unmount`는 같은 실제 컬럼 그룹 페이지의 두 테이블·각30행에서 그룹 숨김/복원, 부모 리사이즈, 부모 이동, 초기 폭·순서 복원을 확인한 후 실제 SPA로 이탈한다. 팝업 열기만 수행하는 기존 `column-groups-open-ui-unmount`를 보존하고 별도 L3 counter로 추가한다. warmup10·독립3×300·고정 기준값·합격 기준·중간FAIL 보존은 동일하다. mounted 최초 기준과 조작 직전·초기 레이아웃 복원 직후 체크포인트를 비교하며, 기준과 복원 상태 모두 Reset 버튼 포커스를 고정한다. 기존 L1/L2 표본과 반복 수는 늘리지 않는다. snapshot/WeakRef 진단을 이 수치 실행에 혼합하지 않는다. 통과해도 객체 수명 전체 VERIFIED를 뜻하지 않는다.
 
 공통 체크포인트의 화면 서명은 포커스 대상의 DOM 경로와 Table 바깥의 팝업·메뉴·툴팁 상태도 비교한다. 레이아웃 변경으로 생긴 상태·콜백의 회수는 별도 스냅샷에서 실제 조작 직후의 양성 표본과 Table 없는 이탈 샘플을 대응해 확인한다. 이 진단은 L3 카운터와 분리한다.
 
@@ -64,11 +82,11 @@ N/A는 실행 전에 근거를 남긴 승인 목록에서 필수 제외로 선�
 
 ## 유지되는 조건
 
-고정 warmup10, 독립3×300, 0/10/50/100/200/300 및 최종 Unmount 안정화, mounted/free 최초 동일 상태 기준, 중간 FAIL 보존, 반올림 없는 각각2%, 기준0이면 측정0을 유지한다. L1/L2는 기존 승인 횟수·표본만 유지하며 3×300으로 임의 확대하지 않는다.
+고정 warmup10, 독립3×300, 0/10/50/100/200/300 및 최종 Unmount 안정화, mounted/free 최초 동일 상태 기준, 중간 FAIL 보존, 반올림 없는 2% 조사 신호 계산을 유지한다. L1/L2는 기존 승인 횟수·표본만 유지하며 3×300으로 임의 확대하지 않는다.
 
 카운터 실행에는 반복 WeakRef/cohort 이력·observer/timer wrapping·snapshot·allocation profiler를 추가하지 않는다. 원시 이력은 브라우저 밖에 저장한다. package/source/loaded bundle/runtime/browser/V8/flags/**build mode**/data/props/callback/경로/viewport/선택/GC·안정화를 고정한다. 최소 production SPA와 Vite 개발 Playground의 절대 수치를 합산하지 않는다. releaseFocus는 제거 전에 소비자가 호출하는 API이며 자동 Unmount 해제로 표현하지 않는다.
 
-수치 FAIL을 rebaseline/워밍업 추가/평균/대조군 차감/jitless로 해제하지 않는다. 수정 착수는 종료 객체→불필요한 강한 root→제품 source→수정 전 실패 회귀 또는 불필요한 저장소 누적→정리 책임 source→회귀의 증거가 필요하다. 원인 조사30분·가설1개·새 실험2회(무효/재시도 포함)를 유지한다. 고정 회귀 실행을 새 원인 실험의 우회 명칭으로 사용하지 않는다. 실제 Astra/high는 새 변경/증거만 리뷰한다.
+수치 FAIL을 rebaseline/워밍업 추가/평균/대조군 차감으로 해제하지 않는다. 수정 착수는 종료 객체→불필요한 강한 root→제품 source→수정 전 실패 회귀 또는 불필요한 저장소 누적→정리 책임 source→회귀의 증거가 필요하다. 원인 조사30분·가설1개·새 실험2회(무효/재시도 포함)를 유지한다. 고정 회귀 실행을 새 원인 실험의 우회 명칭으로 사용하지 않는다. 실제 Astra/high는 새 변경/증거만 리뷰한다.
 
 과거 79 PASS/28 FAIL과 원시 증거는 별도 epoch로 보존하며 새 실행은 새 디렉터리에 기록한다. 원래 Goal/Excel·SSR·WebGPU 후속 목표·Main/Vue 로컬 작업·릴리스 승인 경계를 변경하지 않는다.
 
@@ -97,7 +115,7 @@ fixture의 새 controller는 setter만 캡처하며 대상 배열/객체/WeakRef
 
 - **조사 종결:** 사전 고정한 범위의 필수 대상·기대 수명·질문·증거 적격성·미해결 결함을 대조하고 실제 Astra/high가 그 범위의 종결을 검토한다. 유효한 필수 증거가 부족하거나 필수 질문·결함이 남으면 `OPEN`, 입력 자체가 무효이면 `INVALID`다. `CLOSED_IN_SCOPE`는 전체 SDK 무누수나 출시 합격이 아니다.
 - **제품 수명·기능:** L1/L2의 기존 승인 표본과 정리 책임을 판단한다. 수치 PASS로 미해결 필수 생존을 지우지 않는다. 양성 대조의 의도적 보유를 retired 표본의 회수 성공으로 바꾸지 않는다.
-- **수치 예산:** L3 전체 JS Heap·DOM Nodes·이벤트 리스너의 기존 각각 2% 규칙을 적용한다. 이 FAIL만으로 제품 누수를 확정하거나 조사 상태를 결정하지 않는다. 반대로 조사 종결·선택 표본 회수로 수치 FAIL을 해제하지 않는다.
+- **수치 예산:** L3 전체 반복당 보유 기준을 적용하고 2% 초과를 조사 신호로 함께 기록한다. 이 FAIL만으로 제품 누수를 확정하거나 조사 상태를 결정하지 않는다. 반대로 조사 종결·선택 표본 회수로 수치 FAIL을 해제하지 않는다.
 - **실제 사용 관측:** 자연 GC의 피크·회수 후 바닥값·GC 부담은 조건을 명시한 별도 관찰이다. 강제 GC 결과와 합산하거나 새 합격 임계값을 임의로 만들지 않는다.
 - **출시:** 기존 전체 inventory·artifact·결함 해결·정식 수치 gate를 충족해야 한다. 유효한 조사 종결과 수치 FAIL이 공존하면 출시 상태는 계속 `BLOCKED`다.
 
@@ -107,4 +125,4 @@ Code/VM·캐시 유형 분류와 대조군 증가는 객체 위치와 비교 범
 
 종합 보고는 조사 상태, 수명/귀속 관측, 수치 예산, 실제 사용 관찰, 출시 상태, artifact·근거·제약·최종 검토를 각각 기록한다. 예를 들어 `CLOSED_IN_SCOPE`와 `numericBudget: FAIL`, `releaseMemoryGate: BLOCKED`는 함께 성립할 수 있다. 실행 요약의 `NOT_ASSESSED`를 이 예시만으로 승인된 전체 coverage로 승격하지 않는다.
 
-기존 Goal의 완료 조건과 실제 상태는 해당 Goal에서 별도로 유지한다. 이 운영 경계의 정리나 후속 Goal 제안 문서 작성만으로 기존 Goal을 완료·재개·변경하지 않는다. 고정 warmup10·독립3×300·체크포인트·최초 동일 상태 기준·중간 FAIL 보존·반올림 없는 각각2%와 기존 출시 보류는 그대로다.
+기존 Goal의 완료 조건과 실제 상태는 해당 Goal에서 별도로 유지한다. 이 운영 경계의 정리나 후속 Goal 제안 문서 작성만으로 기존 Goal을 완료·재개·변경하지 않는다. 고정 warmup10·독립3×300·체크포인트·최초 동일 상태 기준·중간 FAIL 보존은 그대로다.

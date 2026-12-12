@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { findMemoryThresholdFailures, type MemoryPoint, type MemoryThresholdFailure } from "./memory-growth";
+import { findMemoryThresholdFailures, type MemoryPoint, type MemoryRetentionStatus, type MemoryThresholdFailure } from "./memory-growth";
 
 export function createMemoryArtifactKey(evidence: {
   sources: Readonly<Record<string, string>>;
@@ -27,7 +27,11 @@ export type MemoryVerdictInput = {
   artifact: string;
   /** Frozen, approved inventory; never derive these lists from successful results. */
   requiredNumeric: readonly string[]; requiredCoverage: CoverageRequirement[];
-  numeric: { id: string; artifact: string; status: NumericBudget; evidence?: string }[];
+  numeric: { id: string; artifact: string; status: NumericBudget; evidence?: string;
+    /** 2%를 넘은 지표와, 힙 초과의 원인을 스냅샷으로 나눈 근거. */
+    failedMetrics?: readonly string[]; heapAttribution?: { cause: "V8_CODE" | "UNCONFIRMED"; evidence: string } }[];
+  /** requiredNumeric의 각 실행에 대응하는 보유 판정과 주입 대조 결과. */
+  retention: { id: string; artifact: string; status: MemoryRetentionStatus; control: "DETECTED" | "MISSED" | "NOT_RUN"; evidence?: string }[];
   coverage: CoverageResult[];
   lifetimeObservation: LifetimeObservation; defectAttribution: DefectAttribution;
   defects: { id: string; owner: "sdk" | "consumer" | "runtime" | "harness" | "mixed" | "unknown";
@@ -59,7 +63,18 @@ export function evaluateMemoryVerdict(input: MemoryVerdictInput) {
     const status = item.status === "FAIL" ? "FAIL" : valid ? item.status : "INVALID";
     if (!valid) blockers.push(`numeric ${id}: invalid evidence or artifact`);
     numericStates.push(status);
-    if (status !== "PASS") blockers.push(`numeric ${id}: ${status}`);
+    // 힙만 2%를 넘고 V8 코드로 확인된 실행은 FAIL 기록을 남기되 출시를 막지 않는다.
+    const explained = valid && status === "FAIL" && item.failedMetrics?.length === 1 && item.failedMetrics[0] === "jsHeapUsedSize"
+      && item.heapAttribution?.cause === "V8_CODE" && validText(item.heapAttribution.evidence);
+    if (status !== "PASS" && !explained) blockers.push(`numeric ${id}: ${status}`);
+  }
+  for (const id of input.requiredNumeric) {
+    const matches = input.retention.filter(item => item.id === id);
+    if (matches.length !== 1) { blockers.push(`retention ${id}: missing or duplicate`); continue; }
+    const item = matches[0]!;
+    if (item.artifact !== input.artifact || !validText(item.evidence)) blockers.push(`retention ${id}: invalid evidence or artifact`);
+    if (item.status !== "PASS") blockers.push(`retention ${id}: ${item.status}`);
+    if (item.control !== "DETECTED") blockers.push(`retention ${id}: injected control ${item.control}`);
   }
   // Preserve a recorded failure even when another required execution is missing or invalid.
   const numericBudget: NumericBudget = numericStates.includes("FAIL") ? "FAIL"

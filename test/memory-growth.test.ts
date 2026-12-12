@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareMemoryCheckpoints, completeMemoryAudit, findMemoryGrowth, findMemoryStateFailures, findMemoryThresholdFailures, memoryAuditStatus } from "./playwright/helpers/memory-growth";
+import { assessMemoryRetention, compareMemoryCheckpoints, completeMemoryAudit, findMemoryGrowth, findMemoryStateFailures, findMemoryThresholdFailures, memoryAuditStatus } from "./playwright/helpers/memory-growth";
 
 const point = (step: string, heap: number, nodes = 10) => ({ step, metrics: { heap, nodes } });
 
@@ -131,4 +131,46 @@ it("rejects a mounted checkpoint on the free route while retaining an earlier nu
     expect.stringContaining("mounted-100"),
     expect.stringContaining("Invalid or missing jsHeapUsedSize at mounted-50"),
   ]);
+});
+
+describe("retention criteria", () => {
+  const series = (perCycle: number, extra: (index: number) => Partial<Record<"nodes" | "jsEventListeners", number>> = () => ({})) =>
+    [0, 10, 50, 100, 200, 300].map(index => ({ step: `cycle-${index}`, metrics: {
+      ...counters("", 5_000_000 + (index < 10 ? 0 : 200_000 + index * perCycle)).metrics, ...extra(index) } }));
+
+  it("accepts one-time growth before cycle 10 and up to 50 bytes per cycle", () => {
+    expect(assessMemoryRetention(series(50), "no-optimizer")).toMatchObject({ status: "PASS", failures: [] });
+  });
+  it("rejects more than 50 bytes per cycle", () => {
+    expect(assessMemoryRetention(series(51), "no-optimizer")).toMatchObject({ status: "FAIL",
+      failures: [expect.objectContaining({ metric: "jsHeapUsedSize", reference: "cycle-10", step: "cycle-300" }),
+        expect.objectContaining({ metric: "jsHeapUsedSize", reference: "cycle-100", step: "cycle-300" })] });
+  });
+  it("does not let an early drop hide later growth", () => {
+    const points = series(100).map(point => point.step === "cycle-10"
+      ? { ...point, metrics: { ...point.metrics, jsHeapUsedSize: 9_000_000 } } : point);
+    expect(assessMemoryRetention(points, "no-optimizer")).toMatchObject({ status: "FAIL",
+      failures: [expect.objectContaining({ reference: "cycle-100", step: "cycle-300" })] });
+  });
+  it.each(["nodes", "jsEventListeners"] as const)("rejects a single extra %s even when it later recovers", metric => {
+    const result = assessMemoryRetention(series(0, index => ({ [metric]: index === 100 ? 101 : 100 })), "no-optimizer");
+    expect(result).toMatchObject({ status: "FAIL", failures: [expect.objectContaining({ metric, step: "cycle-100", delta: 1 })] });
+  });
+  it("checks each checkpoint series against its own cycle 10", () => {
+    const mounted = series(0).map(point => ({ ...point, step: point.step.replace("cycle", "mounted"),
+      metrics: { ...point.metrics, nodes: 900 } }));
+    expect(assessMemoryRetention([...series(0), ...mounted], "no-optimizer").status).toBe("PASS");
+    mounted.at(-1)!.metrics.nodes = 901;
+    expect(assessMemoryRetention([...series(0), ...mounted], "no-optimizer").failures)
+      .toEqual([expect.objectContaining({ metric: "nodes", reference: "mounted-10", step: "mounted-300" })]);
+  });
+  it("never reports a byte PASS from a default V8 run, but still rejects count growth there", () => {
+    expect(assessMemoryRetention(series(2000), "default")).toMatchObject({ status: "NOT_RUN", failures: [] });
+    expect(assessMemoryRetention(series(0, index => ({ nodes: 100 + index })), "default").status).toBe("FAIL");
+  });
+  it("treats missing checkpoints and counters as invalid", () => {
+    expect(assessMemoryRetention([], "no-optimizer").status).toBe("INVALID");
+    expect(assessMemoryRetention(series(0).filter(point => point.step !== "cycle-100"), "no-optimizer").status).toBe("INVALID");
+    expect(assessMemoryRetention(series(NaN), "no-optimizer").status).toBe("INVALID");
+  });
 });

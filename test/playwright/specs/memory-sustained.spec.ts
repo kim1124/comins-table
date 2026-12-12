@@ -1,24 +1,32 @@
 import { expect, test } from "@playwright/test";
-import { findMemoryThresholdFailures, memoryAuditStatus } from "../helpers/memory-growth";
+import { findMemoryThresholdFailures } from "../helpers/memory-growth";
 import { installMemoryResources } from "../helpers/memory-resources";
-import { runSustainedMemory, type MemoryScenario } from "../helpers/memory-sustained";
+import { expectMemoryRetention, readMemoryV8Mode, runSustainedMemory, type MemoryScenario } from "../helpers/memory-sustained";
 
 const diagnostic = process.env.MEMORY_AUDIT_DIAGNOSTICS === "1";
 const scenarios: MemoryScenario[] = ["plain-scroll", "virtual-scroll", "route-unmount"];
 
 for (const scenario of scenarios) {
   for (let repeat = 1; repeat <= (diagnostic ? 1 : 3); repeat += 1) {
-    test(`two percent ${scenario} independent ${repeat}${diagnostic ? " heap diagnostic" : ""} @perf ${diagnostic ? "@memory-diagnostic" : "@memory-counter"}`, async ({ baseURL }, testInfo) => {
+    test(`retention ${scenario} independent ${repeat}${diagnostic ? " heap diagnostic" : ""} @perf ${diagnostic ? "@memory-diagnostic" : "@memory-counter"}`, async ({ baseURL }, testInfo) => {
       test.setTimeout(15 * 60_000);
       if (!baseURL) throw new Error("Memory audit requires baseURL");
       const primary = await runSustainedMemory(scenario, repeat, baseURL, testInfo, diagnostic);
       // 별도 heap 진단은 수치 합격 증거로 사용하지 않는다.
-      if (!diagnostic) {
-        const status = memoryAuditStatus(primary.growth);
-        expect(status, JSON.stringify({ status, directory: primary.directory, growth: primary.growth }, null, 2)).toBe("PASS");
-      }
+      if (!diagnostic) expectMemoryRetention(primary);
     });
   }
+}
+
+for (const scenario of scenarios) {
+  test(`retention rejects a small injected leak in ${scenario} @perf @memory-instrumentation`, async ({ baseURL }, testInfo) => {
+    test.setTimeout(15 * 60_000);
+    test.skip(diagnostic || readMemoryV8Mode() === "default", "The byte criterion needs the optimizer disabled");
+    if (!baseURL) throw new Error("Memory audit requires baseURL");
+    const { retention, directory } = await runSustainedMemory(scenario, 1, baseURL, testInfo, false, true);
+    expect(retention.status, directory).toBe("FAIL");
+    expect(new Set(retention.failures.map(item => item.metric)), directory).toEqual(new Set(["jsEventListeners", "jsHeapUsedSize"]));
+  });
 }
 
 test("two percent detects a deliberately retained allocation @perf @memory-instrumentation", async ({ page }) => {

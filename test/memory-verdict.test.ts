@@ -4,6 +4,7 @@ import { assessNumericBudget, evaluateMemoryVerdict, type MemoryVerdictInput } f
 const base = (): MemoryVerdictInput => ({
   artifact: "bundle-sha", requiredNumeric: ["spa-1"], requiredCoverage: [{ id: "retired-root", layer: "lifetime", phase: "retired", target: "root", expectation: "released" }],
   numeric: [{ id: "spa-1", artifact: "bundle-sha", status: "PASS", evidence: "raw.json" }],
+  retention: [{ id: "spa-1", artifact: "bundle-sha", status: "PASS", control: "DETECTED", evidence: "retention.json" }],
   coverage: [{ id: "retired-root", artifact: "bundle-sha", layer: "lifetime", phase: "retired", target: "root", expectation: "released", status: "VERIFIED", outcome: "SATISFIED", evidence: "root.json" }],
   lifetimeObservation: "RELEASED_IN_SCOPE", defectAttribution: "NO_DEFECT_FOUND_IN_SCOPE", defects: [],
 });
@@ -131,4 +132,39 @@ it("separates matching source code from different actual memory measurement targ
     { ...frozen, runtime: { react: "18" } },
     { ...frozen, servedScripts: { main: "different" } },
   ]) expect(createMemoryArtifactKey(changed)).not.toBe(key);
+});
+
+describe("retention gate and two-percent signal", () => {
+  const exceeded = () => {
+    const input = base();
+    input.numeric[0] = { ...input.numeric[0]!, status: "FAIL", failedMetrics: ["jsHeapUsedSize"],
+      heapAttribution: { cause: "V8_CODE", evidence: "categories.txt" } };
+    return input;
+  };
+  it("keeps the recorded FAIL but does not block when the heap excess is proven to be V8 code", () => {
+    expect(evaluateMemoryVerdict(exceeded())).toMatchObject({ numericBudget: "FAIL", releaseMemoryGate: "PASS" });
+  });
+  it("blocks an excess without V8 evidence or one that includes DOM or listeners", () => {
+    for (const change of [
+      (i: MemoryVerdictInput) => { delete i.numeric[0]!.heapAttribution; },
+      (i: MemoryVerdictInput) => { i.numeric[0]!.heapAttribution!.evidence = " "; },
+      (i: MemoryVerdictInput) => { i.numeric[0]!.heapAttribution!.cause = "UNCONFIRMED"; },
+      (i: MemoryVerdictInput) => { i.numeric[0]!.failedMetrics = ["jsHeapUsedSize", "nodes"]; },
+      (i: MemoryVerdictInput) => { i.numeric[0]!.failedMetrics = []; },
+      (i: MemoryVerdictInput) => { delete i.numeric[0]!.failedMetrics; },
+      (i: MemoryVerdictInput) => { i.numeric[0]!.artifact = "old"; },
+    ]) { const input = exceeded(); change(input); expect(evaluateMemoryVerdict(input).releaseMemoryGate).toBe("BLOCKED"); }
+  });
+  it("blocks missing, failed, stale, or duplicate retention results and an undetected control", () => {
+    for (const change of [
+      (i: MemoryVerdictInput) => { i.retention = []; },
+      (i: MemoryVerdictInput) => { i.retention.push({ ...i.retention[0]! }); },
+      (i: MemoryVerdictInput) => { i.retention[0]!.status = "FAIL"; },
+      (i: MemoryVerdictInput) => { i.retention[0]!.status = "NOT_RUN"; },
+      (i: MemoryVerdictInput) => { i.retention[0]!.artifact = "old"; },
+      (i: MemoryVerdictInput) => { i.retention[0]!.evidence = ""; },
+      (i: MemoryVerdictInput) => { i.retention[0]!.control = "MISSED"; },
+      (i: MemoryVerdictInput) => { i.retention[0]!.control = "NOT_RUN"; },
+    ]) { const input = base(); change(input); expect(evaluateMemoryVerdict(input).releaseMemoryGate).toBe("BLOCKED"); }
+  });
 });
