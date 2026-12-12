@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CominsTable, type CominsColumnLayout, type CominsTableColumn, type CominsTableRef } from "../../src";
-import { onRetire } from "./inject";
-import { observeTables, registerMount } from "./probe";
+import { useBench } from "./use-bench";
 
 export type Row = { id: string; name: string; age: number; active: boolean; locked: boolean; role: string };
 
@@ -17,7 +16,6 @@ const createRows = (): Row[] => Array.from({ length: 30 }, (_, index) => ({
 const createColumns = (): CominsTableColumn<Row>[] => columnIds.map(field => ({ field, label: field, minWidth: 80, width: 120 }));
 
 export function ColumnGroupsPage() {
-  const container = useRef<HTMLElement>(null);
   const firstRef = useRef<CominsTableRef<Row>>(null);
   const secondRef = useRef<CominsTableRef<Row>>(null);
   const [rows, setRows] = useState(createRows);
@@ -29,15 +27,7 @@ export function ColumnGroupsPage() {
   const dynamicColumns = useMemo(() => columns.filter(column => visible.includes(String(column.field))), [columns, visible]);
   const getRowId = useMemo(() => (row: Row) => row.id, []);
 
-  useEffect(() => {
-    const root = container.current!;
-    const retire = registerMount(root, { rows: [...rows, ...secondRows], callbacks: [getRowId, setRows, setLayout], refs: [firstRef.current!, secondRef.current!] });
-    return () => { onRetire(root, rows); retire(); };
-    // 마운트 한 세대에 한 번만 등록한다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // 레이아웃 변경으로 새로 만들어진 table state도 같은 세대에 등록한다.
-  useEffect(() => observeTables(container.current!));
+  const container = useBench(() => ({ row: [...rows, ...secondRows], callback: [getRowId, setRows, setLayout], ref: [firstRef.current!, secondRef.current!] }), () => rows[0]!);
 
   const toggle = (id: string) => setVisible(current => current.includes(id) ? current.filter(value => value !== id) : columnIds.filter(value => value === id || current.includes(value)));
   return (

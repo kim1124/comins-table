@@ -36,13 +36,17 @@ export function readTableStates(root: Element) {
   return states;
 }
 
-/** 표 인스턴스가 hook(ref/memo)으로 직접 소유한 Map·Set의 항목 수 합계 */
+/** 표 인스턴스의 hook에서 얕게 도달하는 Map·Set 항목 수. 배열, DOM, 함수 closure 안의 저장소는 보지 못한다. */
 export function readInstanceStoreSize(root: Element) {
-  const stores = new Set<Map<unknown, unknown> | Set<unknown>>();
-  visitHooks(root, value => {
-    const candidate = isObject(value) && "current" in value ? value.current : Array.isArray(value) ? value[0] : value;
-    if (candidate instanceof Map || candidate instanceof Set) stores.add(candidate);
-  });
+  const stores = new Set<Map<unknown, unknown> | Set<unknown>>(), visited = new Set<object>();
+  const visit = (value: unknown, depth: number) => {
+    if (!isObject(value) || visited.has(value) || value instanceof Node || "$$typeof" in value || "stateNode" in value) return;
+    if (value instanceof Map || value instanceof Set) { stores.add(value); return; }
+    if (Array.isArray(value) || depth === 0) return;
+    visited.add(value);
+    for (const child of Object.values(value)) visit(child, depth - 1);
+  };
+  visitHooks(root, value => visit(Array.isArray(value) ? value[0] : value, 3));
   let size = 0;
   for (const store of stores) size += store.size;
   return { stores: stores.size, size };

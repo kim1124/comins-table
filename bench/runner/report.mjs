@@ -13,15 +13,19 @@ const columns = [
   ["DOM 노드 기울기", "count", "nodes", score => signed(score.slope, 2)],
   ["저장소 크기 기울기 (항목/회)", "lifetime", "store", score => signed(score.slope, 1)],
   ["힙 바이트 기울기 (B/회, 300회)", "bytes", "bytes", score => signed(score.slope, 0)],
+  ["바이트 기울기, 10 B/회 하한", "bytes", "byteFloor", score => signed(score.slope, 1)],
   ["기존 2% 규칙 (최대 증가)", "bytes", "legacy", score => `${signed(score.growth * 100, 2)}%`],
 ];
 
 export function renderReport(summary) {
   const row = (label, runs) => `| ${label} | ${columns.map(([, kind, key, format]) => cell(runs.filter(run => run.kind === kind), key, format)).join(" | ")} |`;
-  const normal = summary.runs.filter(run => !run.jsFlags), modes = [...new Set(normal.map(run => run.mode))];
-  const diagnostic = summary.runs.filter(run => run.jsFlags);
+  // 전체를 한 플래그로 돌린 실행은 진단 행이 아니라 본 표로 본다.
+  const uniform = summary.runs.every(run => run.jsFlags);
+  const normal = summary.runs.filter(run => uniform || !run.jsFlags), modes = [...new Set(normal.map(run => run.mode))];
+  const diagnostic = summary.runs.filter(run => !uniform && run.jsFlags);
   return [
     "# 컬럼 그룹 하네스 검출력 파일럿", "",
+    `- V8 플래그: ${uniform ? summary.runs[0].jsFlags : "기본"}`,
     `- commit ${summary.commit}, ${summary.runs.find(run => run.completed)?.browser}, Node ${summary.node}`,
     `- ${summary.startedAt} ~ ${summary.finishedAt}`,
     `- 개수: 예열 ${summary.countPlan.warmup}회 + ${summary.countPlan.cycles}회 매회 기록. 바이트: 예열 ${summary.bytePlan.warmup}회 + ${summary.bytePlan.cycles}회, ${summary.bytePlan.every}회마다 기록.`,

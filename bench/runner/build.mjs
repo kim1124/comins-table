@@ -8,11 +8,13 @@ export const worktree = fileURLToPath(new URL("../..", import.meta.url));
 export const cache = path.join(worktree, ".bench-cache");
 export const modes = ["none", "leak-every-cycle", "leak-once", "leak-every-other-cycle", "store-growth"];
 
-export async function buildVariant(mode, registry) {
-  const outDir = path.join(cache, "dist", `${mode}${registry ? "-registry" : ""}`);
+export const features = ["column-groups", "virtualization", "viewport", "lazy-load", "cell-edit", "clipboard", "drag"];
+
+export async function buildVariant(feature, mode, registry, dist = "dist") {
+  const outDir = path.join(cache, dist, `${feature}-${mode}${registry ? "-registry" : ""}`);
   await build({
     configFile: false, root, base: "/", logLevel: "warn", plugins: [react()],
-    define: { __BENCH_REGISTRY__: JSON.stringify(registry), __BENCH_INJECT__: JSON.stringify(mode) },
+    define: { __BENCH_REGISTRY__: JSON.stringify(registry), __BENCH_INJECT__: JSON.stringify(mode), __BENCH_FEATURE__: JSON.stringify(feature) },
     build: { outDir, emptyOutDir: true, sourcemap: false },
   });
   return outDir;

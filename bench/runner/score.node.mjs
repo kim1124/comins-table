@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { linear, scoreBytes, scoreGrowth, scoreLegacy, scoreRetired } from "./score.mjs";
+import { linear, scoreByteFloor, scoreBytes, scoreGrowth, scoreLegacy, scoreRetired } from "./score.mjs";
 
 const xs = Array.from({ length: 30 }, (_, i) => i + 1);
 
@@ -26,6 +26,10 @@ test("2% 규칙은 중간 최고점도 본다", () => {
 test("바이트 기울기는 신뢰구간 하한으로 판정한다", () => {
   assert.equal(scoreBytes(xs, xs.map(x => 1e6 + 100 * x)).fail, true);
   assert.equal(scoreBytes(xs, xs.map(x => 1e6 + (x % 2) * 1000)).fail, false);
+});
+test("바이트 하한은 잡음 수준의 기울기를 통과시킨다", () => {
+  assert.equal(scoreByteFloor(xs, xs.map(x => 1e6 + x)).fail, false);
+  assert.equal(scoreByteFloor(xs, xs.map(x => 1e6 + 50 * x)).fail, true);
 });
 test("누락된 값은 0으로 취급하지 않는다", () => {
   assert.throws(() => linear(xs, [NaN, ...xs.slice(1)]));

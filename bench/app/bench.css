@@ -2,3 +2,5 @@ body { margin: 0; font: 14px sans-serif; }
 nav { display: flex; gap: 8px; height: 40px; }
 nav button, .bench-popup button { width: 120px; height: 32px; }
 .bench-popup { position: fixed; top: 48px; left: 640px; z-index: 10; background: #fff; border: 1px solid #888; padding: 8px; }
+.bench-split { display: flex; gap: 16px; }
+.bench-split > section { width: 400px; height: 420px; }

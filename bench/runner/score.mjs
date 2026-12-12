@@ -3,6 +3,7 @@ export const RULES = {
   countSlopeMin: 0.2, // 개/사이클. 5사이클에 한 건까지 검출 대상이다.
   countMonotonicMin: 0.9, // 감소하지 않은 구간의 비율
   legacyRatio: 0.02,
+  byteFloor: 10, // B/사이클. max-opt=1 정상 실행의 잡음(1 이하)을 보고 누수 모드 실행 전에 고정했다.
 };
 
 // 양측 95% Student t 임계값
@@ -38,6 +39,12 @@ export function scoreRetired(alive) {
 export function scoreBytes(xs, ys) {
   const fit = linear(xs, ys);
   return { ...fit, fail: fit.low > 0 };
+}
+
+/** 최적화 단계를 제한한 실행용. 잡음 하한을 넘는 지속 증가만 FAIL로 본다. */
+export function scoreByteFloor(xs, ys) {
+  const fit = linear(xs, ys);
+  return { ...fit, fail: fit.slope >= RULES.byteFloor && fit.low > 0 };
 }
 
 // memory-growth.ts의 규칙: 모든 후속 지점을 최초 기준과 비교한다.
