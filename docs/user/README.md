@@ -1,8 +1,8 @@
 # English Feature Guides
 
-0.2.3 is a maintenance update for lifecycle cleanup, Viewport cancellation, scrolling, and rendering costs. The [0.2.2 render API migration](27-migration-0.2.2.md) and legacy compatibility throughout 0.x remain unchanged.
+0.2.4 makes initial rendering, sorting, and filtering faster, and fixes memory retention, drag, and clipboard issues. It also adds initial SSR HTML and hydration, an Excel theme, and `releaseFocus()`. The DOM of plain text cells and the ID rules for row paste changed; see the [changelog](../../CHANGELOG.md). The [0.2.2 render API migration](27-migration-0.2.2.md) and legacy compatibility throughout 0.x remain unchanged.
 
-These guides target 0.2.3, including CSV import, structured export, Tree slots, opt-in TSV paste, and Fill Handle. [Export](14-export.md) · [Tree Grid](17-tree-grid.md) · [Clipboard and Fill](09-clipboard.md).
+These guides target 0.2.4, including CSV import, structured export, Tree slots, opt-in TSV paste, and Fill Handle. [Export](14-export.md) · [Tree Grid](17-tree-grid.md) · [Clipboard and Fill](09-clipboard.md).
 
 The [0.2.0 Core migration](26-migration-0.2.0.md) explains the neutral Core contract that remains in effect for 0.2.x. React UI contracts remain compatible.
 
