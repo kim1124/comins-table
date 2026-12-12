@@ -18,14 +18,19 @@ for (const scenario of scenarios) {
   }
 }
 
-for (const scenario of scenarios) {
+// 바이트 기준을 판정하는 조건(배포 빌드, 최적화 컴파일러 끔)에서만 대조를 실행한다.
+const canJudgeBytes = !diagnostic && readMemoryV8Mode() === "no-optimizer" && process.env.PLAYWRIGHT_PLAYGROUND_MODE === "production";
+for (const scenario of canJudgeBytes ? scenarios : []) {
   test(`retention rejects a small injected leak in ${scenario} @perf @memory-instrumentation`, async ({ baseURL }, testInfo) => {
     test.setTimeout(15 * 60_000);
-    test.skip(diagnostic || readMemoryV8Mode() === "default", "The byte criterion needs the optimizer disabled");
     if (!baseURL) throw new Error("Memory audit requires baseURL");
     const { retention, directory } = await runSustainedMemory(scenario, 1, baseURL, testInfo, false, true);
     expect(retention.status, directory).toBe("FAIL");
-    expect(new Set(retention.failures.map(item => item.metric)), directory).toEqual(new Set(["jsEventListeners", "jsHeapUsedSize"]));
+    // 세 지표와 두 힙 구간이 각각 검출해야 한다. 하나라도 놓치면 해당 검사는 무효다.
+    const detected = retention.failures.map(item => `${item.metric}:${item.reference}`);
+    for (const expected of ["nodes:cycle-10", "jsEventListeners:cycle-10", "jsHeapUsedSize:cycle-10", "jsHeapUsedSize:cycle-100"]) {
+      expect(detected, directory).toContain(expected);
+    }
   });
 }
 

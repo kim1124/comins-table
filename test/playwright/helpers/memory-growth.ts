@@ -62,14 +62,16 @@ export function findMemoryThresholdFailures(points: readonly MemoryPoint[]): Mem
   }));
 }
 
-/** 카운터를 잰 V8 설정. 바이트 기준은 최적화 컴파일러를 끈 실행에서만 판정한다. */
+/** 카운터를 잰 V8 설정. */
 export type MemoryV8Mode = "no-optimizer" | "default";
 export type MemoryRetentionStatus = "PASS" | "FAIL" | "INVALID" | "NOT_RUN";
 export const maxRetainedBytesPerCycle = 50;
+export const noOptimizerArgs = ["--js-flags=--max-opt=1"];
 
-/** 같은 화면 상태의 10회 시점과 비교해 반복할수록 커지는 개수와 바이트를 찾는다. */
-export function assessMemoryRetention(points: readonly MemoryPoint[], v8: MemoryV8Mode): {
-  status: MemoryRetentionStatus; v8: MemoryV8Mode; failures: MemoryGrowth[]; errors: string[];
+/** 바이트는 배포 빌드에서 최적화 컴파일러를 끈 실행만 판정한다. 개발 빌드의 힙은 배포 결과를 대표하지 않는다.
+ * 같은 화면 상태의 10회 시점과 비교해 반복할수록 커지는 개수와 바이트를 찾는다. */
+export function assessMemoryRetention(points: readonly MemoryPoint[], judgeBytes: boolean): {
+  status: MemoryRetentionStatus; judgeBytes: boolean; failures: MemoryGrowth[]; errors: string[];
 } {
   const groups = new Map<string, Map<number, MemoryPoint>>();
   for (const point of points) {
@@ -97,10 +99,20 @@ export function assessMemoryRetention(points: readonly MemoryPoint[], v8: Memory
     };
     for (const point of measured) for (const metric of ["nodes", "jsEventListeners"] as const) compare(10, point, metric, 0);
     // 초반에 한 번 줄어든 힙이 이후의 증가를 가리지 않도록 100회 이후도 따로 본다.
-    if (v8 === "no-optimizer") for (const from of [10, 100]) compare(from, group.get(300)!, "jsHeapUsedSize", (300 - from) * maxRetainedBytesPerCycle);
+    if (judgeBytes) for (const from of [10, 100]) compare(from, group.get(300)!, "jsHeapUsedSize", (300 - from) * maxRetainedBytesPerCycle);
   }
-  const status = failures.length ? "FAIL" : errors.length ? "INVALID" : v8 === "default" ? "NOT_RUN" : "PASS";
-  return { status, v8, failures, errors };
+  // 이탈 후 안정화 시점도 Table 없는 첫 반복 시점 또는 최초 free 기준과 개수를 비교한다.
+  const free = points.filter(point => point.expectedState === "free");
+  const freeReference = free.find(point => point.step.endsWith("-10")) ?? free[0];
+  for (const point of free.slice(free.indexOf(freeReference!) + 1).filter(item => !/-\d+$/u.test(item.step))) {
+    for (const metric of ["nodes", "jsEventListeners"] as const) {
+      const before = freeReference!.metrics[metric], after = point.metrics[metric];
+      if (!Number.isFinite(before) || !Number.isFinite(after)) errors.push(`Invalid or missing ${metric} at ${point.step}`);
+      else if (after! > before!) failures.push({ step: point.step, reference: freeReference!.step, metric, before: before!, after: after!, delta: after! - before! });
+    }
+  }
+  const status = failures.length ? "FAIL" : errors.length ? "INVALID" : judgeBytes ? "PASS" : "NOT_RUN";
+  return { status, judgeBytes, failures, errors };
 }
 
 /** mounted/free 각각의 최초 동일 상태 기준을 모든 후속 측정에 유지한다. */

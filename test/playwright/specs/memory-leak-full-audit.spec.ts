@@ -148,7 +148,7 @@ function assertCountersWithinTwoPercent(
   const points = [baseline, afterBasic].map(({ step, nodes, jsEventListeners, jsHeapUsedSize }) => ({
     step, metrics: { nodes, jsEventListeners, jsHeapUsedSize },
   }));
-  // 힙 2% 초과는 numericBudgets에 조사 신호로 남기고, DOM과 리스너 초과만 바로 실패시킨다.
+  // 한 번 방문한 힙은 최초 사용 비용과 누적을 구분하지 못한다. 초과는 numericBudgets에 남기고 DOM과 리스너만 실패시킨다.
   const growth = findMemoryThresholdFailures(points).filter(item => item.metric !== "jsHeapUsedSize");
   expect(growth, JSON.stringify({ scenario, baseline, afterBasic, growth }, null, 2)).toEqual([]);
 }

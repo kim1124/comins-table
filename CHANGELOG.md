@@ -1,6 +1,6 @@
 # Comins Table
 
-## 0.2.4 - Unreleased
+## 0.2.4 - 2026-12-13
 
 ### Added
 
@@ -75,7 +75,7 @@ Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 1
 
 ### Maintenance
 
-- Judge memory tests by retained objects, DOM and listener counts, and bytes per repetition with the V8 optimizing compiler disabled. The previous 2% heap limit also counted code that V8 generates, so it remains as a recorded signal and no longer decides pass or fail. Earlier failures stay recorded.
+- Judge memory tests by retained objects, DOM and listener counts, and bytes per repetition in production builds with the V8 optimizing compiler disabled. The previous 2% heap limit also counted code that V8 generates, so it remains as a recorded signal and no longer decides pass or fail. Earlier failures stay recorded.
 
 ### Known issues
 

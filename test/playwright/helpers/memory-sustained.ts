@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, expect, type CDPSession, type Page, type TestInfo } from "@playwright/test";
-import { assessMemoryRetention, compareMemoryCheckpoints, completeMemoryAudit, maxRetainedBytesPerCycle, memoryAuditStatus, type MemoryPoint, type MemoryV8Mode } from "./memory-growth";
+import { assessMemoryRetention, compareMemoryCheckpoints, completeMemoryAudit, maxRetainedBytesPerCycle, memoryAuditStatus, noOptimizerArgs, type MemoryPoint, type MemoryV8Mode } from "./memory-growth";
 import { createMemoryArtifactKey, evaluateMemoryVerdict } from "./memory-verdict";
 import { findHeapGrowth, readMemoryHeap, saveMemoryHeap } from "./memory-heap";
 import { installMemoryResources } from "./memory-resources";
@@ -117,8 +117,9 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
   const buildMode = readMemoryPlaygroundMode(process.env.PLAYWRIGHT_PLAYGROUND_MODE);
   const runtime = readMemoryRuntime();
   const v8 = diagnostic ? "default" : readMemoryV8Mode();
-  const browserArgs = v8 === "no-optimizer" ? ["--js-flags=--max-opt=1"] : [];
-  const directory = path.resolve(process.env.MEMORY_AUDIT_ARTIFACT_DIR ?? "reports/artifacts/strict-memory", runId, `${scenario}-${repeat}-${injectLeak ? "injected-leak" : diagnostic ? "heap" : "counter"}`);
+  const judgeBytes = buildMode === "production" && v8 === "no-optimizer";
+  const browserArgs = v8 === "no-optimizer" ? noOptimizerArgs : [];
+  const directory = path.resolve(process.env.MEMORY_AUDIT_ARTIFACT_DIR ?? "reports/artifacts/strict-memory", runId, `${scenario}-${repeat}-${injectLeak ? "injected-leak" : diagnostic ? "heap" : v8 === "default" ? "counter-default-v8" : "counter"}`);
   await mkdir(directory, { recursive: true });
   const before = await inputs();
   const browser = await chromium.launch({ headless: true, args: browserArgs });
@@ -242,11 +243,12 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     if (isUnmount) await leave();
     await point("baseline", points, isUnmount ? "free" : "mounted", diagnostic);
     for (let index = 1; index <= 300; index += 1) {
-      // 대조 실행은 반복마다 작은 객체와 리스너를 하나씩 남겨 판정이 실패하는지 확인한다.
+      // 대조 실행은 반복마다 작은 객체, 리스너, DOM 노드를 하나씩 남겨 판정이 실패하는지 확인한다.
       if (injectLeak) await page.evaluate(value => {
         const store = window as unknown as { __injectedMemoryLeak?: unknown[] };
         (store.__injectedMemoryLeak ??= []).push({ value, label: `retained-${value}`, cells: [value, value + 1, value + 2, value + 3] });
         window.addEventListener("comins-injected-leak", () => { void value; });
+        document.head.append(document.createElement("meta"));
       }, index);
       await cycle(index, true);
       if (checkpoints.includes(index)) await point(`cycle-${index}`, points, isUnmount ? "free" : "mounted", diagnostic);
@@ -264,14 +266,14 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     const { failures: growth, stateErrors } = compareMemoryCheckpoints(measurements);
     const nativeGrowth = diagnostic ? Object.values(heapGroups).flatMap(group => findHeapGrowth(group)) : undefined;
     const status = growth.length ? "FAIL" : stateErrors.length ? "INVALID" : memoryAuditStatus(growth);
-    const retention = assessMemoryRetention(measurements, v8);
+    const retention = assessMemoryRetention(measurements, judgeBytes);
     const numericStatus = diagnostic ? "DIAGNOSTIC_ONLY" : injectLeak ? "CONTROL_ONLY" : status;
     Object.assign(result, { after, growth, stateErrors, retention, numericStatus, nativeGrowth, coverage: diagnostic ? "separate heap diagnostic; not numeric acceptance evidence" : result.coverage });
     scroller?.verify();
     if (stateErrors.length) throw new Error(stateErrors.join("\n"));
     completeMemoryAudit(result);
     // This counter/diagnostic run supplies no L1/L2 evidence. Do not infer leak absence.
-    const artifact = createMemoryArtifactKey({ sources: before, buildMode, browser: [result.browser, ...browserArgs].join(" "), runtime, browserBundles, servedScripts: actualServedScripts });
+    const artifact = createMemoryArtifactKey({ sources: before, buildMode, browser: result.browser, runtime, browserBundles, servedScripts: actualServedScripts });
     Object.assign(result, { verdict: evaluateMemoryVerdict({
       artifact,
       requiredNumeric: [`${scenario}-${repeat}`], requiredCoverage: [
@@ -291,8 +293,11 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     return { growth, nativeGrowth, retention, directory };
   } catch (error) {
     const { failures: growth, stateErrors } = compareMemoryCheckpoints(measurements);
+    const retention = assessMemoryRetention(measurements, judgeBytes);
     Object.assign(result, {
-      completed: false, executionError: String(error), growth, stateErrors, retention: assessMemoryRetention(measurements, v8),
+      // 중단된 실행은 증가가 없어도 합격 근거가 아니다.
+      completed: false, executionError: String(error), growth, stateErrors,
+      retention: retention.failures.length ? retention : { ...retention, status: "INVALID", errors: [...retention.errors, String(error)] },
       numericStatus: diagnostic ? "DIAGNOSTIC_ONLY" : injectLeak ? "CONTROL_ONLY" : growth.length ? "FAIL" : "INVALID",
     });
     await persist();
@@ -311,5 +316,5 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
 /** 2% 초과는 result.json과 요약에 남기고, 합격은 보유 기준으로 판정한다. */
 export function expectMemoryRetention({ retention, growth, directory }: Pick<Awaited<ReturnType<typeof runSustainedMemory>>, "retention" | "growth" | "directory">) {
   if (growth.length) console.warn(`2% 조사 신호 초과 (${directory}): ${JSON.stringify(growth)}`);
-  expect(retention.status, JSON.stringify({ directory, retention, growth }, null, 2)).toBe(retention.v8 === "default" ? "NOT_RUN" : "PASS");
+  expect(retention.status, JSON.stringify({ directory, retention, growth }, null, 2)).toBe(retention.judgeBytes ? "PASS" : "NOT_RUN");
 }

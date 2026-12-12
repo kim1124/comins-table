@@ -10,14 +10,16 @@
 
 | 구분 | 기준 | 실행 |
 |---|---|---|
-| 정식 L3 | 10회 시점 대비 DOM Nodes·리스너 증가 0, JS Heap 반복당 50B 이하(10→300회와 100→300회 모두) | `npm run test:memory:counter -- --workers=1`. 브라우저를 `--js-flags=--max-opt=1`로 실행한다 |
-| 주입 대조 | 반복마다 작은 객체와 리스너를 남긴 실행이 위 기준에서 실패 | `npm run test:memory:instrumentation -- --workers=1` |
+| 정식 L3 | 10회 시점 대비 DOM Nodes·리스너 증가 0(이탈 후 안정화 포함), JS Heap 반복당 50B 이하(10→300회와 100→300회 모두) | `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:counter -- --workers=1`. 브라우저는 기본으로 `--js-flags=--max-opt=1`을 쓴다 |
+| 주입 대조 | 반복마다 작은 객체·리스너·DOM 노드를 남긴 실행이 위 기준에서 실패 | `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:instrumentation -- --workers=1` |
 | 조사 신호 | 최초 동일 상태 대비 세 지표 2% 초과 여부. `numericStatus`와 `growth`에 그대로 기록 | 기본 V8은 `MEMORY_AUDIT_V8=default`로 실행한다. 이 실행의 바이트 판정은 `NOT_RUN`이다 |
 | 퇴역 객체 | 종료·교체 뒤 남은 객체 0 | L1 명령 |
 | 장시간 | 최적화 컴파일러를 끈 40분 이상 복합 사용의 힙 평탄, 기본 V8 60분 이상 사용의 지연 p95 | 아직 저장소 명령이 없다. 별도 실행의 조건과 원시 결과를 작업 기록에 남긴다 |
 
 - 종합 판정기는 2% 초과 FAIL을 지우지 않는다. JS Heap만 초과했고 스냅샷 분류로 V8 코드임을 확인한 근거가 연결된 경우에만 출시 차단에서 제외한다. DOM·리스너 초과나 근거 없는 힙 초과는 계속 차단한다.
-- legacy 검사는 DOM·리스너 2% 초과를 실패로 유지하고 힙 초과는 `numericBudgets`에 기록한다.
+- legacy 검사는 한 번 방문하므로 최초 사용 비용과 누적을 구분하지 못한다. DOM·리스너 2% 초과는 실패로 유지하고 힙 초과는 `numericBudgets`에 FAIL로 기록한다. 기록된 힙 초과는 배포 빌드에서 같은 동작을 반복해 계속 느는지 확인한다.
+- 바이트 기준은 배포 빌드에서만 판정한다. 개발 빌드에서는 가상 스크롤이 반복당 약 5KB씩 늘었으나 같은 소스의 배포 빌드는 30B 이하였다. 개발 빌드 증가의 소유자는 추적하지 않았다. 개발 빌드 실행은 DOM·리스너 개수만 판정하고 바이트는 `NOT_RUN`으로 남긴다.
+- 카운터 명령의 통과만으로는 주입 대조가 확인되지 않는다. 종합 판정에는 대조 결과를 함께 연결한다.
 - 0.2.4 이전 기준의 0.2.4 정식 실행은 기본 V8에서 30회 중 30회 FAIL이다. 이 기록을 PASS로 바꾸지 않는다.
 
 ## 실제 Playground 개발·배포 빌드 분리
