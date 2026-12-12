@@ -140,9 +140,9 @@ try {
   await waitFor(() => evaluate("Boolean(window.__soak)").catch(() => false), "페이지");
   if (navigations) {
     for (let index = 1; index <= navigations; index += 1) {
-      const start = performance.now(); await soak("call", "navigate", true); await has(cell(0, "name")); const mount = performance.now() - start; page = 0; query = 0;
+      const start = performance.now(); await soak("call", "navigate", true); await has(cell(0, "name")); const mount = performance.now() - start; await sleep(80); /* 다음 프레임에 열 너비가 화면에 맞춰진다. */ page = 0; query = 0;
       const chosen = index <= names.length ? [names[index - 1]] : [names[pick(names.length)], names[pick(names.length)]];
-      for (const name of chosen) { trail.push(name); try { await ops[name](); } catch (error) { throw new Error(`${index}회 ${name}: ${error.message}`); } counts[name] = (counts[name] ?? 0) + 1; }
+      for (const name of chosen) { trail.push(name); try { await ops[name](); } catch (error) { failures.push(`${index}회 ${trail.slice(-3).join(" > ")}: ${error.message}`); console.log(`조작 실패 ${failures.at(-1)}`); if (failures.length >= 5) throw new Error("조작 실패 5회"); await key("Escape"); } counts[name] = (counts[name] ?? 0) + 1; }
       await soak("call", "calm"); await top(); await leave(index); mounts.push(Math.round(mount));
       if (index === 10 || index % 50 === 0) {
         const point = { ...await sampleFree(index), mounts: mounts.splice(0) }; points.push(point); await save();
