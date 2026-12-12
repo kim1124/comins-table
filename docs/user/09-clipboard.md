@@ -25,6 +25,8 @@ import {
 
 `copyCominsRow` and `pasteCominsRow` work with whole rows. `copyCominsCell` and `pasteCominsCell` work with one cell. `copyCominsCellRange` and `pasteCominsCellRange` work with the current selected range.
 
+For custom row IDs, overwriting preserves the target ID. A plain data row whose `getRowId` reads a uniquely identifiable own field such as `code` supports assigning a pasted ID to that field. When inserting a copy without an explicit ID, numeric IDs receive an unused number. Index-based IDs follow the inserted position, and business fields keep their values. When the row shape or identity cannot be preserved, or the paste would leave duplicate IDs, the operation returns the original state.
+
 `fillCominsCellRange` repeats a single value or rectangular source pattern. Version 0.1.11 also provides opt-in Visual Fill Handle UI.
 
 ## React Table Keyboard Flow

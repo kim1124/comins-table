@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- Preserve custom row identities during row paste and skip changes that would introduce duplicate IDs.
+- Keep generated pasted IDs numeric for numeric row keys and support row insertion with index-based keys.
+
 - Reduce repeated Table cell and Playground navigation work while preserving selection, popup focus, and route teardown.
 
 - Discard automatic Row height measurements when their layout or content generation expires or automatic height is disabled.

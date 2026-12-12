@@ -11,6 +11,8 @@ Core helper와 keyboard handler는 row copy/paste, cell copy/paste, multi-cell c
 0.2.x에서 루트와 `/clipboard`는 `cell.props` guard를 사용하는 React state 계약입니다. `/core`는 `cell.copyable`·`cell.pasteable`·`cell.disabled`를 직접 사용하는 중립 state 계약입니다. [0.2.0 마이그레이션](26-migration-0.2.0.md)을 참고하고 두 계약을 혼용하지 않습니다.
 `fillCominsCellRange`는 단일 값 또는 사각형 패턴을 반복하는 Core helper이며, 0.1.11부터 Visual Fill Handle UI도 옵션으로 제공합니다.
 
+사용자 정의 행 ID를 쓰는 표에서 행을 덮어쓸 때 대상 ID를 유지합니다. 일반 데이터 객체의 `getRowId`가 `code`처럼 명확히 식별할 수 있는 자체 필드를 읽으면 붙여넣기 ID를 그 필드에 지정할 수 있습니다. ID를 지정하지 않고 복사 행을 삽입할 때 숫자 ID에는 사용하지 않는 숫자를 부여합니다. 인덱스 기반 ID는 삽입 위치를 따르며 업무 데이터 필드의 값은 그대로 유지합니다. 행 구조나 ID를 안전하게 보존할 수 없거나 붙여넣기 후 ID가 중복되면 기존 상태를 반환합니다.
+
 <!-- comins-doc-example: fragment -->
 ```ts
 import {

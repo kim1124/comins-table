@@ -2,7 +2,7 @@ import type {
   CominsTableState, CominsRowId, CominsTableRuntimeColumn, CominsCopiedRow, CominsPasteRowOptions,
   CominsCellAddress, CominsCellRange, CominsCopiedCellRange, CominsCopiedCellRangeCell, CominsFillCellRangeOptions,
 } from "../model";
-import { addCominsRows, updateCominsRows, withRows } from "../state/table";
+import { defaultGetRowId, withRows } from "../state/table";
 import { findRowIndex, getNestedFieldValue, indexCominsRows } from "../state/access";
 import { getCominsVisibleColumns } from "../layout/columns";
 import { getCellRangeBounds } from "../selection/state";
@@ -17,14 +17,85 @@ function assignGeneratedRowId<TData>(row: TData, rowId: CominsRowId) {
   return row;
 }
 
+function isPlainDataRow(row: unknown): row is object {
+  if (!row || typeof row !== "object") {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(row);
+  return (prototype === Object.prototype || prototype === null) && Reflect.ownKeys(row).every((key) => {
+    const field = Object.getOwnPropertyDescriptor(row, key);
+    return field?.enumerable && "value" in field;
+  });
+}
+
+function resolvePastedRowId<TData>(
+  state: CominsTableState<TData>, row: TData, index: number, rowId: CominsRowId,
+) {
+  if (state.getRowId === defaultGetRowId) {
+    return assignGeneratedRowId(row, rowId);
+  }
+  let currentId: CominsRowId;
+  try {
+    currentId = state.getRowId(row, index);
+  } catch {
+    return undefined;
+  }
+  if (currentId === rowId) {
+    return row;
+  }
+  if (!isPlainDataRow(row)) {
+    return undefined;
+  }
+
+  // A getter cannot identify a writable field on its own. Test matching fields
+  // against the requested identity and decline ambiguous assignments.
+  let resolved: TData | undefined;
+  for (const key of Reflect.ownKeys(row)) {
+    if (Object.getOwnPropertyDescriptor(row, key)?.value !== currentId) {
+      continue;
+    }
+
+    try {
+      const candidate = { __proto__: Object.getPrototypeOf(row), ...row, [key]: rowId };
+      if (state.getRowId(candidate, index) !== rowId) {
+        continue;
+      }
+      if (resolved !== undefined) {
+        return undefined;
+      }
+      resolved = candidate;
+    } catch {
+      // A speculative assignment may violate the application's row shape.
+      continue;
+    }
+  }
+  return resolved;
+}
+
+function withUniquePastedRows<TData>(state: CominsTableState<TData>, rows: TData[]) {
+  const next = withRows(state, rows);
+  return new Set(next.rowIds).size === next.rowIds.length ? next : state;
+}
+
 function createCopiedRowId(existingIds: readonly CominsRowId[], sourceRowId: CominsRowId) {
+  if (typeof sourceRowId === "number") {
+    const ids = new Set(existingIds);
+    let nextId = Number.isSafeInteger(sourceRowId) && sourceRowId < Number.MAX_SAFE_INTEGER
+      ? sourceRowId + 1
+      : 0;
+    while (ids.has(nextId)) {
+      nextId = nextId === Number.MAX_SAFE_INTEGER ? 0 : nextId + 1;
+    }
+    return nextId;
+  }
+
   let index = 1;
-  let nextId = `${String(sourceRowId)}-copy-${index}`;
+  let nextId = `${sourceRowId}-copy-${index}`;
   const ids = new Set(existingIds.map(String));
 
   while (ids.has(nextId)) {
     index += 1;
-    nextId = `${String(sourceRowId)}-copy-${index}`;
+    nextId = `${sourceRowId}-copy-${index}`;
   }
 
   return nextId;
@@ -49,35 +120,54 @@ export function pasteCominsRow<TData>(
   copied: CominsCopiedRow<TData>,
   options: CominsPasteRowOptions<TData>,
 ) {
+  const usesDefaultRowId = state.getRowId === defaultGetRowId;
   if (options.mode === "append") {
     const rowId = options.getNewRowId?.(copied.row);
-    const row = rowId === undefined ? copied.row : assignGeneratedRowId(copied.row, rowId);
+    const row = rowId === undefined ? copied.row : resolvePastedRowId(state, copied.row, state.rows.length, rowId);
+    return row === undefined ? state : withUniquePastedRows(state, [...state.rows, row]);
+  }
 
-    return addCominsRows(state, [row]);
+  const targetIndex = findRowIndex(state, options.targetRowId);
+  if (targetIndex < 0) {
+    return state;
   }
 
   if (options.mode === "insert-after") {
-    const targetIndex = findRowIndex(state, options.targetRowId);
-
-    if (targetIndex < 0) {
+    const insertionIndex = targetIndex + 1;
+    let rowId = options.getPastedRowId?.(copied.row);
+    if (rowId === undefined) {
+      const sourceRowId = state.getRowId(copied.row, targetIndex);
+      if (!usesDefaultRowId && state.getRowId(copied.row, insertionIndex) !== sourceRowId) {
+        // Positional IDs can be assigned by the getter without rewriting the row.
+        const rows = [...state.rows];
+        rows.splice(insertionIndex, 0, copied.row);
+        const inserted = withUniquePastedRows(state, rows);
+        if (inserted !== state) return inserted;
+      }
+      rowId = createCopiedRowId(state.rowIds, usesDefaultRowId ? String(sourceRowId) : sourceRowId);
+    }
+    const row = resolvePastedRowId(state, copied.row, insertionIndex, rowId);
+    if (row === undefined) {
       return state;
     }
-
-    const sourceRowId = state.getRowId(copied.row, targetIndex);
-    const rowId = options.getPastedRowId?.(copied.row) ?? createCopiedRowId(state.rowIds, sourceRowId);
-    const row = assignGeneratedRowId(copied.row, rowId);
     const rows = [...state.rows];
-    rows.splice(targetIndex + 1, 0, row);
-
-    return withRows(state, rows);
+    rows.splice(insertionIndex, 0, row);
+    return withUniquePastedRows(state, rows);
   }
 
-  return updateCominsRows(state, [
-    {
-      id: options.targetRowId,
-      patch: assignGeneratedRowId(copied.row, options.targetRowId) as Partial<TData>,
-    },
-  ]);
+  const target = state.rows[targetIndex]!;
+  if (!usesDefaultRowId && (!isPlainDataRow(target) || !isPlainDataRow(copied.row))) {
+    return state;
+  }
+  const patch = usesDefaultRowId ? assignGeneratedRowId(copied.row, options.targetRowId) : copied.row;
+  const merged = { __proto__: usesDefaultRowId ? Object.prototype : Object.getPrototypeOf(target), ...target, ...patch };
+  const row = usesDefaultRowId ? merged : resolvePastedRowId(state, merged, targetIndex, options.targetRowId);
+  if (row === undefined) {
+    return state;
+  }
+  const rows = [...state.rows];
+  rows[targetIndex] = row;
+  return withUniquePastedRows(state, rows);
 }
 
 export function copyCominsCellRange<TData>(
