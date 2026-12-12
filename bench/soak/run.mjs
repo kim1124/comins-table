@@ -130,8 +130,8 @@ async function sample(minute) {
   return { minute, version, beforeGc: used, heap: heap.usedSize, backing: heap.backingStorageSize, ...dom, latency, longTasks, ...(flag("registry") ? JSON.parse(await soak("alive")) : {}) };
 }
 
-const failures = [], mounts = [], trail = [], points = [], counts = {}, names = Object.keys(ops), started = Date.now();
-const save = () => writeFile(path.join(out, "soak.json"), JSON.stringify({ rows, cols, minutes, source, jsFlags: option("js-flags"), browser: browser.version, counts, errors, failures, points }));
+const slow = {}, failures = [], mounts = [], trail = [], points = [], counts = {}, names = Object.keys(ops), started = Date.now();
+const save = () => writeFile(path.join(out, "soak.json"), JSON.stringify({ rows, cols, minutes, source, jsFlags: option("js-flags"), browser: browser.version, counts, errors, failures, slow, points }));
 const snapshot = async name => { if (flag("snapshots") || (flag("every-minute") && name.startsWith("minute"))) try { await writeFile(path.join(out, `${name}.heapsnapshot.gz`), gzipSync(await takeSnapshot(session))); } catch (error) { console.log(`스냅샷 실패 ${name}: ${error.message}`); } };
 try {
   await session.send("Page.enable"); await session.send("Runtime.enable");
@@ -163,7 +163,7 @@ try {
         await writeFile(path.join(out, `failure-${failures.length}.png`), Buffer.from((await session.send("Page.captureScreenshot")).data, "base64"));
         if (failures.length >= 5) throw new Error("조작 실패 5회"); await key("Escape"); await soak("call", "calm"); await top();
       }
-      await soak("observe"); counts[name] += 1;
+      await soak("observe"); counts[name] += 1; (slow[name] ??= []).push(await soak("longest"));
     }
     if (minute % REPLACE === 0) { version += 1; await soak("call", "replace", version); await soak("call", "tree", version); await soak("call", "grouped", version); await attr(main, "data-version", `v${version}`); }
     points.push(await sample(minute)); await save();

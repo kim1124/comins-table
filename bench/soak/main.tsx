@@ -131,7 +131,7 @@ function Remote() {
 }
 
 // 입력 이벤트에서 그 결과가 그려진 다음 작업까지의 시간과 50ms가 넘는 작업을 잰다. 1분마다 비운다.
-let latency: number[] = [], longTasks: number[] = [];
+let latency: number[] = [], longTasks: number[] = [], from = 0;
 const channel = new MessageChannel();
 let waiting: number[] = [];
 channel.port1.onmessage = () => { const now = performance.now(); for (const start of waiting) latency.push(Math.round((now - start) * 10) / 10); waiting = []; };
@@ -157,7 +157,8 @@ Object.assign(window, { __soak: {
   // 실제 OS 클립보드는 건드리지 않는다.
   paste(selector: string, text: string) { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", text); const target = $(selector)!; target.focus(); return !target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData })); },
   observe() { if (registry) for (const root of tableRoots(document.body)) { track("dom", root); for (const state of readTableStates(root)) track("state", state); } },
-  drain() { const result = JSON.stringify({ latency, longTasks }); latency = []; longTasks = []; return result; },
+  longest() { const result = Math.max(0, ...longTasks.slice(from)); from = longTasks.length; return result; },
+  drain() { from = 0; const result = JSON.stringify({ latency, longTasks }); latency = []; longTasks = []; return result; },
   // 시험 화면 자신이 마지막 표를 붙잡지 않게 한다.
   forget() { for (const name of Object.keys(api)) if (name !== "navigate" && name !== "tick") delete api[name]; main = { current: null }; },
   alive() { const alive: Record<string, number> = {}; entries = entries.filter(entry => entry.ref.deref()); for (const entry of entries) alive[entry.kind] = (alive[entry.kind] ?? 0) + 1; return JSON.stringify({ alive, registered }); },
