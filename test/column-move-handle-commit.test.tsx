@@ -237,3 +237,67 @@ it("keeps sort suppression through another pointer's input after Escape", () => 
     vi.useRealTimers();
   }
 });
+
+it("keeps sort suppression when another pointer clicks the same header before the first pointer ends", () => {
+  const { root, find, close } = mount();
+  const onChangeSort = vi.fn();
+  vi.useFakeTimers();
+
+  try {
+    act(() => root.render(<CominsTable data={rows} getRowId={getRowId} onChangeSort={onChangeSort}
+      columns={[{ field: "name", label: "Name", sort: true }, { field: "age", label: "Age" }]} />));
+    const header = find("header-name");
+    pointer("pointerdown", find("column-move-handle-name"), 1);
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" })));
+
+    pointer("pointerup", window, 2);
+    act(() => header.click());
+    act(() => vi.runOnlyPendingTimers());
+    pointer("pointerup", window, 1);
+    act(() => header.click());
+    expect(onChangeSort).not.toHaveBeenCalled();
+
+    act(() => vi.runOnlyPendingTimers());
+    act(() => header.click());
+    expect(onChangeSort).toHaveBeenCalledTimes(1);
+  } finally {
+    close();
+    vi.useRealTimers();
+  }
+});
+
+it("ends the column drag when the layout callback throws", () => {
+  const { root, find, close } = mount();
+  const error = new Error("consumer layout failure");
+  const reported = vi.fn((event: ErrorEvent) => event.preventDefault());
+  const onChangeColumnLayout = vi.fn(() => { throw error; });
+  const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  const add = vi.spyOn(window, "addEventListener");
+  const remove = vi.spyOn(window, "removeEventListener");
+  const live = () => add.mock.calls.filter(([type]) => type === "pointermove").length
+    - remove.mock.calls.filter(([type]) => type === "pointermove").length;
+
+  try {
+    act(() => root.render(<CominsTable data={rows} getRowId={getRowId} onChangeColumnLayout={onChangeColumnLayout}
+      columns={[{ field: "name", label: "Name" }, { field: "age", label: "Age" }]} />));
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => find("header-name") });
+    window.addEventListener("error", reported);
+    const idle = live();
+    pointer("pointerdown", find("column-move-handle-age"), 1);
+    expect(live()).toBe(idle + 1);
+    pointer("pointermove", window, 1);
+    pointer("pointerup", window, 1);
+
+    expect(onChangeColumnLayout).toHaveBeenCalledTimes(1);
+    expect(reported.mock.calls[0]?.[0].error).toBe(error);
+    expect(live()).toBe(idle);
+    expect(find("header-age").dataset.columnPlaceholder).toBeUndefined();
+  } finally {
+    window.removeEventListener("error", reported);
+    add.mockRestore();
+    remove.mockRestore();
+    if (originalHitTest) Object.defineProperty(document, "elementFromPoint", originalHitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+    close();
+  }
+});

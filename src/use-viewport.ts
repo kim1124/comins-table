@@ -68,7 +68,7 @@ export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
     });
   }, [initial]);
   const onViewportRequest = useCallback(async (request: CominsViewportRequest) => {
-    if (request.signal.aborted || request.revision !== initial.revision) return;
+    if (request.signal.aborted || request.revision !== initial.revision || activeInitial.current !== initial) return;
     return runViewportRequest({ request, getRows: request => latest.current.getRows(request), dispatch });
   }, [initial, dispatch]);
   const onChangeData = useCallback((next: CominsViewportData<T>) => {

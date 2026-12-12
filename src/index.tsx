@@ -4363,7 +4363,10 @@ function CominsTableInner<TData, TGroup>(
       return false;
     }
 
-    clearSuppressedSortClick();
+    // The canceled pointer is still down, so this click came from another pointer.
+    if (suppressedSortClickRef.current.pendingPointerId === undefined) {
+      clearSuppressedSortClick();
+    }
 
     return true;
   };
@@ -4797,21 +4800,24 @@ function CominsTableInner<TData, TGroup>(
 
       if (current !== interaction || upEvent.pointerId !== pointerId) return;
 
-      if (current.active) {
-        const target = getColumnMoveTarget(upEvent.clientX, upEvent.clientY);
+      try {
+        if (current.active) {
+          const target = getColumnMoveTarget(upEvent.clientX, upEvent.clientY);
 
-        if (target && options.resolveTarget(target) === "valid") {
-          options.commitTarget(target);
+          if (target && options.resolveTarget(target) === "valid") {
+            options.commitTarget(target);
+          }
+        }
+      } finally {
+        // A throwing layout callback must not leave the gesture's listeners and preview behind.
+        if (columnPointerInteractionRef.current === interaction) {
+          if (current.cancelSort) {
+            scheduleSuppressedSortClickClear();
+          }
+
+          clearColumnPointerInteraction();
         }
       }
-
-      if (columnPointerInteractionRef.current !== interaction) return;
-
-      if (current.cancelSort) {
-        scheduleSuppressedSortClickClear();
-      }
-
-      clearColumnPointerInteraction();
     };
     const handlePointerCancel = (cancelEvent: PointerEvent) => {
       if (columnPointerInteractionRef.current !== interaction || cancelEvent.pointerId !== pointerId) return;
