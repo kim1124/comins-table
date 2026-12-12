@@ -1,1 +1,1 @@
-{ "extends": "../tsconfig.json", "compilerOptions": { "types": [] }, "include": ["app", "perf"] }
+{ "extends": "../tsconfig.json", "compilerOptions": { "types": [] }, "include": ["app", "perf", "soak"] }
