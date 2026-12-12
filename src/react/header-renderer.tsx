@@ -107,6 +107,7 @@ export type CominsHeaderRenderEnvironment<TData> = {
   filteringRequested: boolean;
   normalizedColumnFilterById: Map<string, CominsNormalizedColumnFilterRule<TData>>;
   consumeSuppressedSortClick: (columnId: string) => boolean;
+  suppressSortClickAfterResize: (columnId: string) => void;
   activateHeaderSort: (column: CominsTableRuntimeColumn<TData>, additive: boolean) => void;
   filterSourceRows: CominsColumnFilterOptionsInput<TData>["rows"];
   columnFiltering: CominsColumnFilteringConfig | undefined;
@@ -147,6 +148,7 @@ export function renderCominsHeaderCell<TData>(
     filteringRequested,
     normalizedColumnFilterById,
     consumeSuppressedSortClick,
+    suppressSortClickAfterResize,
     activateHeaderSort,
     beginHeaderPointerInteraction,
     filterSourceRows,
@@ -609,6 +611,8 @@ export function renderCominsHeaderCell<TData>(
           };
           const handlePointerUp = () => {
             cleanup();
+            // Releasing away from the handle makes the browser click the header itself.
+            suppressSortClickAfterResize(column.id);
             setResizingColumnId(null);
           };
           const handlePointerCancel = () => {

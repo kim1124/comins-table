@@ -4332,6 +4332,15 @@ function CominsTableInner<TData, TGroup>(
       }
     }, 0);
   };
+  const suppressSortClickAfterResize = (columnId: string) => {
+    // A canceled column drag still owns the suppression until its own pointer ends.
+    if (suppressedSortClickRef.current?.pendingPointerId !== undefined) {
+      return;
+    }
+
+    suppressNextSortClick(columnId);
+    scheduleSuppressedSortClickClear();
+  };
   const keepSuppressedSortClickUntilPointerEnd = (pointerId: number) => {
     const suppressed = suppressedSortClickRef.current;
 
@@ -6462,6 +6471,7 @@ function CominsTableInner<TData, TGroup>(
     filteringRequested,
     normalizedColumnFilterById,
     consumeSuppressedSortClick,
+    suppressSortClickAfterResize,
     activateHeaderSort,
     beginHeaderPointerInteraction,
     filterSourceRows,

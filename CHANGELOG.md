@@ -47,6 +47,7 @@ Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 1
 
 - Keep Column and Column Group drags bound to the pointer that started them. After Escape, a click from another pointer no longer sorts the column.
 - End a column drag cleanly when `onChangeColumnLayout` throws.
+- A column resize that ends over its own header, for example past the minimum width, no longer sorts the column.
 - End row, group, Tree, cell-range, and Fill gestures when a callback removes the Table, disables the target, or starts another gesture.
 - Reject a cross-table transfer when conflict resolution removes or replaces a participating Table.
 - Keep Column Groups inside their own Table, and preserve group boundaries, widths, and column IDs when restoring a layout.
