@@ -31,6 +31,12 @@ export function scoreGrowth(xs, ys) {
   return { ...fit, monotonic, first: ys[0], last: ys.at(-1), fail };
 }
 
+/** 한 번 생기고 멈추는 V8 원형 객체와 계속 쌓이는 객체를 가르는 보조 판정. 원래 판정을 대신하지 않는다. */
+export function scoreLateGrowth(xs, ys) {
+  const half = Math.floor(xs.length / 2);
+  return scoreGrowth(xs.slice(half), ys.slice(half));
+}
+
 export function scoreRetired(alive) {
   return { alive, fail: alive > 0 };
 }

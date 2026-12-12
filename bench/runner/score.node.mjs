@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { linear, scoreByteFloor, scoreBytes, scoreGrowth, scoreLegacy, scoreRetired } from "./score.mjs";
+import { linear, scoreByteFloor, scoreBytes, scoreGrowth, scoreLateGrowth, scoreLegacy, scoreRetired } from "./score.mjs";
 
 const xs = Array.from({ length: 30 }, (_, i) => i + 1);
 
@@ -15,6 +15,13 @@ test("일정한 개수는 PASS이며 한 번만 남은 객체는 L1이 맡는다
   assert.equal(scoreGrowth(xs, xs.map(() => 101)).fail, false);
   assert.equal(scoreRetired(1).fail, true);
   assert.equal(scoreRetired(0).fail, false);
+});
+test("후반 판정은 계단은 통과시키고 매회·격회 누적은 잡는다", () => {
+  const step = xs.map(x => x < 5 ? 916 : x === 5 ? 930 : 947);
+  assert.equal(scoreGrowth(xs, step).fail, true);
+  assert.equal(scoreLateGrowth(xs, step).fail, false);
+  assert.equal(scoreLateGrowth(xs, xs.map(x => 100 + x)).fail, true);
+  assert.equal(scoreLateGrowth(xs, xs.map(x => 100 + Math.ceil(x / 2))).fail, true);
 });
 test("증감을 반복하는 잡음은 PASS", () => {
   assert.equal(scoreGrowth(xs, xs.map(x => 100 + (x % 2) * 5)).fail, false);

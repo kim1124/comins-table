@@ -1,4 +1,4 @@
-// node bench/runner/run.mjs [--smoke] [--only=lifetime|count|bytes|maxopt] [--modes=a,b] [--repeats=3] [--out=name] [--js-flags=--max-opt=1] [--feature=name] [--no-focus-reset]
+// node bench/runner/run.mjs [--smoke] [--only=lifetime|count|bytes|maxopt] [--modes=a,b] [--repeats=3] [--out=name] [--js-flags=--max-opt=1] [--feature=name] [--no-focus-reset] [--src=folder]
 import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -18,6 +18,7 @@ const feature = option("feature", "column-groups");
 // 출력 이름마다 빌드를 나눠, 진행 중인 다른 실행이 제공하는 파일을 덮지 않는다.
 const out = option("out", smoke ? "smoke" : "pilot");
 const jsFlags = option("js-flags");
+const source = option("src");
 const focusReset = !process.argv.includes("--no-focus-reset");
 const modes = option("modes", allModes.join(",")).split(",");
 const repeats = Number(option("repeats", smoke ? 1 : 3));
@@ -168,7 +169,7 @@ function foreignMeasurement() {
 
 await mkdir(directory, { recursive: true });
 const git = args => spawnSync("git", args, { cwd: worktree, encoding: "utf8" }).stdout.trim();
-const summary = { feature, focusReset, startedAt: new Date().toISOString(), commit: git(["rev-parse", "HEAD"]), dirty: git(["status", "--short"]), node: process.version, rules: RULES, countPlan, bytePlan, legacySteps, runs: [] };
+const summary = { feature, source: source || "src", focusReset, startedAt: new Date().toISOString(), commit: git(["rev-parse", "HEAD"]), dirty: git(["status", "--short"]), node: process.version, rules: RULES, countPlan, bytePlan, legacySteps, runs: [] };
 const persist = () => writeFile(path.join(directory, "summary.json"), JSON.stringify(summary, null, 1));
 const jobs = [];
 // 반복을 바깥에 두어 시간대 편향이 한 모드에 몰리지 않게 한다.
@@ -181,7 +182,7 @@ for (let repeat = 1; repeat <= repeats; repeat += 1) {
   if (!jsFlags && ["all", "maxopt"].includes(only)) jobs.push({ kind: "bytes", mode: "none", repeat, jsFlags: "--max-opt=1" });
 }
 const builds = {};
-for (const job of jobs) { const key = `${job.mode}/${job.kind === "lifetime"}`; builds[key] ??= await buildVariant(feature, job.mode, job.kind === "lifetime", `dist-${out.replaceAll("/", "-")}`); }
+for (const job of jobs) { const key = `${job.mode}/${job.kind === "lifetime"}`; builds[key] ??= await buildVariant(feature, job.mode, job.kind === "lifetime", `dist-${out.replaceAll("/", "-")}`, source); }
 for (const job of jobs) {
   const started = Date.now(), foreign = foreignMeasurement();
   const dist = builds[`${job.mode}/${job.kind === "lifetime"}`];
