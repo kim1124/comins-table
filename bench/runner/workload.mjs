@@ -150,11 +150,12 @@ const scenarios = {
     // 팝업을 연 채로 이탈한다(기존 column-groups-open-ui-unmount 시나리오와 같은 종료 상태).
     await leave();
   },
-  // 같은 구간, 매번 새로운 구간, 재방문 구간을 차례로 스크롤한 뒤 중간 위치에서 이탈한다.
+  // 같은 구간, 새로운 구간, 재방문 구간을 차례로 스크롤한 뒤 중간 위치에서 이탈한다.
+  // 물리 높이 압축 때문에 먼 구간일수록 실제 행이 어긋나므로 새 구간은 50개 안에서 돈다.
   async virtualization({ enter, until, wheel, leave }, index) {
     await enter();
     await until(row(0));
-    const body = ".comins-table__body-viewport", fresh = 2000 + index * 1300;
+    const body = ".comins-table__body-viewport", fresh = 2000 + index % 50 * 1300;
     await wheel(body, PHYSICAL_ROW * 1000);
     await until(row(1003));
     await wheel(body, PHYSICAL_ROW * (fresh - 1000));
