@@ -19,6 +19,7 @@ const feature = option("feature", "column-groups");
 const out = option("out", smoke ? "smoke" : "pilot");
 const jsFlags = option("js-flags");
 const source = option("src");
+const saveAlways = process.argv.includes("--save");
 const focusReset = !process.argv.includes("--no-focus-reset");
 const modes = option("modes", allModes.join(",")).split(",");
 const repeats = Number(option("repeats", smoke ? 1 : 3));
@@ -77,7 +78,7 @@ async function withPage(dist, jsFlags, body) {
 }
 
 async function saveOnFail(scores, files) {
-  if (!Object.values(scores).some(score => score.fail)) return [];
+  if (!saveAlways && !Object.values(scores).some(score => score.fail)) return [];
   const saved = [];
   for (const [label, text] of files) {
     const file = path.join(directory, `${label}.heapsnapshot.gz`);

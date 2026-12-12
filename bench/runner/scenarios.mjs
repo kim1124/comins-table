@@ -70,8 +70,9 @@ export const extraScenarios = {
     const list = '[data-comins-virtual-list-expanded="true"] .comins-table__component-virtual-list-items';
     await enter(); await until(row(1));
     await click(`${cell(0, "more")} .comins-table__component-virtual-list-more`); await until(list);
-    await wheel(`${cell(0, "more")} ${list}`, 2800); await until(`${cell(0, "more")} .comins-table__component-virtual-list-spacer`);
-    await click(`${cell(0, "more")} [data-comins-virtual-list-item]:nth-of-type(7)`); await until('[data-log^="item-"]');
+    // 스크롤 뒤에는 항목 위치가 실행마다 달라지므로 맨 위에서 항목을 고른 다음 스크롤한다.
+    await click(`${cell(0, "more")} [data-comins-virtual-list-item]:nth-of-type(3)`); await until('[data-log="item-2"]');
+    await wheel(`${cell(0, "more")} ${list}`, 2800); await until(`${cell(0, "more")} .comins-table__component-virtual-list-spacer:first-child`);
     await click(`${cell(0, "search")} .comins-table__component-virtual-list-search`); await type("item");
     await leaveByKey(); await settled();
   },
