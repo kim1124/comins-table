@@ -11,10 +11,83 @@
 
 ### Fixed
 
+- Keep Column and Column Group drags bound to the pointer that started them.
+- Keep native copy events within the Table that contains the event target, including nested Tables.
+- Preserve focus moved by the application after a Row Detail collapses.
+- Apply `setMoveTargetRow` to the current page's visible row indexes and preserve the row order outside that page.
 - Preserve custom row identities during row paste and skip changes that would introduce duplicate IDs.
 - Keep generated pasted IDs numeric for numeric row keys and support row insertion with index-based keys.
+- Shrink a dragged cell range to one cell when the pointer returns to the starting cell.
+- Prevent idle viewport growth and unnecessary scrolling when non-virtual table rows render taller than their configured height.
+- Reduce retention of previous Tree data and callbacks when collapsed parent rows are replaced in React 18.
+- Reduce references that column move handles retain to previous data and callbacks when columns are replaced in React 18.
+- Keep Row Detail buttons from retaining previous data arrays and callbacks as rows are replaced in React 18. Preserve the current expansion state and unsaved cell input.
+- Release edited rows from the Viewport change list when a smaller cache evicts their blocks. Keep edits for retained rows and preserve the original `onEdit` notification.
+- Prevent unchanged filter popover positions and horizontal-only virtual scrolling from queuing redundant React updates. Keep the popover aligned during layout changes and preserve vertical scrolling when virtualization resumes.
+- Close the previous cell's tooltip when the pointer or keyboard focus returns to a cell whose tooltip was dismissed with Escape. Allow the first interaction with a replacement cell to show its tooltip even when it reuses the original row and column IDs.
+- Release the serialized row and column IDs for an Escape-dismissed tooltip when its former cell element is collected in environments with `WeakRef`. Preserve tooltip reopening when a virtualized cell moves between slots.
+- Release replaced `useCominsViewport` options and callbacks. Preserve request results, errors, and cancellations when React temporarily hides the provider so visible rows can load again.
+- Use the latest committed selection, sort, sort model, and column layout callbacks for Table ref commands. Release replaced callbacks and exclude deleted rows from selection requests made during data changes.
+- Release a retired cross-table drop target during row and group drags. Cancel stale scrolling and focus, and reject transfers when conflict resolution removes or replaces a participating table.
+- Recheck whether a cell can be selected or a row can be dragged after a synchronous drag callback disables or removes the target.
+- Prevent pointer gestures from reattaching listeners or starting fill animations after a drag callback removes the Table or starts another gesture.
+- Restore automatic Row Detail height measurement when React StrictMode reconnects a virtualized detail after scrolling.
+- Scope native radio groups in the large virtualized Playground example to its mounted form so their names are released on navigation.
+- Cancel Tree drag previews and drops when a consumer callback disconnects or supersedes the active gesture.
+- Restore Tree drag handle focus at the committed source row after a rejected click, so keyboard dragging can start on the next input.
+- Stop stale cell-range gestures when the starting cell loses selection eligibility, and use reconciled Viewport rows when extending a range.
+- Skip cell-range drag registration when focus handlers remove the cell or retire the table.
+- Release retired cross-table drag targets when transfer validation removes a table or ends the active gesture.
+- Release replaced row data while cross-table rejection feedback is visible, and keep one feedback timer when a renderer triggers another rejection.
+- Discard cross-table rejection feedback when its custom renderer synchronously removes either table.
+- Release the first Tree Grid row projection after controlled data changes by keeping drag cleanup independent of the mounting render.
+- Release retired virtual rows in the Tree Grid Playground by keeping only the displayed drag result in state.
+- Prevent a Tree Grid drag from starting when its `onBeforeRowDrag` callback synchronously removes the table or disables dragging.
+- Build visible Tree Grid rows in one traversal while validating IDs in collapsed branches.
+- Collect Tree Grid leaf rows for aggregates only when a summary is configured.
+- Keep the CRUD example table stable while editing its JSON draft.
+- Avoid rebuilding the Ref API example table inputs when its controls update selection, sorting, or saved layout.
+- Render Tree and row detail controls outside the common Table cell renderer.
+- Build virtual row slots directly from the prepared row indexes and groups.
+- Reuse Playground row-group callbacks so expanding and collapsing groups keeps the existing group models.
+- Materialize only the rendered items for a dense cell virtual list with an empty search query.
+- Scope the Playground radio example to its own form so its browser radio-group metadata is released on navigation.
+- Use one Worker to inspect and import single-sheet workbooks in the Playground.
+- Avoid rerendering the XLSX Playground sample contents when resetting an already empty sheet list.
+- Position cell tooltips during the opening commit without a second React render.
+- Allocate cell tooltip interaction state on first use.
+- Restore focused cell tooltips and clear retired hover tooltips when React reconnects effects.
+- Build fixed-height Tree Grid slots for the rendered window and keep keyboard drag navigation across virtual rows.
+- Parse Playground CSV imports in a Worker that terminates on completion or navigation. Keep the local file-reader fallback when Workers cannot start.
+- Release focused article editors and Column Filter inputs before changing Playground routes.
+
+- Release replaced same-ID rows held by React development render stacks while preserving Header and body callback order.
+- Discard native editing history when a Playground documentation search is completed. Undo remains available while editing the current query.
+- Inline the Playground favicon so same-document navigation does not re-request the SVG.
+- Release CSV and XLSX download URLs and cancel pending cleanup timers when leaving their Playground examples.
+- Reuse CSV and XLSX previews while their rows stay the same during file operations.
+- Keep a non-virtual viewport at its existing end when the separate horizontal scrollbar appears and reduces the body height.
+
+- Prepare visible Column field paths once per body render and read flat fields directly, preserving nested cell values.
+
+- Publish Cross-Table Drag snapshots only after React commits and clear retired registrations when their Table unmounts.
+
+- Create Viewport request sessions only for remote tables and reduce repeated column pinning, Header, and Summary rendering work.
+- Skip Viewport request owner setup until a remote data model is active.
+
+- Skip no-op virtual scroll and Viewport anchor updates that can retain an unmounted React root and its row data.
+
+- Release retired table data when consumers keep a copy of a Table ref or one of its methods.
+
+- Block header input during Column and Header Group moves on React 18, with the same behavior on React 19.
 
 - Reduce repeated Table cell and Playground navigation work while preserving selection, popup focus, and route teardown.
+
+- Remove a redundant internal Table ref wrapper and reduce Playground route rendering work while keeping the public Table ref and route lifecycle.
+
+- Reuse each Header cell's sort lookup and build custom Header data only when a renderer or component array needs it.
+
+- Allocate Header renderer caches only for custom renderers, keep sort indicator DOM stable across sorting changes, and reuse fixed Playground translations across navigation.
 
 - Discard automatic Row height measurements when their layout or content generation expires or automatic height is disabled.
 

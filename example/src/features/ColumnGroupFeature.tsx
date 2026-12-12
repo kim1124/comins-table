@@ -14,6 +14,27 @@ import {
 import { createExampleRows, type PersonRow } from "../fixtures/people";
 import { defineLocalizedText, usePlaygroundLocale } from "../i18n/playground-locale";
 
+const messages = {
+  richName: defineLocalizedText("name", "name"),
+  richColumnAction: defineLocalizedText("Rich column label action", "Rich column label action"),
+  action: defineLocalizedText("action", "action"),
+  richGroupAction: defineLocalizedText("Rich group label action", "Rich group label action"),
+  basicsDescription: defineLocalizedText("2Depth Header의 parent 이동, parent 리사이즈, Header 그룹 표시/숨김을 확인합니다.", "Move and resize parent headers and show or hide Header groups in a two-level Header."),
+  basicsTitle: defineLocalizedText("Header 그룹 기본", "Header group basics"),
+  showProfile: defineLocalizedText("Header 그룹 1 표시", "Show Header group 1"),
+  showStatus: defineLocalizedText("Header 그룹 2 표시", "Show Header group 2"),
+  reset: defineLocalizedText("초기화", "Reset"),
+  richActionOutput: defineLocalizedText("Rich header label actions", "Rich header label actions"),
+  richOrderOutput: defineLocalizedText("Rich header layout order", "Rich header layout order"),
+  dynamicDescription: defineLocalizedText("SelectBox에서 선택한 자식 column id만 columns prop에 전달해 columnGroups normalize 결과를 확인합니다.", "Pass only child column IDs selected in the SelectBox to columns and inspect the normalized columnGroups result."),
+  dynamicTitle: defineLocalizedText("Header 그룹 동적 표시", "Dynamic Header groups"),
+  selectColumns: defineLocalizedText("컬럼 선택", "Select columns"),
+} as const;
+
+const groupLabels = headerColumnGroups.map((_, index) =>
+  defineLocalizedText(`Header 그룹 ${index + 1}`, `Header Group ${index + 1}`),
+);
+
 const columnGroupRowTemplates = createExampleRows(30);
 
 function createColumnGroupSample() {
@@ -23,6 +44,8 @@ function createColumnGroupSample() {
 
 const getExampleRowId = (row: PersonRow) => row.id;
 const samplePagination = { pageIndex: 0, pageSize: 30 };
+const sampleTheme = Object.freeze({ density: "compact" as const });
+const draggableSampleRows = Object.freeze({ draggable: true });
 
 const columnGroupIdByColumnId = new Map(
   headerColumnGroups.flatMap((group) => group.children.map((columnId) => [columnId, group.id] as const)),
@@ -49,15 +72,15 @@ export function ColumnGroupFeature() {
                   ...column,
                   label: (
                     <span>
-                      <span>{text(defineLocalizedText("name", "name"))}</span>{" "}
+                      <span>{text(messages.richName)}</span>{" "}
                       <button
-                        aria-label={text(defineLocalizedText("Rich column label action", "Rich column label action"))}
+                        aria-label={text(messages.richColumnAction)}
                         onClick={() =>
                           setRichLabelActions((current) => ({ ...current, column: current.column + 1 }))
                         }
                         type="button"
                       >
-                        {text(defineLocalizedText("action", "action"))}
+                        {text(messages.action)}
                       </button>
                     </span>
                   ),
@@ -70,7 +93,7 @@ export function ColumnGroupFeature() {
   const localizedHeaderColumnGroups = useMemo(
     () => headerColumnGroups.map((group, index) => ({
       ...group,
-      label: text(defineLocalizedText(`Header 그룹 ${index + 1}`, `Header Group ${index + 1}`)),
+      label: text(groupLabels[index]!),
     })),
     [text],
   );
@@ -85,13 +108,13 @@ export function ColumnGroupFeature() {
                     <span>
                       <span>{group.label}</span>{" "}
                       <button
-                        aria-label={text(defineLocalizedText("Rich group label action", "Rich group label action"))}
+                        aria-label={text(messages.richGroupAction)}
                         onClick={() =>
                           setRichLabelActions((current) => ({ ...current, group: current.group + 1 }))
                         }
                         type="button"
                       >
-                        {text(defineLocalizedText("action", "action"))}
+                        {text(messages.action)}
                       </button>
                     </span>
                   ),
@@ -128,36 +151,33 @@ export function ColumnGroupFeature() {
       <div className="header-example-showcase">
         <section data-testid="header-example-groups">
           <FeatureSampleSection
-            description={text(defineLocalizedText(
-              "2Depth Header의 parent 이동, parent 리사이즈, Header 그룹 표시/숨김을 확인합니다.",
-              "Move and resize parent headers and show or hide Header groups in a two-level Header.",
-            ))}
+            description={text(messages.basicsDescription)}
             id="header-groups"
-            title={text(defineLocalizedText("Header 그룹 기본", "Header group basics"))}
+            title={text(messages.basicsTitle)}
           >
             <FeatureControls
               options={
                 <>
                   <Button aria-pressed={profileGroupVisible} onClick={() => setGroupVisible("profile", !profileGroupVisible)} variant="outline">
-                    {text(defineLocalizedText("Header 그룹 1 표시", "Show Header group 1"))}
+                    {text(messages.showProfile)}
                   </Button>
                   <Button aria-pressed={statusGroupVisible} onClick={() => setGroupVisible("status", !statusGroupVisible)} variant="outline">
-                    {text(defineLocalizedText("Header 그룹 2 표시", "Show Header group 2"))}
+                    {text(messages.showStatus)}
                   </Button>
                 </>
               }
               actions={
                 <ActionButton onClick={resetGroupLayout}>
-                  {text(defineLocalizedText("초기화", "Reset"))}
+                  {text(messages.reset)}
                 </ActionButton>
               }
             />
             {richHeaderFixture ? (
               <>
-                <output aria-label={text(defineLocalizedText("Rich header label actions", "Rich header label actions"))}>
+                <output aria-label={text(messages.richActionOutput)}>
                   {`group:${richLabelActions.group},column:${richLabelActions.column}`}
                 </output>
-                <output aria-label={text(defineLocalizedText("Rich header layout order", "Rich header layout order"))}>
+                <output aria-label={text(messages.richOrderOutput)}>
                   {groupLayout.order?.join(",")}
                 </output>
               </>
@@ -173,8 +193,8 @@ export function ColumnGroupFeature() {
               onChangeData={setGroupRows}
               pagination={samplePagination}
               ref={groupTableRef}
-              rowProps={{ draggable: true }}
-              theme={{ density: "compact" }}
+              rowProps={draggableSampleRows}
+              theme={sampleTheme}
             />
           </FeatureSampleSection>
         </section>
@@ -221,35 +241,31 @@ const DynamicColumnGroupSample = memo(function DynamicColumnGroupSample({
   return (
     <section data-testid="column-group-dynamic-columns">
       <FeatureSampleSection
-        description={text(defineLocalizedText(
-          "SelectBox에서 선택한 자식 column id만 columns prop에 전달해 columnGroups normalize 결과를 확인합니다.",
-          "Pass only child column IDs selected in the SelectBox to columns and inspect the normalized columnGroups result.",
-        ))}
+        description={text(messages.dynamicDescription)}
         id="column-group-dynamic-columns"
-        title={text(defineLocalizedText("Header 그룹 동적 표시", "Dynamic Header groups"))}
+        title={text(messages.dynamicTitle)}
       >
         <FeatureControls
-          options={
-            <>
-              <MultiSelect
-                data-testid="column-group-column-select"
-                label={text(defineLocalizedText("컬럼 선택", "Select columns"))}
-                onChange={setDynamicColumnIds}
-                options={dynamicColumnOptions}
-                values={dynamicColumnIds}
-              />
-              {localizedHeaderColumnGroups.map((group) => (
-                <Button
-                  aria-pressed={dynamicVisibleGroupIds.includes(group.id)}
-                  key={group.id}
-                  onClick={() => setDynamicGroupVisible(group.id, !dynamicVisibleGroupIds.includes(group.id))}
-                  variant="outline"
-                >
-                  {locale === "ko" ? `${group.label} 표시` : `Show ${group.label}`}
-                </Button>
-              ))}
-            </>
-          }
+          options={[
+            <MultiSelect
+              data-testid="column-group-column-select"
+              key="columns"
+              label={text(messages.selectColumns)}
+              onChange={setDynamicColumnIds}
+              options={dynamicColumnOptions}
+              values={dynamicColumnIds}
+            />,
+            ...localizedHeaderColumnGroups.map((group) => (
+              <Button
+                aria-pressed={dynamicVisibleGroupIds.includes(group.id)}
+                key={group.id}
+                onClick={() => setDynamicGroupVisible(group.id, !dynamicVisibleGroupIds.includes(group.id))}
+                variant="outline"
+              >
+                {locale === "ko" ? `${group.label} 표시` : `Show ${group.label}`}
+              </Button>
+            )),
+          ]}
         />
         <section className="header-dynamic-grid" data-testid="dynamic-group-table">
           <CominsTable
@@ -260,7 +276,7 @@ const DynamicColumnGroupSample = memo(function DynamicColumnGroupSample({
             data-testid="dynamic-group-viewport"
             getRowId={getExampleRowId}
             pagination={samplePagination}
-            theme={{ density: "compact" }}
+            theme={sampleTheme}
           />
         </section>
       </FeatureSampleSection>

@@ -1,4 +1,5 @@
 import type React from "react";
+import { useEffect, version as reactVersion } from "react";
 import type {
   CominsHeaderCell,
   CominsHeaderComponent,
@@ -18,15 +19,31 @@ import type { CominsColumnPinningBlock, CominsResolvedColumnPinning, CominsColum
 import { getCominsPinnedBlockResizeMaxWidth } from "../column-pinning";
 import { getEffectiveColumnMaxWidth, getEffectiveColumnMinWidth, setColumnWidthInsideParentGroup } from "../column-layout";
 import { getCominsElementRect } from "../browser/measurements";
-import { getAriaSortState, getSortIndicatorState, getSortRule } from "../table-state";
+import { getSortRule } from "../table-state";
 import { setCominsColumnGroupWidth } from "./core-compat";
 import { CominsColumnFilterControl } from "../column-filter";
-import { cominsColumnMoveIcon, CominsTableIconButton } from "../table-icons";
+import { cominsColumnMoveIcon, cominsHeaderSortIcons } from "../table-icons";
 
 type HeaderState<TData> = Pick<CominsTableState<TData>, "columns" | "columnState" | "columnGroupState" | "sortModel">;
 type MutableRef<T> = { current: T };
 type HeaderRendererBody = { body: React.ReactNode; renderer: unknown; kind: "render" | "legacy" };
 type PointerGestureCleanup = (unmounting?: boolean) => void;
+
+const columnMoveHandlePointerEvents = new WeakSet<React.PointerEvent<HTMLElement>>();
+
+function markColumnMoveHandlePointerDown(event: React.PointerEvent<HTMLElement>) {
+  event.preventDefault();
+  columnMoveHandlePointerEvents.add(event);
+}
+
+function stopColumnMoveHandleClick(event: React.MouseEvent<HTMLElement>) {
+  event.stopPropagation();
+}
+
+// React 18 treats inert as an unknown attribute and drops boolean values.
+const inertHeaderAttributes = reactVersion.startsWith("18.")
+  ? { ["inert" as string]: "" }
+  : { inert: true };
 
 function captureVisibleWidths<TData>(
   header: HTMLDivElement | null,
@@ -82,10 +99,10 @@ export type CominsHeaderRenderEnvironment<TData> = {
   setResizingColumnId: React.Dispatch<React.SetStateAction<string | null>>;
   commitState: (updater: CominsTableState<TData> | ((current: CominsTableState<TData>) => CominsTableState<TData>), options?: { columnLayoutChanged?: boolean }) => void;
   activePointerGestureCleanupRef: MutableRef<PointerGestureCleanup | null>;
-  registerActivePointerGesture: (cleanup: PointerGestureCleanup) => void;
-  createHeaderComponentPayload: (state: HeaderState<TData>, column: CominsTableRuntimeColumn<TData>, columnIndex: number) => CominsHeaderComponentPayload<TData>;
-  headerRendererBodyRef: MutableRef<Map<string, HeaderRendererBody>>;
-  renderedHeaderRendererBodies: Map<string, HeaderRendererBody>;
+  registerActivePointerGesture: (cleanup: PointerGestureCleanup) => boolean;
+  createHeaderComponentPayload: (state: HeaderState<TData>, column: CominsTableRuntimeColumn<TData>, columnIndex: number, sortRule: ReturnType<typeof getSortRule>) => CominsHeaderComponentPayload<TData>;
+  headerRendererBodyRef: MutableRef<Map<string, HeaderRendererBody> | null>;
+  renderedHeaderRendererBodies: Map<string, HeaderRendererBody> | null;
   renderCominsComponentSlots: (components: readonly CominsHeaderComponent<TData>[] | undefined, payload: CominsHeaderComponentPayload<TData>, direction: "left" | "right") => React.ReactNode[];
   filteringRequested: boolean;
   normalizedColumnFilterById: Map<string, CominsNormalizedColumnFilterRule<TData>>;
@@ -126,7 +143,6 @@ export function renderCominsHeaderCell<TData>(
     movingColumnId,
     createHeaderComponentPayload,
     headerRendererBodyRef,
-    renderedHeaderRendererBodies,
     renderCominsComponentSlots,
     filteringRequested,
     normalizedColumnFilterById,
@@ -206,11 +222,10 @@ export function renderCominsHeaderCell<TData>(
       >
         <span aria-hidden="true" className="comins-column-drop-marker" />
         <span
-          {...(isGroupPlaceholder ? COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS : {})}
+          {...(isGroupPlaceholder ? { ...COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS, ...inertHeaderAttributes } : {})}
           aria-hidden={isGroupPlaceholder ? "true" : undefined}
           className="comins-table__header-content"
           data-comins-header-body="true"
-          inert={isGroupPlaceholder ? true : undefined}
         >
           {showColumnMoveHandle && !groupPositionLocked ? (
             <span
@@ -261,7 +276,6 @@ export function renderCominsHeaderCell<TData>(
               `group:${cell.groupId}`,
               containerWidth,
             );
-            setResizingColumnId(cell.groupId);
             const handlePointerMove = (moveEvent: PointerEvent) => {
               commitState(
                 (current) => {
@@ -294,7 +308,9 @@ export function renderCominsHeaderCell<TData>(
               cleanup();
               setResizingColumnId(null);
             };
-            registerActivePointerGesture(cleanup);
+            if (!registerActivePointerGesture(cleanup)) return;
+
+            setResizingColumnId(cell.groupId);
             window.addEventListener("pointermove", handlePointerMove);
             window.addEventListener("pointerup", handlePointerUp);
             window.addEventListener("pointercancel", handlePointerCancel);
@@ -313,10 +329,14 @@ export function renderCominsHeaderCell<TData>(
   const columnState = state.columnState[column.id];
   const pinnedColumn = getPinnedColumnAttributes(column.id);
   const headerProps = column.header?.props ?? {};
-  const sortRule = getSortRule(state.sortModel, column.id);
-  const sortIndicatorState = getSortIndicatorState(state.sortModel, column.id);
+  const sortCount = state.sortModel.length;
+  const sortRule = sortCount === 0 ? null : getSortRule(state.sortModel, column.id);
+  const sortIndicatorState = sortRule?.rule.direction ?? "none";
+  const ariaSort = !sortRule
+    ? sortCount > 1 ? undefined : "none"
+    : sortRule.priority === 1 ? sortRule.rule.direction === "asc" ? "ascending" : "descending" : undefined;
   const sortIndicatorVisible = sortIndicatorState === "asc" || sortIndicatorState === "desc";
-  const showSortPriority = sortRule !== null && state.sortModel.length > 1;
+  const showSortPriority = sortRule !== null && sortCount > 1;
   const isMovingGroupChild = Boolean(movingGroup?.children.includes(column.id));
   const isColumnPlaceholder = movingColumnId === column.id || isMovingGroupChild;
   const columnFilterKind = column.filter?.kind;
@@ -336,30 +356,34 @@ export function renderCominsHeaderCell<TData>(
   ]
     .filter(Boolean)
     .join(" ");
-  const headerPayload = createHeaderComponentPayload(state, column, safeIndex);
+  let headerPayload: CominsHeaderComponentPayload<TData> | undefined;
   const headerRenderer = column.header?.render ?? column.header?.renderer;
   const headerRendererKind = column.header?.render ? "render" : "legacy";
-  const cachedHeaderRendererBody = headerRenderer ? headerRendererBodyRef.current.get(column.id) : undefined;
+  const cachedHeaderRendererBody = headerRenderer ? headerRendererBodyRef.current?.get(column.id) : undefined;
 
   const shouldRefreshHeaderRendererBody =
     Boolean(headerRenderer) && (!isColumnPlaceholder || cachedHeaderRendererBody?.renderer !== headerRenderer || cachedHeaderRendererBody?.kind !== headerRendererKind);
   const headerRendererBody = headerRenderer
     ? shouldRefreshHeaderRendererBody
-      ? headerRenderer(headerPayload)
+      ? headerRenderer(headerPayload = createHeaderComponentPayload(state, column, safeIndex, sortRule))
       : cachedHeaderRendererBody?.body
     : null;
 
   if (headerRenderer && shouldRefreshHeaderRendererBody) {
-    renderedHeaderRendererBodies.set(column.id, { body: headerRendererBody, renderer: headerRenderer, kind: headerRendererKind });
+    (env.renderedHeaderRendererBodies ??= new Map()).set(column.id, { body: headerRendererBody, renderer: headerRenderer, kind: headerRendererKind });
   } else if (headerRenderer && cachedHeaderRendererBody) {
-    renderedHeaderRendererBodies.set(column.id, cachedHeaderRendererBody);
+    (env.renderedHeaderRendererBodies ??= new Map()).set(column.id, cachedHeaderRendererBody);
   }
   const useDefaultHeader = !headerRenderer || (headerRendererKind === "render" && headerRendererBody === undefined);
-  const headerLeftSlots = useDefaultHeader
-    ? renderCominsComponentSlots(column.header?.components, headerPayload, "left")
+  const headerComponents = column.header?.components;
+  const slotPayload = useDefaultHeader && headerComponents != null
+    ? headerPayload ?? createHeaderComponentPayload(state, column, safeIndex, sortRule)
+    : undefined;
+  const headerLeftSlots = slotPayload
+    ? renderCominsComponentSlots(headerComponents, slotPayload, "left")
     : [];
-  const headerRightSlots = useDefaultHeader
-    ? renderCominsComponentSlots(column.header?.components, headerPayload, "right")
+  const headerRightSlots = slotPayload
+    ? renderCominsComponentSlots(headerComponents, slotPayload, "right")
     : [];
   const hasHeaderComponents = headerLeftSlots.length > 0 || headerRightSlots.length > 0;
   const isDropTarget = columnMoveTarget?.kind === "column" && columnMoveTarget.id === column.id;
@@ -398,7 +422,7 @@ export function renderCominsHeaderCell<TData>(
       data-sortable={column.sort ? "true" : "false"}
       data-filter-active={normalizedColumnFilterById.has(column.id) ? "true" : undefined}
       data-testid={`header-${column.id}`}
-      aria-sort={column.sort ? getAriaSortState(state.sortModel, column.id) : undefined}
+      aria-sort={column.sort ? ariaSort : undefined}
       key={`column-${column.id}`}
       onClick={(event) => {
         if (isColumnPlaceholder) {
@@ -435,7 +459,13 @@ export function renderCominsHeaderCell<TData>(
           activateHeaderSort(column, event.shiftKey);
         }
       }}
-      onPointerDown={(event) => beginHeaderPointerInteraction(event, cell)}
+      onPointerDown={(event) => {
+        const fromMoveHandle = columnMoveHandlePointerEvents.delete(event);
+        if (fromMoveHandle) {
+          event.stopPropagation();
+        }
+        beginHeaderPointerInteraction(event, cell, fromMoveHandle);
+      }}
       rowSpan={cell.rowSpan}
       scope="col"
       style={{ width: columnState?.width ?? column.width, ...headerProps.style, ...pinnedColumn.style }}
@@ -443,13 +473,12 @@ export function renderCominsHeaderCell<TData>(
     >
       <span aria-hidden="true" className="comins-column-drop-marker" />
       <span
-        {...(isColumnPlaceholder ? COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS : {})}
+        {...(isColumnPlaceholder ? { ...COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS, ...inertHeaderAttributes } : {})}
         aria-hidden={isColumnPlaceholder ? "true" : undefined}
         className="comins-table__header-content"
         data-comins-header-body="true"
         data-comins-header-components={hasHeaderComponents ? "true" : undefined}
         data-comins-sort-indicator-visible={sortIndicatorVisible ? "true" : undefined}
-        inert={isColumnPlaceholder ? true : undefined}
       >
         <span className="comins-table__header-slot" data-comins-header-slot="left">
           {showColumnMoveHandle && !columnPositionLocked ? (
@@ -459,32 +488,30 @@ export function renderCominsHeaderCell<TData>(
               data-comins-column-move-handle="true"
               data-testid={`column-move-handle-${column.id}`}
               draggable={false}
-              onClick={(event) => event.stopPropagation()}
-              onPointerDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                beginHeaderPointerInteraction(event, cell, true);
-              }}
+              onClick={stopColumnMoveHandleClick}
+              onPointerDown={markColumnMoveHandlePointerDown}
             >
               {cominsColumnMoveIcon}
             </span>
           ) : null}
-          {headerLeftSlots}
+          {headerLeftSlots.length ? headerLeftSlots : null}
         </span>
         <span className="comins-table__header-label">
           {!useDefaultHeader ? headerRendererBody : isColumnPlaceholder ? null : column.label}
         </span>
         <span className="comins-sort-meta" data-sort-visible={sortIndicatorVisible ? "true" : undefined}>
-          {column.sort ? <CominsTableIconButton
+          {column.sort ? <button
             aria-label={`Sort ${columnPlaceholderLabel}`}
-            className="comins-sort-indicator"
+            className="comins-table-icon-button comins-sort-indicator"
             data-sort-state={sortIndicatorState}
             data-sort-visible={sortIndicatorVisible ? "true" : undefined}
             data-testid={`sort-indicator-${column.id}`}
             onPointerDown={event => event.stopPropagation()}
             onKeyDown={event => event.stopPropagation()}
-            icon={sortIndicatorState === "asc" ? "sortAscending" : sortIndicatorState === "desc" ? "sortDescending" : "sortUnsorted"}
-          /> : null}
+            type="button"
+          >
+            {cominsHeaderSortIcons[sortIndicatorState]}
+          </button> : null}
           {showSortPriority ? (
             <span
               aria-hidden="true"
@@ -520,7 +547,7 @@ export function renderCominsHeaderCell<TData>(
               rule={normalizedColumnFilterById.get(column.id)}
             />
           ) : null}
-          {headerRightSlots}
+          {headerRightSlots.length ? headerRightSlots : null}
         </span>
       </span>
       {isColumnPlaceholder ? (
@@ -552,7 +579,6 @@ export function renderCominsHeaderCell<TData>(
                 `column:${column.id}`,
                 containerWidth,
               );
-          setResizingColumnId(column.id);
           const handlePointerMove = (moveEvent: PointerEvent) => {
             commitState(
               (current) => {
@@ -589,7 +615,9 @@ export function renderCominsHeaderCell<TData>(
             cleanup();
             setResizingColumnId(null);
           };
-          registerActivePointerGesture(cleanup);
+          if (!registerActivePointerGesture(cleanup)) return;
+
+          setResizingColumnId(column.id);
           window.addEventListener("pointermove", handlePointerMove);
           window.addEventListener("pointerup", handlePointerUp);
           window.addEventListener("pointercancel", handlePointerCancel);
@@ -602,7 +630,22 @@ export function renderCominsHeaderCell<TData>(
   );
 }
 
-/** Avoid per-render header map callbacks appearing in JSX development stacks. */
+function HeaderRendererCachePublisher({
+  headerRendererBodyRef,
+  bodies,
+}: {
+  headerRendererBodyRef: MutableRef<Map<string, HeaderRendererBody> | null>;
+  bodies: Map<string, HeaderRendererBody>;
+}) {
+  useEffect(() => {
+    headerRendererBodyRef.current = bodies;
+    return () => {
+      if (headerRendererBodyRef.current === bodies) headerRendererBodyRef.current = null;
+    };
+  }, [bodies, headerRendererBodyRef]);
+  return null;
+}
+
 export function renderCominsHeaderRows<TData>(
   env: CominsHeaderRenderEnvironment<TData>,
   headerRows: CominsHeaderCell<TData>[][],
@@ -615,6 +658,13 @@ export function renderCominsHeaderRows<TData>(
       cells.push(renderCominsHeaderCell(env, headerRow[cellIndex]!, cellIndex));
     }
     rows.push(<tr key={`header-row-${rowIndex}`}>{cells}</tr>);
+  }
+  if (env.renderedHeaderRendererBodies) {
+    rows.push(<HeaderRendererCachePublisher
+      key="header-renderer-cache"
+      headerRendererBodyRef={env.headerRendererBodyRef}
+      bodies={env.renderedHeaderRendererBodies}
+    />);
   }
   return rows;
 }

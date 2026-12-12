@@ -1,9 +1,49 @@
 import { useCominsLayoutEffect } from "./react/layout-effect";
-import { useRef } from "react";
+import { useInsertionEffect, useRef } from "react";
 import type * as React from "react";
+import type { CominsRowId } from "./model";
 import type { createCominsDetailFocusRestorer } from "./browser/scroll";
 
 import { CominsTableIconButton } from "./table-icons";
+
+type RowDetailToggleSnapshot = {
+  expandedIds: readonly CominsRowId[];
+  expandedIdSet: ReadonlySet<CominsRowId>;
+  onChange: (ids: CominsRowId[]) => void;
+};
+
+export type CominsRowDetailToggleOwner = { current: RowDetailToggleSnapshot | null };
+
+export function useCominsRowDetailToggleOwner(
+  expandedIds: readonly CominsRowId[],
+  expandedIdSet: ReadonlySet<CominsRowId>,
+  onChange: RowDetailToggleSnapshot["onChange"] | undefined,
+): CominsRowDetailToggleOwner {
+  const owner = useRef<RowDetailToggleSnapshot | null>(null);
+
+  // A descendant layout effect can activate a newly committed disclosure.
+  useInsertionEffect(() => {
+    if (!onChange) return;
+    owner.current = { expandedIds, expandedIdSet, onChange };
+    return () => { owner.current = null; };
+  }, [expandedIds, expandedIdSet, onChange]);
+
+  return owner;
+}
+
+export function createCominsRowDetailToggleHandler(
+  owner: CominsRowDetailToggleOwner,
+  rowId: CominsRowId,
+  expandable: boolean,
+) {
+  return () => {
+    const snapshot = owner.current;
+    if (!snapshot || !expandable) return;
+
+    const { expandedIds, expandedIdSet, onChange } = snapshot;
+    onChange(expandedIdSet.has(rowId) ? expandedIds.filter(id => id !== rowId) : [...expandedIds, rowId]);
+  };
+}
 
 export function CominsRowDetailToggle(props: {
   controlsId?: string;

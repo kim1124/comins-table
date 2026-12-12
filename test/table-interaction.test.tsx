@@ -4264,18 +4264,20 @@ describe("comins-table keyboard interaction", () => {
     expect(onChangeColumnLayout).not.toHaveBeenCalled();
   });
 
-  it("does not register placeholder input listeners on normal Header content", () => {
+  it("does not register placeholder input listeners for a plain Header", () => {
     const registrations = vi.spyOn(HTMLElement.prototype, "addEventListener");
     try {
       const element = renderTableElement(<CominsTable
         columns={[...columns]} columnGroups={[{ children: ["name", "age"], id: "profile" }]}
         data={rows} getRowId={getPersonRowId}
       />);
+      const header = element.querySelector("thead");
+      expect(header).not.toBeNull();
       const headerBodies = new Set(element.querySelectorAll("[data-comins-header-body]"));
       expect(headerBodies.size).toBe(3);
       const placeholderRegistrations = registrations.mock.calls.filter(([type, , capture], index) =>
         (type === "input" || type === "change") && capture === true &&
-        headerBodies.has(registrations.mock.contexts[index] as Element),
+        (registrations.mock.contexts[index] === header || headerBodies.has(registrations.mock.contexts[index] as Element)),
       );
       expect(placeholderRegistrations).toEqual([]);
     } finally {
@@ -4860,8 +4862,13 @@ describe("comins-table keyboard interaction", () => {
     expect(secondHeaderRenderer).toHaveBeenCalledTimes(1);
   });
 
-  it("renders custom Header content added during active Column Move", () => {
-    const headerRenderer = vi.fn(() => <strong>Added Age Header</strong>);
+  it("blocks Native input for custom Header content added during active Column Move", () => {
+    const headerRenderer = vi.fn(() => (
+      <>
+        <strong>Added Age Header</strong>
+        <input aria-label="Added Age input" />
+      </>
+    ));
     const element = renderTableElement(
       <CominsTable
         columns={[
@@ -4914,6 +4921,25 @@ describe("comins-table keyboard interaction", () => {
     expect(updatedAgeHeader.getAttribute("data-column-placeholder")).toBe("true");
     expect(updatedAgeHeader.querySelector("strong")?.textContent).toBe("Added Age Header");
     expect(headerRenderer).toHaveBeenCalledTimes(1);
+
+    const input = updatedAgeHeader.querySelector("input")!;
+    const nativeListener = vi.fn();
+    input.addEventListener("input", nativeListener);
+    input.addEventListener("change", nativeListener);
+    for (const event of ["input", "change"]) {
+      expect(input.dispatchEvent(new Event(event, { bubbles: true, cancelable: true }))).toBe(false);
+    }
+    expect(nativeListener).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(createMousePointerEvent("pointercancel", { bubbles: true, pointerType: "mouse" }));
+    });
+    expect(updatedAgeHeader.getAttribute("data-column-placeholder")).toBeNull();
+    expect(updatedAgeHeader.querySelector("input")).toBe(input);
+    for (const event of ["input", "change"]) {
+      expect(input.dispatchEvent(new Event(event, { bubbles: true, cancelable: true }))).toBe(true);
+    }
+    expect(nativeListener).toHaveBeenCalledTimes(2);
   });
 
   it("clears removed custom Header content before conditionally adding the renderer during Column Move", () => {
@@ -5291,6 +5317,71 @@ describe("comins-table keyboard interaction", () => {
       { age: 31, id: "b", name: "Alpha" },
       { age: 42, id: "c", name: "Beta" },
     ]);
+  });
+
+  it.each([
+    { rowId: "a", input: "pointer", down: "pointerdown", move: "pointermove", up: "pointerup" },
+    { rowId: "c", input: "pointer", down: "pointerdown", move: "pointermove", up: "pointerup" },
+    { rowId: "c", input: "mouse fallback", down: "mousedown", move: "mouseover", up: "mouseup" },
+  ] as const)("shrinks a cell range dragged through row $rowId back to its anchor ($input)", ({
+    rowId, down, move, up,
+  }) => {
+    const ref = createRef<CominsTableRef<PersonRow>>();
+    const element = renderTableElement(
+      <CominsTable clipboard columns={columns} data={threeRows} getRowId={getPersonRowId} ref={ref} />,
+    );
+    const anchor = element.querySelector("[data-testid='cell-b-name']")!;
+    const otherCell = element.querySelector(`[data-testid='cell-${rowId}-age']`)!;
+    const point = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    let pointerCell = otherCell;
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => pointerCell });
+    const dispatch = (cell: Element, type: typeof down | typeof move | typeof up, buttons: number) => {
+      act(() => cell.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons })));
+    };
+
+    try {
+      dispatch(anchor, down, 1);
+      dispatch(otherCell, move, 1);
+      expect(ref.current!.getSelectedCells()).toHaveLength(4);
+
+      pointerCell = anchor;
+      dispatch(anchor, move, 1);
+      dispatch(anchor, up, 0);
+      act(() => anchor.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+
+      const copied: string[] = [];
+      const copy = new Event("copy", { bubbles: true, cancelable: true });
+      Object.defineProperty(copy, "clipboardData", {
+        value: { setData: (_format: string, value: string) => copied.push(value) },
+      });
+      act(() => anchor.dispatchEvent(copy));
+      expect(copied).toEqual(["Beta"]);
+      expect(ref.current!.getSelectedCells()).toEqual([{ columnId: "name", rowId: "b", value: "Beta" }]);
+      expect(ref.current!.getSelection().rowIds).toEqual([]);
+    } finally {
+      if (point) Object.defineProperty(document, "elementFromPoint", point);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
+  it("keeps same-cell pointer movement before a click out of range selection", () => {
+    const ref = createRef<CominsTableRef<PersonRow>>();
+    const element = renderTableElement(<CominsTable columns={columns} data={threeRows} getRowId={getPersonRowId} ref={ref} />);
+    const anchor = element.querySelector("[data-testid='cell-b-name']")!;
+    const point = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => anchor });
+
+    try {
+      act(() => anchor.dispatchEvent(createMousePointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 })));
+      act(() => anchor.dispatchEvent(createMousePointerEvent("pointermove", { bubbles: true, buttons: 1 })));
+      expect(ref.current!.getSelection().range).toBeNull();
+      act(() => anchor.dispatchEvent(createMousePointerEvent("pointerup", { bubbles: true, button: 0 })));
+      act(() => anchor.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect(ref.current!.getSelection()).toMatchObject({ cell: { columnId: "name", rowId: "b" }, range: null, rowIds: ["b"] });
+    } finally {
+      if (point) Object.defineProperty(document, "elementFromPoint", point);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
   });
 
   it("removes active global pointer listeners when unmounted during a cell range drag", () => {
@@ -6006,6 +6097,68 @@ describe("comins-table keyboard interaction", () => {
       { age: 42, id: "b", name: "Beta" },
       { age: 27, id: "c", name: "Gamma" },
     ]);
+  });
+
+  it.each([
+    { pageIndex: 0, sorted: false, before: ["a", "b"], after: ["b", "a"], committed: ["b", "a", "c", "d"] },
+    { pageIndex: 1, sorted: false, before: ["c", "d"], after: ["d", "c"], committed: ["a", "b", "d", "c"] },
+    { pageIndex: 1, sorted: true, before: ["d", "b"], after: ["b", "d"], committed: ["c", "a", "b", "d"] },
+    { pageIndex: 9, sorted: false, before: ["c", "d"], after: ["d", "c"], committed: ["a", "b", "d", "c"] },
+  ])("moves page-local indexes through setMoveTargetRow on page $pageIndex (sorted: $sorted)", ({
+    pageIndex, sorted, before, after, committed,
+  }) => {
+    const ref = createRef<CominsTableRef<PersonRow>>();
+    const data = [...threeRows, { age: 36, id: "d", name: "Delta" }];
+    const onChangeData = vi.fn<(next: PersonRow[]) => void>();
+
+    function App() {
+      const [currentRows, setRows] = useState(data);
+      return <CominsTable
+        ref={ref}
+        columns={columns}
+        data={currentRows}
+        getRowId={getPersonRowId}
+        pagination={{ pageIndex, pageSize: 2 }}
+        onChangeData={(next) => { onChangeData(next); setRows(next); }}
+      />;
+    }
+
+    const element = renderTableElement(<App />);
+    const rowIds = () => [...element.querySelectorAll("tbody tr[data-comins-row-data-index]")]
+      .map((row) => row.getAttribute("data-testid")?.slice(4));
+    if (sorted) act(() => ref.current!.setSortState({ columnId: "age", direction: "asc" }));
+    expect(rowIds()).toEqual(before);
+
+    act(() => ref.current!.setMoveTargetRow(1, 0));
+
+    expect(onChangeData.mock.calls.map(([next]) => next.map(getPersonRowId))).toEqual([committed]);
+    expect(rowIds()).toEqual(after);
+    expect(ref.current!.getSortState()).toBeNull();
+  });
+
+  it("ignores source and target indexes outside the actual displayed page", () => {
+    const ref = createRef<CominsTableRef<PersonRow>>();
+    const onChangeData = vi.fn();
+    renderTableElement(<CominsTable columns={columns} data={threeRows} getRowId={getPersonRowId}
+      onChangeData={onChangeData} pagination={{ pageIndex: 1, pageSize: 2 }} ref={ref} />);
+    act(() => ref.current!.setSortState({ columnId: "age", direction: "asc" }));
+
+    act(() => ref.current!.setMoveTargetRow(0, 1));
+    act(() => ref.current!.setMoveTargetRow(1, 0));
+
+    expect(onChangeData).not.toHaveBeenCalled();
+    expect(ref.current!.getSortState()).toEqual({ columnId: "age", direction: "asc" });
+  });
+
+  it("keeps the full projected order for setMoveTargetRow in a virtualized table", () => {
+    const ref = createRef<CominsTableRef<PersonRow>>();
+    const onChangeData = vi.fn();
+    renderTableElement(<CominsTable columns={columns} data={threeRows} getRowId={getPersonRowId}
+      onChangeData={onChangeData} pagination={{ pageIndex: 1, pageSize: 2 }} ref={ref} virtualized />);
+
+    act(() => ref.current!.setMoveTargetRow(2, 0));
+
+    expect(onChangeData.mock.lastCall?.[0].map(getPersonRowId)).toEqual(["b", "c", "a"]);
   });
 
   it("preserves internal Row order without onChangeData until a new data array arrives", () => {
@@ -6877,6 +7030,43 @@ describe("comins-table keyboard interaction", () => {
     });
 
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it.each([
+    ["outside the table", "outside-action"],
+    ["in the table", "row-detail-toggle-b"],
+  ])("preserves focus moved %s before the detail collapse frame", async (_position, targetId) => {
+    const renderDetail = () => <button data-testid="detail-action">Detail action</button>;
+    const render = (expandedRowIds: string[]) => (
+      <>
+        <button data-testid="outside-action">Outside action</button>
+        <CominsTable
+          columns={columns}
+          data={rows}
+          expandedRowIds={expandedRowIds}
+          getRowId={getPersonRowId}
+          onChangeExpandedRowIds={() => undefined}
+          renderRowDetail={renderDetail}
+        />
+      </>
+    );
+    const element = renderTableElement(render(["a"]));
+    const detail = element.querySelector<HTMLButtonElement>("[data-testid='detail-action']")!;
+    const disclosure = element.querySelector<HTMLButtonElement>("[data-testid='row-detail-toggle-a']")!;
+    const target = element.querySelector<HTMLButtonElement>(`[data-testid='${targetId}']`)!;
+
+    act(() => detail.focus());
+    expect(document.activeElement).toBe(detail);
+
+    act(() => root?.render(render([])));
+    expect(document.activeElement).toBe(disclosure);
+
+    act(() => target.focus());
+    expect(document.activeElement).toBe(target);
+
+    await act(async () => new Promise((resolve) => window.requestAnimationFrame(resolve)));
+
+    expect(document.activeElement).toBe(target);
   });
 
   it("returns focus when an interactive Detail action triggers its own controlled collapse", () => {

@@ -182,6 +182,7 @@ export function CominsColumnFilterControl<TData>({
     if (!doc || !win) return;
     let alive = true;
     let focusTimer: number | undefined;
+    let lastRequestedPosition: typeof position | undefined;
     const inside = (target: EventTarget | null) => target instanceof win.Node && (buttonRef.current?.contains(target) || popoverRef.current?.contains(target));
     const updatePosition = () => {
       const button = buttonRef.current;
@@ -203,7 +204,10 @@ export function CominsColumnFilterControl<TData>({
         ? below
         : Math.max(8, bounds.top - height - 6);
 
-      setPosition(current => current.left === left && current.top === top ? current : { left, top });
+      // Frame, scroll, and resize callbacks can run before React commits a position.
+      if (lastRequestedPosition?.left === left && lastRequestedPosition.top === top) return;
+      lastRequestedPosition = { left, top };
+      setPosition(lastRequestedPosition);
     };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;

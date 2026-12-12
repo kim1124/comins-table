@@ -18,8 +18,17 @@ test("XLSX caches and visible sheet selection apply only validated rows", async 
   await page.goto("/examples/export"); const sample = page.locator(sampleSelector);
   const cells = '<row r="1"><c r="A1" t="str"><v>id</v></c><c r="B1" t="str"><v>name</v></c><c r="C1" t="str"><v>score</v></c><c r="D1" t="str"><v>active</v></c><c r="E1" t="str"><v>date</v></c></row><row r="2"><c r="A2" t="str"><v>0001</v></c><c r="B2" t="str"><v>Formula</v></c><c r="C2"><f>1-1</f><v>0</v></c><c r="D2" t="b"><f>FALSE()</f><v>0</v></c><c r="E2" t="str"><v>2026-10-12</v></c></row>';
   const bytes = await fixture({ cells, dimension: "A1:E2", sheets: [{ name: "First", state: "visible" }, { name: "Second", state: "visible" }] });
-  await sample.getByLabel("XLSX 파일 가져오기").setInputFiles({ name: "formula.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(bytes) });
-  await expect(sample.getByLabel("가져올 시트")).toBeVisible(); await sample.getByLabel("가져올 시트").selectOption("Second");
+  const input = sample.getByLabel("XLSX 파일 가져오기");
+  const upload = { name: "formula.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(bytes) };
+  const sheetPicker = sample.getByLabel("가져올 시트");
+  await input.setInputFiles(upload);
+  await expect(sheetPicker).toBeVisible();
+  await sample.getByRole("button", { name: "예제 초기화", exact: true }).click();
+  await expect(sheetPicker).toHaveCount(0);
+  await expect(sample.getByRole("status")).toHaveText("1000 행");
+  await input.setInputFiles(upload);
+  await expect(sheetPicker).toBeVisible();
+  await sheetPicker.selectOption("Second");
   await sample.getByRole("button", { name: "선택 시트 가져오기" }).click();
   await expect(sample.getByRole("status")).toContainText("가져오기 완료"); await expect(sample.getByTestId("cell-0001-score")).toHaveText("0");
   await expect(sample.getByTestId("cell-0001-active")).toHaveText("false");
@@ -41,12 +50,12 @@ async function observeWorkers(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
     const Native = window.Worker;
     const setter = Object.getOwnPropertyDescriptor(Native.prototype, "onmessage")!.set!;
-    const stats = { active: 0, queued: 0, delivered: 0 };
+    const stats = { active: 0, started: 0, queued: 0, delivered: 0 };
     (window as unknown as { xlsxWorkers: typeof stats }).xlsxWorkers = stats;
     window.Worker = class extends Native {
       closed = false;
       constructor(url: string | URL, options?: WorkerOptions) {
-        super(url, options); stats.active++;
+        super(url, options); stats.active++; stats.started++;
         Object.defineProperty(this,"onmessage", { set(callback: (event: MessageEvent) => void) {
           setter.call(this, (event: MessageEvent) => { stats.queued++; setTimeout(() => { stats.delivered++; callback.call(this,event); }, 500); });
         } });
@@ -58,6 +67,23 @@ async function observeWorkers(page: import("@playwright/test").Page) {
 function typedFixture(name: string, id: string) {
   return fixture({ dimension: "A1:E2", cells: '<row r="1">'+['id','name','score','active','date'].map((v,i)=>`<c r="${String.fromCharCode(65+i)}1" t="str"><v>${v}</v></c>`).join('')+`</row><row r="2"><c r="A2" t="str"><v>${id}</v></c><c r="B2" t="str"><v>${name}</v></c><c r="C2"><v>0</v></c><c r="D2" t="b"><v>0</v></c><c r="E2" t="str"><v>2026-10-12</v></c></row>` });
 }
+test("imports a single visible sheet using one Worker", async ({ page }) => {
+  await observeWorkers(page);
+  await page.goto("/examples/export");
+  const sample = page.locator(sampleSelector);
+  const buffer = Buffer.from(await typedFixture("Single sheet", "0001"));
+  await sample.getByLabel("XLSX 파일 가져오기").setInputFiles({
+    name: "single.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer,
+  });
+  await expect(sample.getByRole("status")).toContainText("가져오기 완료");
+  await expect(sample.getByTestId("cell-0001-name")).toHaveText("Single sheet");
+  const { started, active } = await page.evaluate(
+    () => (window as unknown as { xlsxWorkers: { started: number; active: number } }).xlsxWorkers,
+  );
+  expect({ started, active }).toEqual({ started: 1, active: 0 });
+});
 test("terminates pending Workers and ignores delayed cancelled and superseded replies", async ({ page }) => {
   await observeWorkers(page); await page.goto("/examples/export"); const sample = page.locator(sampleSelector);
   const initial = await sample.getByTestId("xlsx-file-model").textContent(); const input = sample.getByLabel("XLSX 파일 가져오기");
@@ -83,6 +109,55 @@ test("client route unmount terminates pending Worker without a late download", a
   await expect(page.locator(sampleSelector)).toHaveCount(0);
   await page.waitForFunction(()=>(window as any).xlsxWorkers.delivered > 0);
   expect(await page.evaluate(()=>(window as any).xlsxWorkers.active)).toBe(0); expect(downloads).toEqual([]);
+});
+
+test("route exit releases the completed XLSX download timer and URL", async ({ page }) => {
+  await page.addInitScript(() => {
+    const createObjectURL = URL.createObjectURL;
+    const revokeObjectURL = URL.revokeObjectURL;
+    const setTimeout = window.setTimeout.bind(window);
+    const clearTimeout = window.clearTimeout.bind(window);
+    const probe = { url: "", timer: 0, revoked: 0, cancelled: false };
+    Object.assign(window, { xlsxDownloadProbe: probe });
+
+    URL.createObjectURL = (blob) => {
+      const url = createObjectURL(blob);
+      if (blob instanceof Blob && blob.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") probe.url = url;
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      if (url === probe.url) probe.revoked++;
+      revokeObjectURL(url);
+    };
+    window.setTimeout = (handler, delay, ...args) => {
+      if (!probe.url || probe.timer || delay !== 1000) return setTimeout(handler, delay, ...args);
+      probe.timer = setTimeout(handler, 30_000, ...args);
+      return probe.timer;
+    };
+    window.clearTimeout = (id) => {
+      if (id === probe.timer && probe.timer) probe.cancelled = true;
+      clearTimeout(id);
+    };
+  });
+  const readProbe = () => page.evaluate(() => (window as unknown as {
+    xlsxDownloadProbe: { timer: number; cancelled: boolean; revoked: number };
+  }).xlsxDownloadProbe);
+
+  await page.goto("/examples/export");
+  const origin = await page.evaluate(() => performance.timeOrigin);
+  const downloadEvent = page.waitForEvent("download");
+  await page.locator(sampleSelector).getByRole("button", { name: "XLSX 다운로드", exact: true }).click();
+  const download = await downloadEvent;
+  expect((await readProbe()).timer).toBeGreaterThan(0);
+  expect((await readProbe()).revoked).toBe(0);
+
+  await page.locator('.docs-sidebar a[data-docs-path="/api/props"]').click();
+  await expect(page).toHaveURL(/\/api\/props$/u);
+  await expect(page.locator(sampleSelector)).toHaveCount(0);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+  expect(await readProbe()).toMatchObject({ cancelled: true, revoked: 1 });
+  expect(download.suggestedFilename()).toBe("comins-rows.xlsx");
+  expect(await download.failure()).toBeNull();
 });
 test("XLSX workload reaches all rows with bounded DOM @perf", async ({ page }) => {
   await page.goto("/examples/export"); const sample = page.locator(sampleSelector);

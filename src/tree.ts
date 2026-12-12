@@ -40,12 +40,7 @@ export type CominsVisibleTreeRow<TItem> = {
 
 type CominsTreeNodeIndex<TItem> = {
   byId: Map<CominsRowId, readonly number[]>;
-  idByPath: Map<string, CominsRowId>;
 };
-
-function getPathKey(path: readonly number[]) {
-  return path.join(".");
-}
 
 function createCominsTreeNodeIndex<TItem>(
   nodes: readonly CominsTreeNode<TItem>[],
@@ -53,7 +48,6 @@ function createCominsTreeNodeIndex<TItem>(
   omittedPath?: readonly number[],
 ): CominsTreeNodeIndex<TItem> {
   const byId = new Map<CominsRowId, readonly number[]>();
-  const idByPath = new Map<string, CominsRowId>();
   let itemIndex = 0;
 
   const visit = (
@@ -77,7 +71,6 @@ function createCominsTreeNodeIndex<TItem>(
       }
 
       byId.set(rowId, path);
-      idByPath.set(getPathKey(path), rowId);
 
       if (node.children?.length) {
         visit(node.children, path, matchesOmission ? remainingOmission.slice(1) : undefined);
@@ -87,7 +80,7 @@ function createCominsTreeNodeIndex<TItem>(
 
   visit(nodes, [], omittedPath);
 
-  return { byId, idByPath };
+  return { byId };
 }
 
 function updateCominsTreeNodeAtPath<TItem>(
@@ -195,31 +188,33 @@ export function flattenCominsTree<TItem>(
   getRowId: (item: TItem, index: number) => CominsRowId,
   options: CominsTreeExpansionOptions = {},
 ): CominsVisibleTreeRow<TItem>[] {
-  const index = createCominsTreeNodeIndex(nodes, getRowId);
+  const indexedIds = new Set<CominsRowId>();
   const visibleRows: CominsVisibleTreeRow<TItem>[] = [];
+  let itemIndex = 0;
 
-  const visit = (currentNodes: readonly CominsTreeNode<TItem>[], depth: number, parentPath: readonly number[]) => {
+  const visit = (currentNodes: readonly CominsTreeNode<TItem>[], depth: number, parentPath: readonly number[] | undefined) => {
     currentNodes.forEach((node, childIndex) => {
-      const path = [...parentPath, childIndex];
-      const children = node.children ?? [];
-      const hasChildren = children.length > 0;
-      const expanded = node.expand ?? options.defaultExpandAll ?? false;
-      const rowId = index.idByPath.get(getPathKey(path));
+      const rowId = getRowId(node.item, itemIndex++);
+      if (indexedIds.has(rowId)) {
+        throw new Error(`Duplicate tree row id: ${String(rowId)}`);
+      }
+      indexedIds.add(rowId);
 
-      if (rowId === undefined) {
-        return;
+      const children = node.children;
+      let nextParentPath: readonly number[] | undefined;
+      if (parentPath && rowId !== undefined) {
+        const path = [...parentPath, childIndex];
+        const expanded = node.expand ?? options.defaultExpandAll ?? false;
+        visibleRows.push({ depth, expanded, hasChildren: Boolean(children?.length), item: node.item, path, rowId });
+        if (expanded) nextParentPath = path;
       }
 
-      visibleRows.push({ depth, expanded, hasChildren, item: node.item, path, rowId });
-
-      if (hasChildren && expanded) {
-        visit(children, depth + 1, path);
-      }
+      // Validate IDs in every branch, even when its nodes are not visible.
+      if (children?.length) visit(children, depth + 1, nextParentPath);
     });
   };
 
   visit(nodes, 0, []);
-
   return visibleRows;
 }
 

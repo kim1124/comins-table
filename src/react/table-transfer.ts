@@ -1,5 +1,6 @@
 import type React from "react";
-import { useEffect } from "react";
+import { useRef } from "react";
+import { useCominsLayoutEffect } from "./layout-effect";
 import { createTableTransferRegistry, getRegisteredTransferSnapshot as getBrowserSnapshot } from "../browser/table-transfer";
 import type { CominsTableTransferConflictResolver, CominsTableTransferIntent, CominsTableTransferRejection, CominsTableTransferResult, CominsTableTransferEndpoint } from "../core/transfer/policy";
 export * from "../core/transfer/policy";
@@ -103,22 +104,62 @@ export function getRegisteredTransferSnapshot<TData, TGroup>(coordinator: Comins
   return state ? getBrowserSnapshot(state.registry, coordinator, scope, tableId) : null;
 }
 
-export function useCominsTableTransferRegistration<TData, TGroup>(input: {
-  config: CominsTableTransferConfig<TData, TGroup> | undefined;
-  snapshot: { current: CominsTableTransferRegistrationSnapshot<TData, TGroup> | null };
-  root: { current: HTMLElement | null };
-  viewport: { current: HTMLElement | null };
+export function watchCominsTableTransfer<TData, TGroup>(
+  coordinator: CominsTableTransferCoordinator<TData, TGroup>,
+  scope: string,
+  sourceTableId: string,
+  targetTableId: string,
+  onInvalidate: () => void,
+) {
+  const registry = getCoordinatorState(coordinator)?.registry;
+  const releaseSource = registry?.watch(scope, sourceTableId, onInvalidate);
+  const releaseTarget = registry?.watch(scope, targetTableId, onInvalidate);
+  if (!releaseSource || !releaseTarget) {
+    releaseSource?.();
+    releaseTarget?.();
+    return null;
+  }
+  return () => {
+    releaseSource();
+    releaseTarget();
+  };
+}
+
+type TransferElementRef = { current: HTMLElement | null };
+
+function createTransferRegistration<TData, TGroup>(
+  snapshot: { current: Omit<CominsTableTransferRegistrationSnapshot<TData, TGroup>, "root" | "viewport"> | null },
+  root: TransferElementRef,
+  viewport: TransferElementRef,
+): CominsTableTransferRegistration<TData, TGroup> {
+  return {
+    getSnapshot: () => {
+      const current = snapshot.current;
+      return current ? { ...current, root: root.current, viewport: viewport.current } : null;
+    },
+  };
+}
+
+export function CominsTableTransferRegistrationEffects<TData, TGroup>({
+  config, endpoint, instanceId, root, viewport,
+}: {
+  config: CominsTableTransferConfig<TData, TGroup>;
+  endpoint: CominsTableTransferEndpoint<TData, TGroup>;
+  instanceId: string;
+  root: TransferElementRef;
+  viewport: TransferElementRef;
 }) {
-  const { snapshot, root, viewport } = input;
-  const coordinator = input.config?.coordinator;
-  const scope = input.config?.scope;
-  const tableId = input.config?.tableId;
-  useEffect(() => {
-    if (!coordinator || !scope || !tableId) return undefined;
-    return registerCominsTableTransfer(coordinator, scope, tableId, {
-      getSnapshot: () => snapshot.current ? { ...snapshot.current, root: root.current, viewport: viewport.current } : null,
-    });
-  }, [coordinator, scope, tableId, snapshot, root, viewport]);
+  const snapshot = useRef<Omit<CominsTableTransferRegistrationSnapshot<TData, TGroup>, "root" | "viewport"> | null>(null);
+  useCominsLayoutEffect(() => {
+    snapshot.current = { config, endpoint, instanceId };
+    return () => { snapshot.current = null; };
+  }, [config, endpoint, instanceId]);
+
+  const { coordinator, scope, tableId } = config;
+  useCominsLayoutEffect(() => registerCominsTableTransfer(
+    coordinator, scope, tableId, createTransferRegistration(snapshot, root, viewport),
+  ), [coordinator, scope, tableId, root, viewport]);
+  return null;
 }
 
 export function emitCominsTableTransfer<TData, TGroup>(

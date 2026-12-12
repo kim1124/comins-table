@@ -1,77 +1,109 @@
 import { useCominsLayoutEffect } from "./layout-effect";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 type ActiveCell = { key: string; anchor: HTMLElement; ready: boolean };
+type DismissedCell =
+  | { anchor: WeakRef<HTMLElement>; keys: WeakMap<HTMLElement, string> }
+  | { anchors: WeakSet<HTMLElement>; key: string };
+type TooltipInteraction = {
+  current: ActiveCell | null;
+  hovered: boolean;
+  focused: boolean;
+  dismissed: DismissedCell | null;
+  leaveTimer?: ReturnType<typeof setTimeout>;
+  focusTimer?: ReturnType<typeof setTimeout>;
+};
+
+function dismissCell({ anchor, key }: ActiveCell): DismissedCell {
+  if (typeof WeakRef !== "function") return { anchors: new WeakSet([anchor]), key };
+  // A leave can come from a different slot, but only the original anchor keeps the key alive.
+  return { anchor: new WeakRef(anchor), keys: new WeakMap([[anchor, key]]) };
+}
+
+function getDismissedKey(dismissed: DismissedCell | null, anchor?: HTMLElement): string | undefined {
+  if (!dismissed) return undefined;
+  if ("key" in dismissed) return anchor === undefined || dismissed.anchors.has(anchor) ? dismissed.key : undefined;
+  const target = anchor ?? dismissed.anchor.deref();
+  return target === undefined ? undefined : dismissed.keys.get(target);
+}
+
+function clearLeave(owner: TooltipInteraction) {
+  if (owner.leaveTimer !== undefined) clearTimeout(owner.leaveTimer);
+  owner.leaveTimer = undefined;
+}
+
+function clearFocus(owner: TooltipInteraction) {
+  if (owner.focusTimer !== undefined) clearTimeout(owner.focusTimer);
+  owner.focusTimer = undefined;
+}
 
 export function hasCellTooltipContent(content: ReactNode): boolean {
   return content !== undefined && content !== null && typeof content !== "boolean" && content !== "";
 }
 
 /** Table-local controller; owns no cell data or framework-neutral state. */
-export function useCominsCellTooltip() {
+export function useCominsCellTooltip(tableInstanceId: string) {
   const [active, setActive] = useState<ActiveCell | null>(null);
-  const activeRef = useRef<ActiveCell | null>(null);
-  const hovered = useRef(false);
-  const focused = useRef(false);
-  const dismissed = useRef<string | null>(null);
-  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const interactionRef = useRef<TooltipInteraction | null>(null);
   // Child autoFocus can run before the parent layout effect is installed.
   const mounted = useRef(true);
-  const id = useId();
 
-  const clearLeave = () => { if (leaveTimer.current !== undefined) clearTimeout(leaveTimer.current); leaveTimer.current = undefined; };
-  const clearFocus = () => { if (focusTimer.current !== undefined) clearTimeout(focusTimer.current); focusTimer.current = undefined; };
   const close = (dismiss = false) => {
-    clearLeave(); clearFocus(); hovered.current = false; focused.current = false;
-    dismissed.current = dismiss ? activeRef.current?.key ?? null : null;
-    activeRef.current = null;
+    const owner = interactionRef.current;
+    if (owner) {
+      clearLeave(owner); clearFocus(owner); owner.hovered = false; owner.focused = false;
+      const current = owner.current;
+      owner.dismissed = dismiss && current ? dismissCell(current) : null;
+      owner.current = null;
+    }
     if (mounted.current) setActive(null);
   };
-  const settleFocus = () => {
+  const settleFocus = (owner: TooltipInteraction) => {
     if (!mounted.current) return;
-    clearFocus();
+    clearFocus(owner);
     // Let browser focus scrolling settle before showing keyboard information.
-    focusTimer.current = setTimeout(() => {
-      focusTimer.current = undefined;
-      if (!mounted.current) return;
-      const current = activeRef.current;
-      if (!current || !focused.current || !current.anchor.isConnected || !current.anchor.contains(current.anchor.ownerDocument.activeElement)) {
+    owner.focusTimer = setTimeout(() => {
+      owner.focusTimer = undefined;
+      if (!mounted.current || interactionRef.current !== owner) return;
+      const current = owner.current;
+      if (!current || !owner.focused || !current.anchor.isConnected || !current.anchor.contains(current.anchor.ownerDocument.activeElement)) {
         close(); return;
       }
-      activeRef.current = { ...current, ready: true }; setActive(activeRef.current);
+      owner.current = { ...current, ready: true }; setActive(owner.current);
     }, 50);
   };
   const enter = (key: string, anchor: HTMLElement, kind: "hover" | "focus") => {
     if (!mounted.current) return;
-    clearLeave();
-    if (dismissed.current === key) return;
-    if (activeRef.current?.key !== key || activeRef.current?.anchor !== anchor) {
-      hovered.current = false; focused.current = false;
-      clearFocus();
-      activeRef.current = { key, anchor, ready: kind === "hover" }; setActive(activeRef.current);
+    const owner = interactionRef.current ??= { current: null, hovered: false, focused: false, dismissed: null };
+    if (getDismissedKey(owner.dismissed, anchor) === key) return;
+    clearLeave(owner);
+    if (owner.current?.key !== key || owner.current?.anchor !== anchor) {
+      owner.hovered = false; owner.focused = false;
+      clearFocus(owner);
+      owner.current = { key, anchor, ready: kind === "hover" }; setActive(owner.current);
     }
     if (kind === "hover") {
-      hovered.current = true;
-      if (activeRef.current && !activeRef.current.ready) {
-        activeRef.current = { ...activeRef.current, ready: true }; setActive(activeRef.current);
+      owner.hovered = true;
+      if (owner.current && !owner.current.ready) {
+        owner.current = { ...owner.current, ready: true }; setActive(owner.current);
       }
     } else {
-      focused.current = true;
-      if (!activeRef.current?.ready) settleFocus();
+      owner.focused = true;
+      if (!owner.current?.ready) settleFocus(owner);
     }
   };
   const leave = (key: string, kind: "hover" | "focus") => {
-    if (!mounted.current) return;
-    if (dismissed.current === key) dismissed.current = null;
-    if (activeRef.current?.key !== key) return;
-    if (kind === "hover") hovered.current = false; else { focused.current = false; clearFocus(); }
-    clearLeave();
-    if (!hovered.current && !focused.current) leaveTimer.current = setTimeout(() => {
-      leaveTimer.current = undefined;
-      if (!mounted.current) return;
-      activeRef.current = null; setActive(null);
+    const owner = interactionRef.current;
+    if (!mounted.current || !owner) return;
+    if (getDismissedKey(owner.dismissed) === key) owner.dismissed = null;
+    if (owner.current?.key !== key) return;
+    if (kind === "hover") owner.hovered = false; else { owner.focused = false; clearFocus(owner); }
+    clearLeave(owner);
+    if (!owner.hovered && !owner.focused) owner.leaveTimer = setTimeout(() => {
+      owner.leaveTimer = undefined;
+      if (!mounted.current || interactionRef.current !== owner) return;
+      owner.current = null; setActive(null);
     }, 80);
   };
 
@@ -79,20 +111,29 @@ export function useCominsCellTooltip() {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      clearLeave(); clearFocus();
-      activeRef.current = null;
-      hovered.current = false; focused.current = false; dismissed.current = null;
+      const owner = interactionRef.current;
+      interactionRef.current = null;
+      if (owner) { clearLeave(owner); clearFocus(owner); owner.current = null; }
     };
   }, []);
   useCominsLayoutEffect(() => {
-    if (active && (!active.anchor.isConnected || active.anchor.dataset.cominsTooltipKey !== active.key)) close();
+    if (!active) return;
+    const { anchor, key } = active;
+    if (!anchor.isConnected || anchor.dataset.cominsTooltipKey !== key) {
+      close();
+    } else if (!interactionRef.current) {
+      // Effect reconnection can replay the rendered state after disposing its interaction.
+      if (anchor.contains(anchor.ownerDocument.activeElement)) enter(key, anchor, "focus");
+      else close();
+    }
   });
   useEffect(() => {
     if (!active) return;
     const doc = active.anchor.ownerDocument;
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") close(true); };
     const onScroll = () => {
-      if (activeRef.current && !activeRef.current.ready && focused.current) settleFocus();
+      const owner = interactionRef.current;
+      if (owner?.current && !owner.current.ready && owner.focused) settleFocus(owner);
       else close();
     };
     const onResize = () => close();
@@ -105,12 +146,14 @@ export function useCominsCellTooltip() {
       doc.defaultView?.removeEventListener("resize", onResize);
     };
   }, [active]);
-  return { active, id: `comins-cell-tooltip-${id}`, enter, leave };
+  return { active, id: `comins-cell-tooltip-${tableInstanceId}`, enter, leave };
 }
+
+// A new surface starts at the origin. The measurement effect owns later position updates.
+const initialTooltipPosition = { left: 0, top: 0 };
 
 export function CominsCellTooltip({ controller, content }: { controller: ReturnType<typeof useCominsCellTooltip>; content: ReactNode }) {
   const surface = useRef<HTMLDivElement | null>(null);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
   const active = controller.active;
   const visible = Boolean(active?.ready && hasCellTooltipContent(content));
 
@@ -133,7 +176,8 @@ export function CominsCellTooltip({ controller, content }: { controller: ReturnT
       const left = Math.max(margin, Math.min(anchor.left, win.innerWidth - bounds.width - margin));
       const below = anchor.bottom + 6;
       const top = below + bounds.height <= win.innerHeight - margin ? below : Math.max(margin, anchor.top - bounds.height - 6);
-      setPosition(previous => previous.left === left && previous.top === top ? previous : { left, top });
+      element.style.left = `${left}px`;
+      element.style.top = `${top}px`;
     };
     updatePosition();
     const observer = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(updatePosition) : undefined;
@@ -154,7 +198,7 @@ export function CominsCellTooltip({ controller, content }: { controller: ReturnT
 
   if (!visible || !active) return null;
   return createPortal(<div ref={surface} role="tooltip" id={controller.id} className="comins-cell-tooltip"
-    style={{ left: position.left, top: position.top }}
+    style={initialTooltipPosition}
     onPointerEnter={() => controller.enter(active.key, active.anchor, "hover")}
     onPointerLeave={() => controller.leave(active.key, "hover")}>
     {content}

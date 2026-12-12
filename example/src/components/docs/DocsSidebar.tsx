@@ -1,5 +1,5 @@
 import { memo, type MouseEvent } from "react";
-import { createPath, resolvePath, useHref, useLocation, useNavigate } from "react-router";
+import { createPath, resolvePath, useHref, useLocation, useNavigate, type Location } from "react-router";
 
 import type { DocsPage } from "../../docs/types";
 import { prepareDocsSidebarNavigation } from "./prepareDocsSidebarNavigation";
@@ -31,10 +31,18 @@ const DocsSidebarLink = memo(function DocsSidebarLink({ active, href, label, pat
 });
 
 export const DocsSidebar = memo(function DocsSidebar({ groups }: DocsSidebarProps) {
-  const { text } = usePlaygroundLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const rootHref = useHref("/");
+  return <DocsSidebarView groups={groups} location={location} navigate={navigate} rootHref={rootHref} />;
+});
+
+export const DocsSidebarView = memo(function DocsSidebarView({ groups, location, navigate, rootHref }: DocsSidebarProps & {
+  location: Location;
+  navigate: (to: string, options: { replace: boolean }) => void;
+  rootHref: string;
+}) {
+  const { text } = usePlaygroundLocale();
   const hrefPrefix = rootHref.replace(/\/$/u, "");
   const pathname = location.pathname.toLowerCase();
 

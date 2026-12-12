@@ -64,9 +64,10 @@ export function hasCominsResizeObserver() { return typeof ResizeObserver !== "un
 export function observeCominsViewport(element: HTMLElement, onMeasure: (value: {
   height: number; width: number; scrollWidth: number; outerWidth: number; viewportWidth: number;
 }) => void) {
-  if (!hasCominsResizeObserver()) return () => {};
+  const Observer = globalThis.ResizeObserver;
+  if (typeof Observer === "undefined") return undefined;
   let active = true;
-  const observer = new ResizeObserver(([entry]) => {
+  const observer = new Observer(([entry]) => {
     // 제거된 target 또는 해제 후 지연 도착한 관측으로 React 업데이트를 등록하지 않는다.
     if (!active || !element.isConnected) return;
     if (entry) onMeasure({ height: entry.contentRect.height, width: entry.contentRect.width, scrollWidth: element.scrollWidth, outerWidth: element.offsetWidth, viewportWidth: element.clientWidth });

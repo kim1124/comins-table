@@ -1,8 +1,40 @@
 import { expect, test, type ConsoleMessage, type Locator, type Page } from "@playwright/test";
 
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
+import { collectAfterJob } from "../helpers/production-retention";
 
 test.beforeEach(async ({ page }) => initializePlaygroundLocale(page, "en"));
+
+test("browser Back releases the focused Column Filter input in the same document", async ({ page }) => {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await page.goto("/api/props");
+    const originalDocument = await page.evaluate(() => performance.timeOrigin);
+    await page.locator('[data-docs-path="/examples/column-filtering"]').click();
+    const sample = page.locator('[data-feature-option="column-filtering-controlled"]');
+    await sample.getByTestId("column-filter-trigger-name").click();
+    const input = page.getByTestId("column-filter-value-name");
+    await input.pressSequentially("beta");
+    await expect(sample.getByTestId("column-filtering-model")).toContainText('"value": "beta"');
+    await expect(input).toBeFocused();
+    await input.evaluate(element => {
+      Object.assign(window, { retiredColumnFilterInput: new WeakRef(element) });
+    });
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/api\/props$/u);
+    await expect(input).toHaveCount(0);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
+    await expect.poll(async () => {
+      await collectAfterJob(page, session);
+      return page.evaluate(() => Boolean((window as unknown as {
+        retiredColumnFilterInput: WeakRef<Element>;
+      }).retiredColumnFilterInput.deref()));
+    }).toBe(false);
+  } finally {
+    await session.detach();
+  }
+});
 
 function collectBrowserDiagnostics(page: Page) {
   const diagnostics: Array<{ text: string; type: ReturnType<ConsoleMessage["type"]> | "pageerror" }> = [];

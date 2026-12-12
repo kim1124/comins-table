@@ -95,22 +95,29 @@ it("updates real document content on locale change without replacing its article
   expect(host.querySelector("input[type=search]")!.getAttribute("aria-label")).toBe("전체 문서 검색");
 });
 
-it("reuses route definitions across navigation and rebuilds them when locale changes", async () => {
+it("creates fallback route definitions on demand and reuses them for the same locale", async () => {
   const routeConversions = vi.spyOn(Children, "forEach");
   await mount();
+  expect(routeConversions).not.toHaveBeenCalled();
+
+  for (const path of ["/api/props", "/api/props/"]) {
+    await act(async () => { await navigate(path); });
+    expect(host.querySelector("output")!.dataset.path).toBe(path);
+  }
   const initialConversions = routeConversions.mock.calls.length;
   expect(initialConversions).toBeGreaterThan(0);
-  for (const path of ["/api/props/", "/api/props", "/api/props"]) {
+
+  for (const path of ["/api/props", "/API/PROPS/", "/api/props"]) {
     await act(async () => { await navigate(path); });
     expect(host.querySelector("output")!.dataset.path).toBe(path);
   }
   expect(routeConversions.mock.calls.length).toBe(initialConversions);
+
   const korean = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "한")!;
   await act(async () => korean.click());
-  const localizedConversions = routeConversions.mock.calls.length;
-  expect(localizedConversions).toBeGreaterThan(initialConversions);
+  expect(routeConversions.mock.calls.length).toBe(initialConversions);
   await act(async () => { await navigate("/api/props/"); });
-  expect(routeConversions.mock.calls.length).toBe(localizedConversions);
+  expect(routeConversions.mock.calls.length).toBeGreaterThan(initialConversions);
   expect(host.querySelector("input[type=search]")!.getAttribute("aria-label")).toBe("전체 문서 검색");
 });
 

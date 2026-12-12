@@ -38,9 +38,10 @@ export function normalizeColumns<TColumn extends { id?: string; field: string }>
 export function normalizeColumnGroups<TGroup extends { id: string; children: string[] }>(
   columns: readonly { id: string }[],
   columnGroups: readonly TGroup[] = [],
+  lookup?: LayoutGroupLookup<TGroup>,
 ) {
   const knownColumnIds = new Set(columns.map((column) => column.id));
-  const usedColumnIds = new Set<string>();
+  const groupIdByColumnId = lookup?.groupIdByColumnId ?? new Map<string, string>();
   const usedGroupIds = new Set<string>();
   const groups: TGroup[] = [];
 
@@ -50,11 +51,11 @@ export function normalizeColumnGroups<TGroup extends { id: string; children: str
     }
 
     const children = group.children.filter((columnId) => {
-      if (!knownColumnIds.has(columnId) || usedColumnIds.has(columnId)) {
+      if (!knownColumnIds.has(columnId) || groupIdByColumnId.has(columnId)) {
         return false;
       }
 
-      usedColumnIds.add(columnId);
+      groupIdByColumnId.set(columnId, group.id);
       return true;
     });
 
@@ -64,10 +65,9 @@ export function normalizeColumnGroups<TGroup extends { id: string; children: str
       continue;
     }
 
-    groups.push({
-      ...group,
-      children,
-    });
+    const normalized = { ...group, children };
+    groups.push(normalized);
+    lookup?.groupById.set(group.id, normalized);
   }
 
   return groups;
@@ -80,11 +80,12 @@ export function normalizeColumnState(
   const overrides = layout?.columns;
   return Object.fromEntries<CominsColumnRuntimeState>(columns.map(column => {
     const override = overrides && Object.hasOwn(overrides, column.id) ? overrides[column.id] : undefined;
-    return [column.id, {
-      hidden: override?.hidden ?? column.hidden,
-      pinned: normalizeCominsColumnPinned(
-        layout === undefined ? column.pinned : override?.pinned,
-      ),
+    const id = column.id;
+    const hidden = override?.hidden ?? column.hidden;
+    const pinned = layout === undefined ? column.pinned : override?.pinned;
+    return [id, {
+      hidden,
+      pinned: pinned === undefined ? undefined : normalizeCominsColumnPinned(pinned),
       width: override?.width ?? column.width,
     }];
   }));
@@ -97,11 +98,12 @@ export function normalizeColumnGroupState(
   const overrides = layout?.groups;
   return Object.fromEntries<CominsColumnGroupRuntimeState>(columnGroups.map(group => {
     const override = overrides && Object.hasOwn(overrides, group.id) ? overrides[group.id] : undefined;
-    return [group.id, {
-      hidden: override?.hidden ?? group.hidden,
-      pinned: normalizeCominsColumnPinned(
-        layout === undefined ? group.pinned : override?.pinned,
-      ),
+    const id = group.id;
+    const hidden = override?.hidden ?? group.hidden;
+    const pinned = layout === undefined ? group.pinned : override?.pinned;
+    return [id, {
+      hidden,
+      pinned: pinned === undefined ? undefined : normalizeCominsColumnPinned(pinned),
     }];
   }));
 }
@@ -132,7 +134,7 @@ export function normalizeColumnOrder(
   prepared?: LayoutGroupLookup<ColumnGroupLayoutDefinition>,
 ) {
   if (layout?.order?.length) {
-    return normalizeRequestedColumnOrder(columns, layout, columnGroups);
+    return normalizeRequestedColumnOrder(columns, layout, columnGroups, prepared);
   }
 
   const declaredOrder = columns.map((column) => column.id);
@@ -195,6 +197,7 @@ function normalizeRequestedColumnOrder(
   columns: ReadonlyArray<ColumnLayoutDefinition>,
   layout?: Partial<CominsColumnLayout>,
   columnGroups: ReadonlyArray<ColumnGroupLayoutDefinition> = [],
+  prepared?: LayoutGroupLookup<ColumnGroupLayoutDefinition>,
 ) {
   const declaredOrder = columns.map((column) => column.id);
   const knownIds = new Set(declaredOrder);
@@ -202,21 +205,21 @@ function normalizeRequestedColumnOrder(
   const missing = declaredOrder.filter((id) => knownIds.has(id));
   const flatOrder = [...ordered, ...missing];
   const columnById = new Map(columns.map((column) => [column.id, column]));
-  const groupIdByColumnId = getColumnGroupIdMap(columnGroups);
-  const groupById = new Map(columnGroups.map((group) => [group.id, group]));
-  const isColumnPinned = (columnId: string) =>
-    !groupIdByColumnId.has(columnId) &&
-    normalizeCominsColumnPinned(
-      layout === undefined
-        ? columnById.get(columnId)?.pinned
-        : layout.columns?.[columnId]?.pinned,
-    ) !== undefined;
-  const isGroupPinned = (groupId: string) =>
-    normalizeCominsColumnPinned(
-      layout === undefined
-        ? groupById.get(groupId)?.pinned
-        : layout.groups?.[groupId]?.pinned,
-    ) !== undefined;
+  const groupIdByColumnId = prepared?.groupIdByColumnId ?? getColumnGroupIdMap(columnGroups);
+  const groupById = prepared?.groupById ?? new Map(columnGroups.map((group) => [group.id, group]));
+  const isColumnPinned = (columnId: string) => {
+    if (groupIdByColumnId.has(columnId)) return false;
+    const pinned = layout === undefined
+      ? columnById.get(columnId)?.pinned
+      : layout.columns?.[columnId]?.pinned;
+    return pinned !== undefined && normalizeCominsColumnPinned(pinned) !== undefined;
+  };
+  const isGroupPinned = (groupId: string) => {
+    const pinned = layout === undefined
+      ? groupById.get(groupId)?.pinned
+      : layout.groups?.[groupId]?.pinned;
+    return pinned !== undefined && normalizeCominsColumnPinned(pinned) !== undefined;
+  };
   type ColumnOrderEntity = {
     columnIds: string[];
     key: string;

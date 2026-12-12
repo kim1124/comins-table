@@ -808,6 +808,25 @@ describe("comins-table component renderer API", () => {
     expect(shortList?.querySelector("[data-testid='virtual-list-overflow-c-items']")).toBeNull();
   });
 
+  it("reads only the rendered entries for a dense virtual-list preview", () => {
+    const items = Array.from({ length: 24 }, (_, index) => ({ label: `Item ${index}`, value: String(index) }));
+    const readLastEntry = vi.fn(() => ({ label: "Last item", value: "23" }));
+    Object.defineProperty(items, 23, { get: readLastEntry });
+    const columns: Array<CominsTableColumn<Row>> = [
+      {
+        cell: { components: [{ type: "virtual-list", items: ({ row }) => row.data.items ?? [] }] },
+        field: "items",
+        label: "Items",
+      },
+    ];
+    const element = render(
+      <CominsTable columns={columns} data={[{ ...listRows[0], items }]} getRowId={(row) => row.id} rowHeight={180} />,
+    );
+
+    expect(element.querySelectorAll("[data-comins-virtual-list-item='true']")).toHaveLength(5);
+    expect(readLastEntry).not.toHaveBeenCalled();
+  });
+
   it("cancels header menu open when onBeforeChange returns false", () => {
     const columns: Array<CominsTableColumn<Row>> = [
       {

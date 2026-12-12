@@ -48,12 +48,13 @@ SOFTWARE.
 
 ---
 
-### Embedded drag-handle geometry
+### Embedded drag-handle and header sort geometry
 
-Comins Table includes the unchanged SVG path from the `DragHandleDots2Icon`
-export in `src/table-icons.tsx`. The path comes from the Radix Icons version and
-revision listed above and uses the same MIT license and copyright notice.
-It is distributed in the library and Playground as inline SVG geometry.
+Comins Table includes unchanged SVG paths from the `DragHandleDots2Icon`,
+`CaretSortIcon`, and `ChevronRightIcon` exports in `src/table-icons.tsx`.
+These paths come from the Radix Icons version and revision listed above and
+use the same MIT license and copyright notice. They are distributed in the
+library and Playground as inline SVG geometry.
 The dependency itself remains external to the library build.
 
 ## Legacy Lucide and Feather notices

@@ -1419,6 +1419,20 @@
   padding: 0;
 }
 
+@supports selector(:has(*)) {
+  /* Let the table give the filler only the space left after laying out its rows. */
+  .comins-table__body-table:has(> tbody > .comins-table-empty-filler),
+  .comins-table-empty-filler {
+    height: 100%;
+  }
+
+  .comins-table-empty-filler td {
+    /* Keep the inline estimate out of the intrinsic table height. */
+    height: auto !important;
+    min-height: initial;
+  }
+}
+
 .comins-table__tr--viewport-end > .comins-table__td {
   border-bottom: 0;
 }

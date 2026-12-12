@@ -476,7 +476,10 @@ export const featureRegistry: FeatureDefinitionSource[] = [
   },
 ];
 
+export function findFeatureSource(id: FeatureId) {
+  return featureRegistry.find(item => item.id === id) ?? featureRegistry[0]!;
+}
+
 export function findFeature(id: FeatureId, locale: PlaygroundLocale = "en") {
-  const feature = featureRegistry.find((item) => item.id === id) ?? featureRegistry[0]!;
-  return resolveFeatureDefinition(feature, locale);
+  return resolveFeatureDefinition(findFeatureSource(id), locale);
 }

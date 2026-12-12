@@ -555,32 +555,40 @@ export function ComponentFeature() {
         </Alert>
       ) : null}
       <div className="component-showcase">
-        {componentExamples.map((example) => (
-          <section className="component-example-section" data-testid={`component-section-${example.id}`} key={example.id}>
-            <FeatureSampleSection
-              description={locale === "ko" ? example.description : componentExampleEnglish[example.id].description}
-              id={`component-${example.id}`}
-              title={locale === "ko" ? example.title : componentExampleEnglish[example.id].title}
-            >
-              <div className="component-example-table-wrap" data-testid={`component-example-${example.id}`}>
-                <CominsTable
-                  rowProps={{ draggable: true }}
-                  className="example-table component-example-table"
-                  columns={columnsByExample[example.id]}
-                  data={rowsByExample[example.id]}
-                  data-testid={`component-table-viewport-${example.id}`}
-                  getRowId={(row) => row.id}
-                  onChangeData={(nextData) => {
-                    setRowsByExample((current) => ({ ...current, [example.id]: nextData }));
-                  }}
-                  pagination={{ pageIndex: 0, pageSize: 30 }}
-                  rowHeight={example.id.startsWith("virtual-list") ? 190 : undefined}
-                  theme={{ density: "compact" }}
-                />
-              </div>
-            </FeatureSampleSection>
-          </section>
-        ))}
+        {componentExamples.map((example) => {
+          // Release native radio groups when the example form unmounts.
+          const TableContainer = example.id === "radio" ? "form" : "div";
+          return (
+            <section className="component-example-section" data-testid={`component-section-${example.id}`} key={example.id}>
+              <FeatureSampleSection
+                description={locale === "ko" ? example.description : componentExampleEnglish[example.id].description}
+                id={`component-${example.id}`}
+                title={locale === "ko" ? example.title : componentExampleEnglish[example.id].title}
+              >
+                <TableContainer
+                  className="component-example-table-wrap"
+                  data-testid={`component-example-${example.id}`}
+                  onSubmit={TableContainer === "form" ? (event) => event.preventDefault() : undefined}
+                >
+                  <CominsTable
+                    rowProps={{ draggable: true }}
+                    className="example-table component-example-table"
+                    columns={columnsByExample[example.id]}
+                    data={rowsByExample[example.id]}
+                    data-testid={`component-table-viewport-${example.id}`}
+                    getRowId={(row) => row.id}
+                    onChangeData={(nextData) => {
+                      setRowsByExample((current) => ({ ...current, [example.id]: nextData }));
+                    }}
+                    pagination={{ pageIndex: 0, pageSize: 30 }}
+                    rowHeight={example.id.startsWith("virtual-list") ? 190 : undefined}
+                    theme={{ density: "compact" }}
+                  />
+                </TableContainer>
+              </FeatureSampleSection>
+            </section>
+          );
+        })}
       </div>
     </section>
   );

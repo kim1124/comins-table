@@ -31,6 +31,10 @@ function createEmptySelection(): CominsSelectionState {
   };
 }
 
+function getRefExampleRowId(row: PersonRow) {
+  return row.id;
+}
+
 export function RefApiFeature() {
   const { text } = usePlaygroundLocale();
   const tableRef = useRef<CominsTableRef<PersonRow>>(null);
@@ -46,6 +50,25 @@ export function RefApiFeature() {
     ],
     [],
   );
+
+  const pagination = useMemo(() => ({ pageIndex: 0, pageSize: rows.length }), [rows.length]);
+  const table = useMemo(() => (
+    <CominsTable
+      rowProps={{ draggable: true }}
+      ref={tableRef}
+      className="example-table"
+      columns={columns}
+      data={rows}
+      data-testid="ref-api-viewport"
+      getRowId={getRefExampleRowId}
+      multiSort
+      onChangeData={setRows}
+      onChangeSelection={setSelection}
+      onChangeSortModel={setSortModel}
+      pagination={pagination}
+      theme={{ density: "compact" }}
+    />
+  ), [columns, pagination, rows]);
 
   return (
     <section className="feature-panel">
@@ -114,21 +137,7 @@ export function RefApiFeature() {
             ? JSON.stringify(savedLayout, null, 2)
             : text(defineLocalizedText("저장된 레이아웃 없음", "No saved layout"))}
         </pre>
-        <CominsTable
-          rowProps={{ draggable: true }}
-          ref={tableRef}
-          className="example-table"
-          columns={columns}
-          data={rows}
-          data-testid="ref-api-viewport"
-          getRowId={(row) => row.id}
-          multiSort
-          onChangeData={setRows}
-          onChangeSelection={setSelection}
-          onChangeSortModel={setSortModel}
-          pagination={{ pageIndex: 0, pageSize: rows.length }}
-          theme={{ density: "compact" }}
-        />
+        {table}
       </FeatureSampleSection>
     </section>
   );

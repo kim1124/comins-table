@@ -19,7 +19,7 @@ export function useCominsCellFill<TData>(options: {
   addressAtPoint: (x: number, y: number) => CominsCellAddress | null;
   canUseRange: (range: CominsCellRange) => boolean;
   onFill: (source: CominsCellRange, target: CominsCellRange) => boolean;
-  registerGesture: (cleanup: () => void) => void;
+  registerGesture: (cleanup: () => void) => boolean;
   releaseGesture: (cleanup: () => void) => void;
   scrollHorizontal: (delta: number) => void;
 }) {
@@ -73,11 +73,14 @@ export function useCominsCellFill<TData>(options: {
 
   const begin = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!source || !box || event.button !== 0 || !options.canUseRange(source)) return;
-    event.preventDefault(); event.stopPropagation(); focusCominsPointerTarget(event.currentTarget);
-    // Touch keeps the gesture on this control while hit testing uses viewport coordinates.
-    const releasePointer = captureCominsPointer(event.currentTarget, event.pointerId);
-    setMenu(null); suppressClick.current = false;
+    const tableRoot = options.root.current;
+    if (!tableRoot) return;
+    const trigger = event.currentTarget;
+    event.preventDefault(); event.stopPropagation();
     const initial = options, initialSource = source, pointerId = event.pointerId;
+    let releasePointer: (() => void) | undefined;
+    let removeListeners: (() => void) | undefined;
+    let stopFrames: (() => void) | undefined;
     let x = event.clientX, y = event.clientY, moved = false, target: CominsCellRange | null = null, targetKey = "", lastTime = 0;
     const validSnapshot = () => latest.current.enabled && latest.current.state.rows === initial.state.rows
       && latest.current.state.columnOrder === initial.state.columnOrder && latest.current.state.selection === initial.state.selection
@@ -112,7 +115,7 @@ export function useCominsCellFill<TData>(options: {
       if (moved) { suppressClick.current = true; update(); }
     };
     const cleanup = () => {
-      stopFrames(); removeListeners(); releasePointer();
+      stopFrames?.(); removeListeners?.(); releasePointer?.();
       initial.releaseGesture(cleanup);
       if (cancelRef.current === cleanup) cancelRef.current = null;
       setPreview(null);
@@ -125,9 +128,20 @@ export function useCominsCellFill<TData>(options: {
       if (commit) latest.current.onFill(initialSource, commit);
     };
     const key = (next: KeyboardEvent) => { if (next.key === "Escape") { next.preventDefault(); cancel(); } };
-    initial.registerGesture(cleanup); cancelRef.current = cleanup;
-    const removeListeners = registerCominsPointerListeners({ move, up, cancel, blur: cancel, key, keyCapture: true });
-    const stopFrames = startCominsPointerFrames(tick);
+    if (!initial.registerGesture(cleanup)) return;
+    cancelRef.current = cleanup;
+    focusCominsPointerTarget(trigger);
+    if (cancelRef.current !== cleanup) return;
+    if (initial.root.current !== tableRoot || triggerRef.current !== trigger || !trigger.isConnected || !validSnapshot()) {
+      cleanup();
+      return;
+    }
+
+    setMenu(null); suppressClick.current = false;
+    // Touch keeps the gesture on this control while hit testing uses viewport coordinates.
+    releasePointer = captureCominsPointer(trigger, pointerId);
+    removeListeners = registerCominsPointerListeners({ move, up, cancel, blur: cancel, key, keyCapture: true });
+    stopFrames = startCominsPointerFrames(tick);
   };
   const handleAddress = box && source && options.canUseRange(source) ? rangeOf(box, options.rowIds, options.columnIds).focus : null;
   return {

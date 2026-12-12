@@ -594,6 +594,12 @@ function CominsCellVirtualListComponent<TData, TValue>({
 
   const filteredEntries = useMemo(() => {
     const normalizedQuery = activeQuery.trim().toLowerCase();
+    if (!normalizedQuery) {
+      // Dense lists can use original indices and materialize only the visible entries.
+      let index = 0;
+      while (index < items.length && index in items) index++;
+      if (index === items.length) return null;
+    }
 
     return items
       .map((item, itemIndex) => ({ item, itemIndex }))
@@ -609,7 +615,8 @@ function CominsCellVirtualListComponent<TData, TValue>({
         return toSearchableText(item.label).toLowerCase().includes(normalizedQuery);
       });
   }, [activeQuery, component, items]);
-  const hasOverflow = filteredEntries.length > limit;
+  const entryCount = filteredEntries?.length ?? items.length;
+  const hasOverflow = entryCount > limit;
   const virtualized = Boolean(
     isSingleRowSelected && (expanded || activeQuery.trim().length > 0 || (!more && hasOverflow)),
   );
@@ -621,14 +628,16 @@ function CominsCellVirtualListComponent<TData, TValue>({
   );
   const visibleStart = Math.max(0, Math.floor(Math.max(0, scrollTop) / itemHeight) - overscan);
   const visibleEnd = Math.min(
-    filteredEntries.length,
+    entryCount,
     Math.ceil((Math.max(0, scrollTop) + safeViewportHeight) / itemHeight) + overscan,
   );
-  const renderedEntries = virtualized
-    ? filteredEntries.slice(visibleStart, visibleEnd)
-    : filteredEntries.slice(0, hasOverflow ? limit : filteredEntries.length);
+  const renderStart = virtualized ? visibleStart : 0;
+  const renderEnd = virtualized ? visibleEnd : hasOverflow ? limit : entryCount;
+  const renderedEntries = filteredEntries
+    ? filteredEntries.slice(renderStart, renderEnd)
+    : items.slice(renderStart, renderEnd).map((item, index) => ({ item, itemIndex: renderStart + index }));
   const topSpacerHeight = virtualized ? visibleStart * itemHeight : 0;
-  const bottomSpacerHeight = virtualized ? Math.max(0, filteredEntries.length - visibleEnd) * itemHeight : 0;
+  const bottomSpacerHeight = virtualized ? Math.max(0, entryCount - visibleEnd) * itemHeight : 0;
   const listId = `${String(payload.row.id)}-${payload.column.id}`;
   const rootStyle = {
     ...style,

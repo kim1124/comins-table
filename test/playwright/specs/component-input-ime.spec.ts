@@ -1,8 +1,42 @@
 import { expect, test } from "@playwright/test";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
+import { collectAfterJob } from "../helpers/production-retention";
 
 type ImeRecord = { type: string; isTrusted: boolean; isComposing: boolean; key: string };
 for (const kind of ["header", "cell"] as const) {
+  test(`browser Back releases the focused ${kind} editor in the same document`, async ({ page, context }) => {
+    await initializePlaygroundLocale(page, "ko");
+    await page.goto("/api/props");
+    const originalDocument = await page.evaluate(() => performance.timeOrigin);
+    await page.locator('[data-docs-path="/examples/component"]').click();
+    const sample = page.getByTestId("component-example-input");
+    if (kind === "cell") await sample.getByTestId("row-input-a").click();
+    const input = sample.locator(`${kind === "header" ? "thead" : "tbody"} .comins-table__component-input`).first();
+    await input.press("End");
+    await input.pressSequentially(" editor-witness");
+    await expect(input).toHaveValue(/editor-witness/u);
+    await expect(input).toBeFocused();
+    await input.evaluate(element => {
+      Object.assign(window, { retiredComponentInput: new WeakRef(element) });
+    });
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/api\/props$/u);
+    await expect(input).toHaveCount(0);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
+    const session = await context.newCDPSession(page);
+    try {
+      await expect.poll(async () => {
+        await collectAfterJob(page, session);
+        return page.evaluate(() => Boolean((window as unknown as {
+          retiredComponentInput: WeakRef<Element>;
+        }).retiredComponentInput.deref()));
+      }).toBe(false);
+    } finally {
+      await session.detach();
+    }
+  });
+
   test(`${kind} input keeps IME confirmation Enter inside composition`, async ({ page, context }, testInfo) => {
     await initializePlaygroundLocale(page, "ko");
     await page.goto("/examples/component");

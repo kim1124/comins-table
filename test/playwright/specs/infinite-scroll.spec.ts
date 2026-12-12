@@ -97,8 +97,15 @@ test("controlled infinite scroll appends once, stops at exhaustion, and refreshe
     const loadingRow = page.getByTestId("data-table-infinite-loading-row");
     await expect(loadingRow).toBeVisible();
     await expect(loadingRow).toContainText("데이터를 불러오는 중입니다.");
-    await expect(loadingRow).toHaveCSS("justify-content", "flex-start");
+    await expect(loadingRow).toHaveCSS("display", "flex");
     await expect(loadingRow).toHaveCSS("padding-left", "10px");
+    await expect.poll(() => loadingRow.evaluate((cell) => {
+      const spinner = cell.querySelector('[data-testid="data-table-infinite-loading-spinner"]');
+      if (!spinner) return Number.POSITIVE_INFINITY;
+      const style = getComputedStyle(cell);
+      const contentStart = cell.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+      return Math.abs(spinner.getBoundingClientRect().left - contentStart);
+    })).toBeLessThanOrEqual(1);
     await expect(loadingRow).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     deferredRequests[0]!.release();
     await deferredRequests[0]!.settled;

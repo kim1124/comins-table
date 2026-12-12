@@ -38,8 +38,8 @@ export function applyCominsDragScroll(viewport: HTMLElement, input: { top: numbe
   const next = getCominsDragAutoScrollTop({ scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight, clientHeight: viewport.clientHeight, velocity: input.enabled === false ? 0 : getCominsDragAutoScrollVelocity(input), deltaMs: input.deltaMs });
   if (!input.onlyIfChanged || next !== viewport.scrollTop) viewport.scrollTop = next;
 }
-export function isCominsNativeEditor(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, [contenteditable]:not([contenteditable="false"])'));
+export function isCominsNativeEditor(target: EventTarget | null, ElementClass: typeof Element = Element) {
+  return target instanceof ElementClass && Boolean(target.closest('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, [contenteditable]:not([contenteditable="false"])'));
 }
 
 export const createCrossTableAutoScroll = (

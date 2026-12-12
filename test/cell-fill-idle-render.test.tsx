@@ -21,7 +21,7 @@ it("does not enqueue a second commit for an idle fill menu when layout changes",
     const fill = useCominsCellFill({
       enabled: false, state, rowIds: state.rowIds, columnIds: state.columnOrder,
       root: table, viewport: table, addressAtPoint: () => null, canUseRange: () => false,
-      onFill, registerGesture: () => {}, releaseGesture: () => {}, scrollHorizontal: () => {},
+      onFill, registerGesture: () => true, releaseGesture: () => {}, scrollHorizontal: () => {},
     });
     return <div ref={table}>
       <button onClick={() => setState(current => ({ ...current, columnOrder: [...current.columnOrder] }))}>Apply layout</button>

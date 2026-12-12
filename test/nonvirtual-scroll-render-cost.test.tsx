@@ -2,9 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CominsTable, type CominsTableColumn } from "../src";
-
-import * as rowProjection from "../src/react/rows";
+import { CominsTable, type CominsRowHeightParams, type CominsTableColumn } from "../src";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const data = Array.from({ length: 30 }, (_, index) => ({ id: String(index), name: `Row ${index}` }));
@@ -91,22 +89,22 @@ it("starts virtualization at the existing nonvirtual viewport position", () => {
 });
 
 it("keeps the complete projection for height callbacks stable during scroll and rebuilds it for new data", () => {
-  const project = vi.spyOn(rowProjection, "projectReactRows");
-  const getRowHeight = () => 36;
+  const getRowHeight = vi.fn((_: CominsRowHeightParams<(typeof data)[number]>) => 36);
   act(() => root.render(<CominsTable columns={columns} data={data} data-testid="scroll-cost" getRowId={getRowId}
     rowHeight={36} getRowHeight={getRowHeight} buffer-size={0} virtualized />));
   flushFrames();
   const viewport = host.querySelector<HTMLDivElement>("[data-testid='scroll-cost']")!;
-  const initial = project.mock.calls.length;
-  expect(initial).toBeGreaterThan(0);
+  const initial = getRowHeight.mock.calls.length;
+  expect(getRowHeight.mock.calls.slice(-data.length).map(([{ row }]) => row.data)).toEqual(data);
   scroll(viewport, 360);
   scroll(viewport, 720);
-  expect(project.mock.calls.length).toBe(initial);
+  expect(getRowHeight).toHaveBeenCalledTimes(initial);
   const updated = data.map(row => ({ ...row, name: `Updated ${row.id}` }));
   act(() => root.render(<CominsTable columns={columns} data={updated} data-testid="scroll-cost" getRowId={getRowId}
     rowHeight={36} getRowHeight={getRowHeight} buffer-size={0} virtualized />));
   flushFrames();
-  expect(project.mock.calls.length).toBeGreaterThan(initial);
+  expect(getRowHeight.mock.calls.length).toBeGreaterThan(initial);
+  expect(getRowHeight.mock.calls.slice(-updated.length).map(([{ row }]) => row.data)).toEqual(updated);
   expect(host.querySelector('[data-testid="cell-20-name"]')?.textContent).toBe("Updated 20");
 });
 
@@ -136,6 +134,25 @@ it("creates fixed-height virtual slots only for the initial 100,000-row table wi
     const data = Array.from({ length: 100_000 }, (_, id) => ({ id }));
     const html = renderToStaticMarkup(<CominsTable data={data} getRowId={row => row.id}
       columns={[{ field: "id", width: 120 }]} rowHeight={36} virtualized />);
+    expect(html.match(/data-comins-row-data-index=/g)).toHaveLength(22);
+    expect(makeSlot).toHaveBeenCalledTimes(22);
+  } finally {
+    makeSlot.mockRestore();
+  }
+});
+
+it("creates fixed-height slots only for the initial virtual Tree Grid window", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const virtualLayout = await import("../src/virtual-layout");
+  const makeSlot = vi.spyOn(virtualLayout, "createCominsDataVirtualSlot");
+  try {
+    const data = [{
+      children: Array.from({ length: 9_999 }, (_, id) => ({ item: { id: id + 1 } })),
+      expand: true,
+      item: { id: 0 },
+    }];
+    const html = renderToStaticMarkup(<CominsTable data={data} getRowId={row => row.id}
+      columns={[{ field: "id", width: 120 }]} rowHeight={36} tree virtualized />);
     expect(html.match(/data-comins-row-data-index=/g)).toHaveLength(22);
     expect(makeSlot).toHaveBeenCalledTimes(22);
   } finally {

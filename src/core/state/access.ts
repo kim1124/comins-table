@@ -16,12 +16,19 @@ export function findColumn<TColumn extends { id: string }>(state: { columns: rea
   return state.columns.find((column) => column.id === columnId);
 }
 
-export function getNestedFieldValue(row: unknown, field: string): unknown {
-  return field.split(".").reduce<unknown>((value, key) => {
-    if (value == null || typeof value !== "object") {
-      return undefined;
-    }
+export function getCominsFieldPathValue(row: unknown, path: string | readonly string[]): unknown {
+  if (typeof path === "string") {
+    return row !== null && typeof row === "object" ? (row as Record<string, unknown>)[path] : undefined;
+  }
 
-    return (value as Record<string, unknown>)[key];
-  }, row);
+  let value = row;
+  for (const key of path) {
+    if (value === null || typeof value !== "object") return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+export function getNestedFieldValue(row: unknown, field: string): unknown {
+  return getCominsFieldPathValue(row, field.split("."));
 }

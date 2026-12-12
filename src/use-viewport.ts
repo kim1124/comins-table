@@ -1,5 +1,5 @@
 import { useCominsLayoutEffect } from "./react/layout-effect";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { runViewportRequest } from "./browser/viewport-requests";
 import { resizeCominsViewportCache } from "./core/viewport/data";
 import { createCominsViewportData, normalizeCominsViewportInteger, reduceCominsViewportData, type CominsViewportData, type CominsViewportDataEvent, type CominsViewportPatch, type CominsViewportRequest, type CominsViewportRevision } from "./viewport-data";
@@ -20,9 +20,26 @@ export type CominsViewportOptions<T> = {
   onEdit?: (changes: readonly CominsViewportPatch<T>[]) => void;
 };
 
+function createViewportGenerationEffect<T>(
+  activeInitial: { current: CominsViewportData<T> | null },
+  initial: CominsViewportData<T>,
+) {
+  return () => {
+    activeInitial.current = initial;
+    return () => { activeInitial.current = null; };
+  };
+}
+
+function createViewportOptionsEffect<T>(
+  latest: { current: CominsViewportOptions<T> },
+  options: CominsViewportOptions<T>,
+) {
+  return () => { latest.current = options; };
+}
+
 /** State lives with the consumer. The Table receives a controlled snapshot and callbacks. */
 export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
-  const { queryKey, rowCount } = options;
+  const { queryKey, rowCount, maxConcurrentRequests, heightCacheSize } = options;
   const blockSize = normalizeCominsViewportInteger(options.blockSize, 100);
   const cacheSize = normalizeCominsViewportInteger(options.cacheSize, 12);
   const initial = useMemo(() => createCominsViewportData<T>({ revision: queryKey, rowCount, blockSize }), [queryKey, rowCount, blockSize]);
@@ -33,12 +50,16 @@ export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
     setState({ initial, data });
   }
   const latest = useRef(options);
-  const activeInitial = useRef(initial);
+  const activeInitial = useRef<CominsViewportData<T> | null>(null);
   const mounted = useRef(false);
-  useCominsLayoutEffect(() => { latest.current = options; activeInitial.current = initial; });
+  // The committed generation owns requests while its layout effects are disconnected.
+  // Publish its options before descendant layout work and retire it during deletion.
+  useInsertionEffect(createViewportGenerationEffect(activeInitial, initial), [initial]);
+  useInsertionEffect(createViewportOptionsEffect(latest, options));
   useCominsLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const dispatch = useCallback((event: CominsViewportDataEvent<T>) => {
-    if (!mounted.current || activeInitial.current !== initial) return;
+    if (activeInitial.current !== initial) return;
+    if (!mounted.current && (event.type === "patch" || event.type === "retain")) return;
     setState(previous => {
       if (previous.initial !== initial) return previous;
       const current = previous.data;
@@ -59,6 +80,6 @@ export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
       dispatch({ type: "retain", range: next.retainRange });
     }
   }, [initial, dispatch]);
-  const viewportDatasource = useMemo<CominsViewportDatasource>(() => ({ revision: initial.revision, maxConcurrentRequests: options.maxConcurrentRequests, heightCacheSize: options.heightCacheSize }), [initial, options.maxConcurrentRequests, options.heightCacheSize]);
+  const viewportDatasource = useMemo<CominsViewportDatasource>(() => ({ revision: initial.revision, maxConcurrentRequests, heightCacheSize }), [initial, maxConcurrentRequests, heightCacheSize]);
   return { data, tableProps: { data, onChangeData, onViewportRequest, viewportDatasource, virtualized: true as const } };
 }

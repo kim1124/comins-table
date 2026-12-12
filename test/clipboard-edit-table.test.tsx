@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, createRef, startTransition, Suspense } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { CominsTable, createCominsViewportData, reduceCominsViewportData, type CominsTableRef } from "../src";
@@ -11,6 +12,15 @@ function paste(selector: string, text: string) {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { types: ["text/plain"], getData: () => text } });
   act(() => node.querySelector(selector)!.dispatchEvent(event)); return event;
+}
+function copy(target: EventTarget) {
+  const event = new Event("copy", { bubbles: true, cancelable: true });
+  const text: string[] = [];
+  Object.defineProperty(event, "clipboardData", {
+    value: { setData: (_format: string, value: string) => text.push(value) },
+  });
+  act(() => target.dispatchEvent(event));
+  return { prevented: event.defaultPrevented, text };
 }
 const rows = [{ id: 0, value: "c" }, { id: 1, value: "a" }, { id: 2, value: "b" }];
 const columns = [{ field: "value", label: "value", sort: true }];
@@ -60,6 +70,67 @@ it("leaves native editors and default clipboard behavior untouched", () => {
   expect(paste(cell(0), "new").defaultPrevented).toBe(false); expect(changed).not.toHaveBeenCalled();
   act(() => root.render(<CominsTable clipboardPaste data={rows} columns={[{ field: "value", label: "value", cell: { renderer: () => <input /> } }]} getRowId={id} onChangeData={changed} />));
   expect(paste("input", "new").defaultPrevented).toBe(false); expect(changed).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("keeps native copy with the nested table when its clipboard is %s", (innerClipboard) => {
+  const inner = <CominsTable clipboard={innerClipboard} data={[{ id: 3, value: "inner row" }]}
+    columns={columns} getRowId={id} />;
+  mount(<CominsTable clipboard data={[{ id: 0, value: "outer row" }]} getRowId={id}
+    columns={[columns[0]!, { id: "nested", field: "value", label: "Nested", cell: { renderer: () => inner } }]} />);
+  const outer = node.querySelector<HTMLElement>(cell(0))!;
+  const nested = node.querySelector<HTMLElement>(cell(3))!;
+  expect(outer).not.toBeNull();
+  expect(nested).not.toBeNull();
+  act(() => outer.click());
+  // Each table can have a selected row while focus is on the inner cell.
+  act(() => nested.click());
+  nested.focus();
+  expect(copy(nested)).toEqual(innerClipboard
+    ? { prevented: true, text: ["inner row"] }
+    : { prevented: false, text: [] });
+  expect(copy(outer)).toEqual({ prevented: true, text: ["outer row\touter row"] });
+});
+
+it("preserves native document and editor copy with an active table selection", () => {
+  mount(<CominsTable clipboard data={rows} getRowId={id} columns={[columns[0]!, {
+    id: "editor", field: "value", label: "Editor", cell: { renderer: () => <input defaultValue="editor text" /> },
+  }]} />);
+  const selected = node.querySelector<HTMLElement>(cell(0))!;
+  act(() => selected.click());
+  expect(copy(node.querySelector("input")!)).toEqual({ prevented: false, text: [] });
+  expect(copy(document)).toEqual({ prevented: false, text: [] });
+  selected.addEventListener("copy", event => event.preventDefault(), { once: true });
+  expect(copy(selected)).toEqual({ prevented: true, text: [] });
+});
+
+it("leaves copy from a portal outside the table to the browser", () => {
+  const portal = document.body.appendChild(document.createElement("div"));
+  try {
+    mount(<CominsTable clipboard data={rows} getRowId={id} columns={[columns[0]!, {
+      id: "portal", field: "value", label: "Portal", cell: { renderer: ({ row }) => row.id === 0
+        ? createPortal(<span>outside table</span>, portal) : null },
+    }]} />);
+    act(() => node.querySelector<HTMLElement>(cell(0))!.click());
+    expect(copy(portal.querySelector("span")!)).toEqual({ prevented: false, text: [] });
+  } finally {
+    portal.remove();
+  }
+});
+
+it("copies the table selection in an iframe while leaving its editor copy native", () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const body = frame.contentDocument!.body;
+  try {
+    mount(createPortal(<CominsTable clipboard data={rows} getRowId={id} columns={[columns[0]!, {
+      id: "editor", field: "value", label: "Editor", cell: { renderer: () => <input defaultValue="editor text" /> },
+    }]} />, body));
+    const selected = body.querySelector<HTMLElement>(cell(0))!;
+    act(() => selected.click());
+    expect(copy(selected)).toEqual({ prevented: true, text: ["c\tc"] });
+    expect(copy(body.querySelector("input")!)).toEqual({ prevented: false, text: [] });
+  } finally {
+    frame.remove();
+  }
 });
 
 it("uses sorted visible order and disabled Row guards in one callback", () => {

@@ -127,6 +127,33 @@ test("cell pointer drag creates a range without reordering controlled rows", asy
   expect(diagnostics).toEqual([]);
 });
 
+test("dragging back to the starting cell copies only that cell", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/examples/selection-clipboard");
+
+  const anchor = page.getByTestId("cell-a-name");
+  const end = page.getByTestId("cell-c-name");
+  await anchor.scrollIntoViewIfNeeded();
+  const startBox = await anchor.boundingBox();
+  const endBox = await end.boundingBox();
+  expect(startBox).not.toBeNull();
+  expect(endBox).not.toBeNull();
+
+  const x = startBox!.x + startBox!.width / 2;
+  const y = startBox!.y + startBox!.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(endBox!.x + endBox!.width / 2, endBox!.y + endBox!.height / 2, { steps: 4 });
+  await expect(end).toHaveAttribute("data-range-selected", "true");
+  await page.mouse.move(x, y, { steps: 4 });
+  await page.mouse.up();
+
+  await expect(anchor).toHaveAttribute("data-range-selected", "true");
+  await expect(end).not.toHaveAttribute("data-range-selected", "true");
+  await page.keyboard.press(`${primaryModifier}+C`);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Data 1");
+});
+
 test("mouse-selected cells receive keyboard paste and preserve guarded columns", async ({ page }) => {
   const diagnostics = collectBrowserDiagnostics(page);
   await page.goto("/examples/selection-clipboard");

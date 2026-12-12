@@ -43,6 +43,8 @@ Set `clipboard` on `CominsTable` to enable the native copy event. The default is
 
 `copySelection(target?: CominsCopyTarget)` accepts `"auto"`, `"cells"`, or `"rows"`. Call it from a user-initiated button or context menu and handle rejected clipboard access. This Ref method writes to the OS clipboard even when the `clipboard` prop is false; the prop controls keyboard copy. It returns `Promise<string | null>` with the written text, returns `null` for no copyable selection, and rejects if browser clipboard writing is unavailable or denied. Keyboard copy uses the native `copy` event; editable inputs keep native text copying. A pending `copySelection()` write keeps only the prepared text in its completion work, so it can finish or reject after unmount without retaining the retired Table. Unmount does not cancel the browser clipboard operation.
 
+In nested Tables, keyboard copy follows the innermost Table that contains the event target. If that Table has native copy disabled, the outer Table leaves the event alone.
+
 | Target | Copied data |
 | --- | --- |
 | `"auto"` or omitted | Multiple selected Cells → selected Rows → one selected Cell |

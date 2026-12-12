@@ -1,5 +1,4 @@
 import type React from "react";
-import { Fragment } from "react";
 import type { CominsCellAddress, CominsRowId, CominsEventRow } from "../model";
 import type { CominsCellComponent, CominsCellComponentPayload, CominsHeaderComponent, CominsHeaderComponentPayload, CominsColumnProps, CominsTableRuntimeColumn, CominsTableState } from "../react-types";
 import type { CominsDataVirtualSlot, CominsVirtualSlot, CominsPlaceholderVirtualSlot } from "../virtual-layout";
@@ -14,10 +13,10 @@ import type { useCominsCellFill } from "../cell-fill";
 import type { useCominsCellTooltip } from "./cell-tooltip";
 import type { createCominsDetailFocusRestorer } from "../browser/scroll";
 import type { CominsHeaderRenderEnvironment } from "./header-renderer";
-import { CominsRowDetailRow, CominsRowDetailToggle } from "../row-detail";
+import { CominsRowDetailRow, CominsRowDetailToggle, createCominsRowDetailToggleHandler, type CominsRowDetailToggleOwner } from "../row-detail";
 import { CominsTableIconButton } from "../table-icons";
 import { isCominsCellInSelectedRange, isCominsCellSelected, selectCell, selectCellRange, selectRow, selectRows, updateCominsRows } from "./core-compat";
-import { getNestedFieldValue } from "../core/state/access";
+import { getCominsFieldPathValue } from "../core/state/access";
 import type { getCellRangeMembership } from "../core/selection/state";
 import { setCominsNestedInputValue } from "../row-value";
 
@@ -30,7 +29,8 @@ type RowEntry<TData> = Pick<CominsDataVirtualSlot<TData>, "absoluteIndex" | "dat
 type RowRuntimeProps = { className: string | undefined; disabled: boolean; draggable: boolean; style: React.CSSProperties | undefined };
 type RowMoveState = { sourceRowId: CominsRowId; targetDataIndex?: number; targetGroupId?: CominsRowId; targetTableId?: string; valid: boolean };
 type RowGroupMoveState = { position: "after" | "append" | "before"; sourceGroupId: CominsRowId; targetGroupId?: CominsRowId; targetTableId?: string };
-type TreeRenderContext<TData> = { drag: ReturnType<typeof useCominsTreeDrag<TData>>; entriesByRowId: Map<CominsRowId, CominsVisibleTreeRow<TData>>; onToggle: (rowId: CominsRowId) => void; treeColumnId: string | null; slots?: CominsTreeSlots<TData> };
+export type CominsTreeToggleOwner = { current: ((rowId: CominsRowId) => void) | null };
+type TreeRenderContext<TData> = { drag: ReturnType<typeof useCominsTreeDrag<TData>>; entriesByRowId: Map<CominsRowId, CominsVisibleTreeRow<TData>>; toggleOwner: CominsTreeToggleOwner; treeColumnId: string | null; slots?: CominsTreeSlots<TData> };
 
 /** Render-local output; read at the original tooltip JSX position only. */
 function getCellTooltipKey(rowId: CominsRowId, columnId: string) {
@@ -38,7 +38,31 @@ function getCellTooltipKey(rowId: CominsRowId, columnId: string) {
 }
 
 export type CominsBodyRenderOutput = { activeCellTooltipContent: React.ReactNode };
+type CominsBodyRenderHelpers<TData> = {
+  getCominsTransferIdentity: (id: CominsRowId) => string;
+  createDisclosureElementRef: (elementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>, rowId: CominsRowId) => (element: HTMLButtonElement | null) => void;
+  resolveRowProps: (props: CominsTableRowProps<TData> | undefined, row: TData, index: number) => RowRuntimeProps;
+  getRowCustomBackground: (style: React.CSSProperties | undefined) => string | number | undefined;
+  createEventRow: (entry: RowEntry<TData>) => CominsEventRow<TData>;
+  createRowPayload: <TEvent>(event: TEvent, entry: RowEntry<TData>) => CominsRowEventPayload<TData, TEvent>;
+  selectRowForContextMenu: (state: CominsTableState<TData>, rowId: CominsRowId) => CominsTableState<TData>;
+  getResolvedRowStyle: (rowHeight: number, style: React.CSSProperties | undefined, background: string | number | undefined) => React.CSSProperties;
+  createCellComponentPayload: (entry: RowEntry<TData>, disabled: boolean, selected: boolean, selectedRowCount: number, column: CominsTableRuntimeColumn<TData>, columnIndex: number, value: unknown) => CominsCellComponentPayload<TData>;
+  resolveRenderableCellProps: (column: CominsTableRuntimeColumn<TData>, payload: CominsCellComponentPayload<TData>) => CominsColumnProps<TData> | undefined;
+  isRenderableCellDisabled: (props: CominsColumnProps<TData> | undefined, payload: CominsCellComponentPayload<TData>) => boolean;
+  toClassName: (value: string | Record<string, boolean> | undefined) => string | undefined;
+  getRenderableCellClassName: (props: CominsColumnProps<TData> | undefined, payload: CominsCellComponentPayload<TData>) => string | Record<string, boolean> | undefined;
+  getRenderableCellStyle: (props: CominsColumnProps<TData> | undefined, payload: CominsCellComponentPayload<TData>) => React.CSSProperties | undefined;
+  formatRenderableCellValue: (column: CominsTableRuntimeColumn<TData>, payload: CominsCellComponentPayload<TData>) => React.ReactNode | typeof deferredDefaultCellValue;
+  getRenderableCominsComponents: (components: readonly RenderableComponent<TData>[] | undefined, payload: RenderablePayload<TData>) => RenderableComponent<TData>[];
+  renderCominsContentWithComponents: (content: React.ReactNode, components: readonly RenderableComponent<TData>[] | undefined, payload: RenderablePayload<TData>, options?: { interaction?: CominsBuiltInComponentInteraction; showContent?: boolean }) => React.ReactNode;
+  renderTreeSlot: (name: "leading" | "content" | "trailing", content: React.ReactNode) => React.ReactNode;
+  resolveTreeSlotContent: (slot: NonNullable<CominsTreeSlots<TData>["content"]>, params: CominsTreeSlotParams<TData>, defaultContent?: React.ReactNode) => React.ReactNode;
+  createCellPayload: <TEvent>(event: TEvent, entry: RowEntry<TData>, column: CominsTableRuntimeColumn<TData>, index: number, value: unknown) => CominsCellEventPayload<TData, unknown, TEvent>;
+};
+
 export type CominsBodyRenderEnvironment<TData, TGroup> = {
+  helpers: CominsBodyRenderHelpers<TData>;
   state: CominsTableState<TData>;
   rowWindow: { mixed: boolean; scrollHeight: number; slots: CominsVirtualSlot<TData>[] };
   orderedGroupModel: CominsGroupModel<TGroup> | null;
@@ -54,20 +78,15 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   rowMoveState: RowMoveState | null;
   rowHeight: number;
   visibleColumns: CominsTableRuntimeColumn<TData>[];
-  getCominsTransferIdentity: (id: CominsRowId) => string;
   beginRowGroupHandlePointerDrag: (event: React.PointerEvent<HTMLElement>, groupId: CominsRowId) => void;
   toggleRowGroup: (groupId: CominsRowId) => void;
-  createDisclosureElementRef: (elementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>, rowId: CominsRowId) => (element: HTMLButtonElement | null) => void;
   groupDisclosureElementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>;
   viewportContext: { data: { requests: readonly { startIndex: number; endIndex: number; status: string }[] } } | undefined;
   getPinnedColumnAttributes: CominsHeaderRenderEnvironment<TData>["getPinnedColumnAttributes"];
   retryViewport: (index: number) => void;
-  resolveRowProps: (props: CominsTableRowProps<TData> | undefined, row: TData, index: number) => RowRuntimeProps;
   effectiveRowProps: CominsTableRowProps<TData> | undefined;
   selectedRowIdSet: ReadonlySet<CominsRowId>;
-  getRowCustomBackground: (style: React.CSSProperties | undefined) => string | number | undefined;
   rowDetailEnabled: boolean;
-  createEventRow: (entry: RowEntry<TData>) => CominsEventRow<TData>;
   isRowExpandable: ((params: CominsRowDetailParams<TData>) => boolean) | undefined;
   effectiveExpandedRowIdSet: ReadonlySet<CominsRowId>;
   rowDetailIdPrefix: string;
@@ -76,36 +95,21 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   rowSelectionOnClick: boolean;
   selectRowFromInteraction: (event: Pick<React.KeyboardEvent | React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">, entry: RowEntry<TData>) => void;
   onClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
-  createRowPayload: <TEvent>(event: TEvent, entry: RowEntry<TData>) => CominsRowEventPayload<TData, TEvent>;
   commitState: CominsHeaderRenderEnvironment<TData>["commitState"];
-  selectRowForContextMenu: (state: CominsTableState<TData>, rowId: CominsRowId) => CominsTableState<TData>;
   lastRowAnchorRef: MutableRef<CominsRowId | null>;
   onContextMenuRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
   onDoubleClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
   handleRowKeyDown: (event: React.KeyboardEvent<HTMLTableRowElement>, entry: RowEntry<TData>, disabled: boolean) => void;
-  getResolvedRowStyle: (rowHeight: number, style: React.CSSProperties | undefined, background: string | number | undefined) => React.CSSProperties;
   getRowHeight: ((params: CominsRowHeightParams<TData>) => CominsRowHeight | undefined) | undefined;
   cellSelection: boolean;
   getSelectionRowOrder: () => readonly CominsRowId[];
-  createCellComponentPayload: (entry: RowEntry<TData>, disabled: boolean, selected: boolean, selectedRowCount: number, column: CominsTableRuntimeColumn<TData>, columnIndex: number, value: unknown) => CominsCellComponentPayload<TData>;
-  resolveRenderableCellProps: (column: CominsTableRuntimeColumn<TData>, payload: CominsCellComponentPayload<TData>) => CominsColumnProps<TData> | undefined;
-  isRenderableCellDisabled: (props: CominsColumnProps<TData> | undefined, payload: CominsCellComponentPayload<TData>) => boolean;
-  toClassName: (value: string | Record<string, boolean> | undefined) => string | undefined;
-  getRenderableCellClassName: (props: CominsColumnProps<TData> | undefined, payload: CominsCellComponentPayload<TData>) => string | Record<string, boolean> | undefined;
-  getRenderableCellStyle: (props: CominsColumnProps<TData> | undefined, payload: CominsCellComponentPayload<TData>) => React.CSSProperties | undefined;
-  formatRenderableCellValue: (column: CominsTableRuntimeColumn<TData>, payload: CominsCellComponentPayload<TData>) => React.ReactNode | typeof deferredDefaultCellValue;
-  getRenderableCominsComponents: (components: readonly RenderableComponent<TData>[] | undefined, payload: RenderablePayload<TData>) => RenderableComponent<TData>[];
-  renderCominsContentWithComponents: (content: React.ReactNode, components: readonly RenderableComponent<TData>[] | undefined, payload: RenderablePayload<TData>, options?: { interaction?: CominsBuiltInComponentInteraction; showContent?: boolean }) => React.ReactNode;
   cellTooltip: ReturnType<typeof useCominsCellTooltip>;
-  renderTreeSlot: (name: "leading" | "content" | "trailing", content: React.ReactNode) => React.ReactNode;
-  resolveTreeSlotContent: (slot: NonNullable<CominsTreeSlots<TData>["content"]>, params: CominsTreeSlotParams<TData>, defaultContent?: React.ReactNode) => React.ReactNode;
   cellFill: ReturnType<typeof useCominsCellFill<TData>>;
   onClickCell: ((payload: CominsCellEventPayload<TData>) => void) | undefined;
   rangeDragMovedRef: MutableRef<boolean>;
   lastCellAnchorRef: MutableRef<CominsCellAddress | null>;
   isLoadedCellRange: (anchorId: CominsRowId, focusId: CominsRowId) => boolean;
   getVisibleRowIdsBetween: (state: CominsTableState<TData>, anchorId: CominsRowId, focusId: CominsRowId) => CominsRowId[];
-  createCellPayload: <TEvent>(event: TEvent, entry: RowEntry<TData>, column: CominsTableRuntimeColumn<TData>, index: number, value: unknown) => CominsCellEventPayload<TData, unknown, TEvent>;
   onContextMenuCell: ((payload: CominsCellEventPayload<TData>) => void) | undefined;
   onDoubleClickCell: ((payload: CominsCellEventPayload<TData>) => void) | undefined;
   handleCellKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>, entry: RowEntry<TData>, column: CominsTableRuntimeColumn<TData>, index: number, address: CominsCellAddress, disabled: boolean) => void;
@@ -116,7 +120,7 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   beginCellRangePointerDrag: (event: React.PointerEvent<HTMLTableCellElement>, address: CominsCellAddress, disabled: boolean) => void;
   onChangeExpandedRowIds: ((rowIds: CominsRowId[]) => void) | undefined;
   rowDetailToggleElementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>;
-  toggleRowDetail: (rowId: CominsRowId, expandable: boolean) => void;
+  rowDetailToggleOwner: CominsRowDetailToggleOwner;
   beginRowHandlePointerDrag: (event: React.PointerEvent<HTMLElement>, entry: RowEntry<TData>, disabled: boolean, draggable: boolean) => void;
   detailFocusRestorer: ReturnType<typeof createCominsDetailFocusRestorer>;
   resolvedRowDetailRender: ((params: CominsRowDetailParams<TData>) => React.ReactNode) | undefined;
@@ -134,12 +138,14 @@ type DataRowRenderView<TData> = {
 };
 
 /** Direct module functions only; inputs remain this render's snapshots. */
-export function renderCominsBodySlot<TData, TGroup>(
+function appendCominsBodySlot<TData, TGroup>(
   env: CominsBodyRenderEnvironment<TData, TGroup>,
   slot: CominsVirtualSlot<TData>,
   entryIndex: number,
   output: CominsBodyRenderOutput,
-) {
+  rows: React.ReactNode[],
+  fieldPaths: readonly CellFieldPath[] | undefined,
+): void {
   const {
     state,
     rowWindow,
@@ -155,20 +161,15 @@ export function renderCominsBodySlot<TData, TGroup>(
     rowMoveState,
     rowHeight,
     visibleColumns,
-    getCominsTransferIdentity,
     beginRowGroupHandlePointerDrag,
     toggleRowGroup,
-    createDisclosureElementRef,
     groupDisclosureElementsRef,
     viewportContext,
     getPinnedColumnAttributes,
     retryViewport,
-    resolveRowProps,
     effectiveRowProps,
     selectedRowIdSet,
-    getRowCustomBackground,
     rowDetailEnabled,
-    createEventRow,
     isRowExpandable,
     effectiveExpandedRowIdSet,
     rowDetailIdPrefix,
@@ -177,36 +178,21 @@ export function renderCominsBodySlot<TData, TGroup>(
     rowSelectionOnClick,
     selectRowFromInteraction,
     onClickRow,
-    createRowPayload,
     commitState,
-    selectRowForContextMenu,
     lastRowAnchorRef,
     onContextMenuRow,
     onDoubleClickRow,
     handleRowKeyDown,
-    getResolvedRowStyle,
     getRowHeight,
     cellSelection,
     getSelectionRowOrder,
-    createCellComponentPayload,
-    resolveRenderableCellProps,
-    isRenderableCellDisabled,
-    toClassName,
-    getRenderableCellClassName,
-    getRenderableCellStyle,
-    formatRenderableCellValue,
-    getRenderableCominsComponents,
-    renderCominsContentWithComponents,
     cellTooltip,
-    renderTreeSlot,
-    resolveTreeSlotContent,
     cellFill,
     onClickCell,
     rangeDragMovedRef,
     lastCellAnchorRef,
     isLoadedCellRange,
     getVisibleRowIdsBetween,
-    createCellPayload,
     onContextMenuCell,
     onDoubleClickCell,
     handleCellKeyDown,
@@ -217,17 +203,36 @@ export function renderCominsBodySlot<TData, TGroup>(
     beginCellRangePointerDrag,
     onChangeExpandedRowIds,
     rowDetailToggleElementsRef,
-    toggleRowDetail,
     beginRowHandlePointerDrag,
     detailFocusRestorer,
     resolvedRowDetailRender,
   } = env;
+  const {
+    getCominsTransferIdentity,
+    createDisclosureElementRef,
+    resolveRowProps,
+    getRowCustomBackground,
+    createEventRow,
+    createRowPayload,
+    selectRowForContextMenu,
+    getResolvedRowStyle,
+    createCellComponentPayload,
+    resolveRenderableCellProps,
+    isRenderableCellDisabled,
+    toClassName,
+    getRenderableCellClassName,
+    getRenderableCellStyle,
+    formatRenderableCellValue,
+    getRenderableCominsComponents,
+    renderCominsContentWithComponents,
+    renderTreeSlot,
+    resolveTreeSlotContent,
+    createCellPayload,
+  } = env.helpers;
   if (slot.kind === "group") {
     const node = orderedGroupModel?.groupsById.get(slot.groupId);
 
-    if (!node) {
-      return null;
-    }
+    if (!node) return;
 
     const expanded = expandedGroupIdSet.has(slot.groupId);
     const isLastRenderedSlot = entryIndex === rowWindow.slots.length - 1;
@@ -271,7 +276,7 @@ export function renderCominsBodySlot<TData, TGroup>(
       rowMoveState?.targetTableId === undefined &&
       rowMoveState?.targetGroupId === slot.groupId;
 
-    return (
+    rows.push(
       <tr
         className={[
           "comins-table__tr comins-table__group-row",
@@ -340,15 +345,18 @@ export function renderCominsBodySlot<TData, TGroup>(
         </th>
       </tr>
     );
+    return;
   }
 
   if (slot.kind === "placeholder") {
     const request = viewportContext?.data.requests.find(request => request.startIndex <= slot.absoluteIndex && request.endIndex > slot.absoluteIndex);
-    return (
-    <tr className="comins-table__tr comins-table__skeleton-row" data-testid="viewport-placeholder" data-comins-absolute-index={slot.absoluteIndex} key={slot.key} style={{ height: slot.height }}>
-      {renderCominsPlaceholderCells(env, slot, request)}
-    </tr>
-  ); }
+    rows.push(
+      <tr className="comins-table__tr comins-table__skeleton-row" data-testid="viewport-placeholder" data-comins-absolute-index={slot.absoluteIndex} key={slot.key} style={{ height: slot.height }}>
+        {renderCominsPlaceholderCells(env, slot, request)}
+      </tr>
+    );
+    return;
+  }
   const entry = slot;
   const actualRowStyleHeight = entry.autoHeight ? "auto" : entry.rowHeight ?? rowHeight;
   const rowRuntimeProps = resolveRowProps(effectiveRowProps, entry.row, entry.visibleIndex);
@@ -381,22 +389,26 @@ export function renderCominsBodySlot<TData, TGroup>(
   const rowDetailContentId = `${rowDetailId}-content`;
   const rowDetailToggleId = `${rowDetailId}-toggle`;
 
-  return (
-    <Fragment key={rowRenderKey}>
-      {
-        rowMoveState?.targetTableId === undefined &&
-        rowMoveState?.targetDataIndex === entry.dataIndex &&
-        rowMoveState.sourceRowId !== entry.rowId ? (
-        <tr
-          aria-hidden="true"
-          className="comins-row-move-placeholder"
-          data-comins-row-drop-valid={rowMoveState.valid ? "true" : "false"}
-        >
-          <td colSpan={Math.max(1, visibleColumns.length)}>
-            <div data-testid="row-move-placeholder">이 위치로 이동</div>
-          </td>
-        </tr>
-      ) : null}
+  if (
+    rowMoveState?.targetTableId === undefined &&
+    rowMoveState?.targetDataIndex === entry.dataIndex &&
+    rowMoveState.sourceRowId !== entry.rowId
+  ) {
+    rows.push(
+      <tr
+        aria-hidden="true"
+        className="comins-row-move-placeholder"
+        data-comins-row-drop-valid={rowMoveState.valid ? "true" : "false"}
+        key={`drop:${rowRenderKey}`}
+      >
+        <td colSpan={Math.max(1, visibleColumns.length)}>
+          <div data-testid="row-move-placeholder">이 위치로 이동</div>
+        </td>
+      </tr>
+    );
+  }
+
+  rows.push(
     <tr
       aria-disabled={rowRuntimeProps.disabled ? "true" : undefined}
       ref={entry.autoHeight ? element => registerDetailElement(entry.rowId, "auto", element, "row") : undefined}
@@ -422,7 +434,7 @@ export function renderCominsBodySlot<TData, TGroup>(
       data-selected-row={isRowSelected ? "true" : undefined}
       data-testid={`row-${String(entry.rowId)}`}
       draggable={false}
-      key={rowRenderKey}
+      key={`data:${rowRenderKey}`}
       onClick={(event) => {
         if (rowRuntimeProps.disabled) {
           event.preventDefault();
@@ -457,13 +469,16 @@ export function renderCominsBodySlot<TData, TGroup>(
       style={{ ...getResolvedRowStyle(rowHeight, rowRuntimeProps.style, rowCustomBackground), ...(getRowHeight ? { height: actualRowStyleHeight } : {}) }}
       tabIndex={rowRuntimeProps.disabled ? -1 : 0}
     >
-      {renderCominsDataCells(env, { entry, actualRowStyleHeight, rowRuntimeProps, isRowSelected, rowDetailContentId, rowDetailToggleId, rowDetailExpandable, rowDetailExpanded }, output)}
+      {renderCominsDataCells(env, { entry, actualRowStyleHeight, rowRuntimeProps, isRowSelected, rowDetailContentId, rowDetailToggleId, rowDetailExpandable, rowDetailExpanded }, output, fieldPaths!)}
     </tr>
-    {rowDetailExpanded ? (
+  );
+  if (rowDetailExpanded) {
+    rows.push(
       <CominsRowDetailRow
         colSpan={visibleColumns.length}
         contentId={rowDetailContentId}
         fixedHeight={rowDetailFixedHeight}
+        key={`detail:${rowRenderKey}`}
         labelId={rowDetailToggleId}
         onContentElement={(element) =>
           registerDetailElement(entry.rowId, rowDetailMode, element)
@@ -475,8 +490,235 @@ export function renderCominsBodySlot<TData, TGroup>(
       >
         {resolvedRowDetailRender?.(rowDetailParams)}
       </CominsRowDetailRow>
-    ) : null}
-    </Fragment>
+    );
+  }
+}
+
+type RowCellHandlers = Pick<React.DOMAttributes<HTMLTableCellElement>, "onClick" | "onContextMenu" | "onKeyDown">;
+
+function selectCellFromClick<TData, TGroup>(
+  env: CominsBodyRenderEnvironment<TData, TGroup>,
+  event: React.MouseEvent<HTMLTableCellElement>,
+  address: CominsCellAddress,
+  cellDisabled: boolean,
+): boolean {
+  const { cellSelection, commitState, getVisibleRowIdsBetween, isLoadedCellRange,
+    lastCellAnchorRef, lastRowAnchorRef, rangeDragMovedRef, rowSelectionOnClick, state } = env;
+  if (cellDisabled) {
+    event.preventDefault();
+    event.stopPropagation();
+    return false;
+  }
+
+  if (rangeDragMovedRef.current) {
+    rangeDragMovedRef.current = false;
+    (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
+      .__cominsCellSelectionHandled = true;
+    return false;
+  }
+
+  const anchor = cellSelection ? (state.selection.cell ?? lastCellAnchorRef.current) : null;
+
+  if (event.shiftKey && anchor) {
+    if (!isLoadedCellRange(anchor.rowId, address.rowId)) { event.preventDefault(); event.stopPropagation(); return false; }
+    (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
+      .__cominsCellSelectionHandled = true;
+    lastCellAnchorRef.current = anchor;
+    commitState((current) => {
+      const nextRows = !rowSelectionOnClick ? current :
+        lastRowAnchorRef.current !== null
+          ? selectRows(
+              current,
+              getVisibleRowIdsBetween(current, lastRowAnchorRef.current, address.rowId),
+            )
+          : selectRow(current, address.rowId);
+
+      return selectCellRange(nextRows, { anchor, focus: address });
+    });
+    lastRowAnchorRef.current = address.rowId;
+    return false;
+  }
+
+  if (cellSelection) {
+    lastCellAnchorRef.current = address;
+  }
+
+  commitState((current) => {
+    const nextRows = !rowSelectionOnClick ? current : selectRow(current, address.rowId, {
+      multi: event.ctrlKey || event.metaKey,
+      toggle: event.ctrlKey || event.metaKey,
+    });
+
+    return cellSelection
+      ? selectCell(nextRows, address, {
+          multi: event.ctrlKey || event.metaKey,
+          toggle: event.ctrlKey || event.metaKey,
+        })
+      : nextRows;
+  });
+  (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
+    .__cominsCellSelectionHandled = true;
+  lastRowAnchorRef.current = address.rowId;
+  return true;
+}
+
+function selectCellFromContextMenu<TData, TGroup>(
+  env: CominsBodyRenderEnvironment<TData, TGroup>,
+  event: React.MouseEvent<HTMLTableCellElement>,
+  address: CominsCellAddress,
+  cellDisabled: boolean,
+): boolean {
+  const { cellSelection, commitState, getSelectionRowOrder, lastCellAnchorRef,
+    lastRowAnchorRef, rowSelectionOnClick } = env;
+  const { selectRowForContextMenu } = env.helpers;
+  if ((event.target as Element).closest(".comins-row-detail-expander")) {
+    event.stopPropagation();
+    return false;
+  }
+
+  if (cellDisabled) {
+    event.preventDefault();
+    event.stopPropagation();
+    return false;
+  }
+
+  commitState((current) => {
+    const nextRows = rowSelectionOnClick ? selectRowForContextMenu(current, address.rowId) : current;
+    const alreadySelected = isCominsCellSelected(current, address)
+      || isCominsCellInSelectedRange(current, address, getSelectionRowOrder());
+    return cellSelection && !alreadySelected ? selectCell(nextRows, address) : nextRows;
+  });
+  lastRowAnchorRef.current = address.rowId;
+
+  if (cellSelection) {
+    lastCellAnchorRef.current = address;
+  }
+
+  return true;
+}
+
+function createCominsTreeToggleHandler(owner: CominsTreeToggleOwner, rowId: CominsRowId) {
+  return (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    owner.current?.(rowId);
+  };
+}
+
+function stopCominsTreeTogglePointerPropagation(event: React.MouseEvent<HTMLButtonElement>) {
+  event.stopPropagation();
+}
+
+function renderCominsTreeCellContent<TData>(
+  treeContext: TreeRenderContext<TData>,
+  entry: CominsDataVirtualSlot<TData>,
+  columnId: string,
+  cellContent: React.ReactNode,
+  { renderTreeSlot, resolveTreeSlotContent }: Pick<CominsBodyRenderHelpers<TData>, "renderTreeSlot" | "resolveTreeSlotContent">,
+) {
+  const treeEntry =
+    columnId === treeContext.treeColumnId
+      ? treeContext.entriesByRowId.get(entry.rowId)
+      : undefined;
+  const treeSlots = treeContext?.slots;
+  const treeSlotParams = treeEntry ? { ...treeEntry, defaultContent: cellContent } : null;
+  const hasTreeSlots = Boolean(treeSlots?.leading || treeSlots?.content || treeSlots?.trailing);
+  const renderedCellContent = treeEntry ? (
+    <span
+      className={`comins-tree-cell-content${hasTreeSlots ? " comins-tree-cell-content--slots" : ""}`}
+      style={{ "--comins-tree-depth": treeEntry.depth } as React.CSSProperties}
+    >
+      {treeEntry.hasChildren ? (
+        <CominsTableIconButton
+          aria-expanded={treeEntry.expanded}
+          aria-label={`${treeEntry.expanded ? "Collapse" : "Expand"} ${String(entry.rowId)}`}
+          className="comins-tree-expander"
+          data-testid={`tree-expander-${String(entry.rowId)}`}
+          icon={treeEntry.expanded ? "disclosureExpanded" : "disclosureCollapsed"}
+          onClick={createCominsTreeToggleHandler(treeContext.toggleOwner, entry.rowId)}
+          onMouseDown={stopCominsTreeTogglePointerPropagation}
+          onPointerDown={stopCominsTreeTogglePointerPropagation}
+        />
+      ) : (
+        <span aria-hidden="true" className="comins-tree-expander-spacer" />
+      )}
+      {treeSlotParams && treeSlots?.leading ? renderTreeSlot("leading", resolveTreeSlotContent(treeSlots.leading, treeSlotParams)) : null}
+      <span className="comins-tree-cell-value">
+        {treeSlotParams && treeSlots?.content ? renderTreeSlot("content", resolveTreeSlotContent(treeSlots.content, treeSlotParams, cellContent)) : cellContent}
+      </span>
+      {treeSlotParams && treeSlots?.trailing ? renderTreeSlot("trailing", resolveTreeSlotContent(treeSlots.trailing, treeSlotParams)) : null}
+    </span>
+  ) : (
+    cellContent
+  );
+  return renderedCellContent;
+}
+
+function renderCominsLeadingCellContent<TData, TGroup>(
+  env: CominsBodyRenderEnvironment<TData, TGroup>,
+  view: DataRowRenderView<TData>,
+  renderedCellContent: React.ReactNode,
+) {
+  const { rowDetailEnabled, onChangeExpandedRowIds, rowDetailToggleElementsRef, rowDetailToggleOwner, treeContext, beginRowHandlePointerDrag } = env;
+  const { createDisclosureElementRef, createEventRow } = env.helpers;
+  const { entry, rowRuntimeProps, rowDetailContentId, rowDetailToggleId, rowDetailExpandable, rowDetailExpanded } = view;
+  return (
+    <div className="comins-row-cell-content">
+      <span className="comins-row-leading-controls">
+        {rowDetailEnabled ? (
+          rowDetailExpandable ? (
+            <CominsRowDetailToggle
+              controlsId={rowDetailContentId}
+              disabled={!onChangeExpandedRowIds}
+              expanded={rowDetailExpanded}
+              id={rowDetailToggleId}
+              label={`${rowDetailExpanded ? "Collapse" : "Expand"} ${String(entry.rowId)} details`}
+              onElement={createDisclosureElementRef(rowDetailToggleElementsRef, entry.rowId)}
+              onToggle={createCominsRowDetailToggleHandler(rowDetailToggleOwner, entry.rowId, rowDetailExpandable)}
+              testId={`row-detail-toggle-${String(entry.rowId)}`}
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="comins-row-detail-expander-spacer"
+              data-comins-row-leading-control="disclosure"
+            />
+          )
+        ) : null}
+        {rowRuntimeProps.draggable && treeContext ? (
+          <button
+            type="button"
+            aria-label={`Move ${String(entry.rowId)}`}
+            className="comins-row-drag-handle"
+            data-comins-tree-drag-handle="true"
+            data-testid={`row-drag-handle-${String(entry.rowId)}`}
+            disabled={rowRuntimeProps.disabled}
+            onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
+            onPointerDown={(event) => { if (!rowRuntimeProps.disabled) treeContext.drag.onPointerDown(event, createEventRow(entry)); }}
+            onKeyDown={(event) => treeContext.drag.onKeyDown(event, createEventRow(entry))}
+          />
+        ) : rowRuntimeProps.draggable ? (
+          <span
+            aria-hidden="true"
+            className="comins-row-drag-handle"
+            data-comins-row-leading-control="drag"
+            data-testid={`row-drag-handle-${String(entry.rowId)}`}
+            draggable={false}
+            onClick={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) =>
+              beginRowHandlePointerDrag(
+                event,
+                entry,
+                rowRuntimeProps.disabled,
+                rowRuntimeProps.draggable,
+              )
+            }
+          />
+        ) : null}
+      </span>
+      <div className="comins-row-cell-content__value">{renderedCellContent}</div>
+    </div>
   );
 }
 
@@ -486,6 +728,8 @@ export function renderCominsDataCell<TData, TGroup>(
   column: CominsTableRuntimeColumn<TData>,
   columnIndex: number,
   output: CominsBodyRenderOutput,
+  handlers: RowCellHandlers,
+  fieldPath: CellFieldPath,
 ) {
   const {
     state,
@@ -501,20 +745,15 @@ export function renderCominsDataCell<TData, TGroup>(
     rowMoveState,
     rowHeight,
     visibleColumns,
-    getCominsTransferIdentity,
     beginRowGroupHandlePointerDrag,
     toggleRowGroup,
-    createDisclosureElementRef,
     groupDisclosureElementsRef,
     viewportContext,
     getPinnedColumnAttributes,
     retryViewport,
-    resolveRowProps,
     effectiveRowProps,
     selectedRowIdSet,
-    getRowCustomBackground,
     rowDetailEnabled,
-    createEventRow,
     isRowExpandable,
     effectiveExpandedRowIdSet,
     rowDetailIdPrefix,
@@ -523,17 +762,32 @@ export function renderCominsDataCell<TData, TGroup>(
     rowSelectionOnClick,
     selectRowFromInteraction,
     onClickRow,
-    createRowPayload,
     commitState,
-    selectRowForContextMenu,
     lastRowAnchorRef,
     onContextMenuRow,
     onDoubleClickRow,
     handleRowKeyDown,
-    getResolvedRowStyle,
     getRowHeight,
     cellSelection,
-    getSelectionRowOrder,
+    cellTooltip,
+    cellFill,
+    onClickCell,
+    onContextMenuCell,
+    onDoubleClickCell,
+    beginCellRangeDrag,
+    activePointerGestureCleanupRef,
+    updateCellRangeDrag,
+    endCellRangeDrag,
+    beginCellRangePointerDrag,
+    detailFocusRestorer,
+    resolvedRowDetailRender,
+  } = env;
+  const {
+    getCominsTransferIdentity,
+    resolveRowProps,
+    getRowCustomBackground,
+    createRowPayload,
+    getResolvedRowStyle,
     createCellComponentPayload,
     resolveRenderableCellProps,
     isRenderableCellDisabled,
@@ -543,34 +797,11 @@ export function renderCominsDataCell<TData, TGroup>(
     formatRenderableCellValue,
     getRenderableCominsComponents,
     renderCominsContentWithComponents,
-    cellTooltip,
-    renderTreeSlot,
-    resolveTreeSlotContent,
-    cellFill,
-    onClickCell,
-    rangeDragMovedRef,
-    lastCellAnchorRef,
-    isLoadedCellRange,
-    getVisibleRowIdsBetween,
     createCellPayload,
-    onContextMenuCell,
-    onDoubleClickCell,
-    handleCellKeyDown,
-    beginCellRangeDrag,
-    activePointerGestureCleanupRef,
-    updateCellRangeDrag,
-    endCellRangeDrag,
-    beginCellRangePointerDrag,
-    onChangeExpandedRowIds,
-    rowDetailToggleElementsRef,
-    toggleRowDetail,
-    beginRowHandlePointerDrag,
-    detailFocusRestorer,
-    resolvedRowDetailRender,
-  } = env;
-  const { entry, actualRowStyleHeight, rowRuntimeProps, isRowSelected, rowDetailContentId, rowDetailToggleId, rowDetailExpandable, rowDetailExpanded } = view;
+  } = env.helpers;
+  const { entry, actualRowStyleHeight, rowRuntimeProps, isRowSelected } = view;
   const pinnedColumn = getPinnedColumnAttributes(column.id);
-  const rawValue = getNestedFieldValue(entry.row, column.field);
+  const rawValue = getCominsFieldPathValue(entry.row, fieldPath);
   const address = { columnId: column.id, rowId: entry.rowId };
   const isCellInRange = env.rangeMembership?.rowIds.has(address.rowId) === true &&
     env.rangeMembership.columnIds.has(address.columnId);
@@ -662,45 +893,9 @@ export function renderCominsDataCell<TData, TGroup>(
   if (cellTooltip.active?.ready && cellTooltip.active.key === tooltipKey && customTooltip?.render) {
     output.activeCellTooltipContent = customTooltip.render(cellPayload!);
   }
-  const treeEntry =
-    column.id === treeContext?.treeColumnId
-      ? treeContext.entriesByRowId.get(entry.rowId)
-      : undefined;
-  const treeSlots = treeContext?.slots;
-  const treeSlotParams = treeEntry ? { ...treeEntry, defaultContent: cellContent } : null;
-  const hasTreeSlots = Boolean(treeSlots?.leading || treeSlots?.content || treeSlots?.trailing);
-  const renderedCellContent = treeEntry ? (
-    <span
-      className={`comins-tree-cell-content${hasTreeSlots ? " comins-tree-cell-content--slots" : ""}`}
-      style={{ "--comins-tree-depth": treeEntry.depth } as React.CSSProperties}
-    >
-      {treeEntry.hasChildren ? (
-        <CominsTableIconButton
-          aria-expanded={treeEntry.expanded}
-          aria-label={`${treeEntry.expanded ? "Collapse" : "Expand"} ${String(entry.rowId)}`}
-          className="comins-tree-expander"
-          data-testid={`tree-expander-${String(entry.rowId)}`}
-          icon={treeEntry.expanded ? "disclosureExpanded" : "disclosureCollapsed"}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            treeContext?.onToggle(entry.rowId);
-          }}
-          onMouseDown={(event) => event.stopPropagation()}
-          onPointerDown={(event) => event.stopPropagation()}
-        />
-      ) : (
-        <span aria-hidden="true" className="comins-tree-expander-spacer" />
-      )}
-      {treeSlotParams && treeSlots?.leading ? renderTreeSlot("leading", resolveTreeSlotContent(treeSlots.leading, treeSlotParams)) : null}
-      <span className="comins-tree-cell-value">
-        {treeSlotParams && treeSlots?.content ? renderTreeSlot("content", resolveTreeSlotContent(treeSlots.content, treeSlotParams, cellContent)) : cellContent}
-      </span>
-      {treeSlotParams && treeSlots?.trailing ? renderTreeSlot("trailing", resolveTreeSlotContent(treeSlots.trailing, treeSlotParams)) : null}
-    </span>
-  ) : (
-    cellContent
-  );
+  const renderedCellContent = treeContext
+    ? renderCominsTreeCellContent(treeContext, entry, column.id, cellContent, env.helpers)
+    : cellContent;
 
   return (
     <td
@@ -725,97 +920,18 @@ export function renderCominsDataCell<TData, TGroup>(
       data-testid={`cell-${String(entry.rowId)}-${column.id}`}
       draggable={false}
       key={column.id}
-      onClick={(event) => {
-        if (onClickCell) {
-          event.stopPropagation();
+      onClick={onClickCell ? (event) => {
+        event.stopPropagation();
+        if (selectCellFromClick(env, event, address, cellDisabled)) {
+          onClickCell(createCellPayload(event, entry, column, columnIndex, rawValue));
         }
-
-        if (cellDisabled) {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-
-        if (rangeDragMovedRef.current) {
-          rangeDragMovedRef.current = false;
-          (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
-            .__cominsCellSelectionHandled = true;
-          return;
-        }
-
-        const anchor = cellSelection ? (state.selection.cell ?? lastCellAnchorRef.current) : null;
-
-        if (event.shiftKey && anchor) {
-          if (!isLoadedCellRange(anchor.rowId, address.rowId)) { event.preventDefault(); event.stopPropagation(); return; }
-          (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
-            .__cominsCellSelectionHandled = true;
-          lastCellAnchorRef.current = anchor;
-          commitState((current) => {
-            const nextRows = !rowSelectionOnClick ? current :
-              lastRowAnchorRef.current !== null
-                ? selectRows(
-                    current,
-                    getVisibleRowIdsBetween(current, lastRowAnchorRef.current, entry.rowId),
-                  )
-                : selectRow(current, entry.rowId);
-
-            return selectCellRange(nextRows, { anchor, focus: address });
-          });
-          lastRowAnchorRef.current = entry.rowId;
-          return;
-        }
-
-        if (cellSelection) {
-          lastCellAnchorRef.current = address;
-        }
-
-        commitState((current) => {
-          const nextRows = !rowSelectionOnClick ? current : selectRow(current, entry.rowId, {
-            multi: event.ctrlKey || event.metaKey,
-            toggle: event.ctrlKey || event.metaKey,
-          });
-
-          return cellSelection
-            ? selectCell(nextRows, address, {
-                multi: event.ctrlKey || event.metaKey,
-                toggle: event.ctrlKey || event.metaKey,
-              })
-            : nextRows;
-        });
-        (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
-          .__cominsCellSelectionHandled = true;
-        lastRowAnchorRef.current = entry.rowId;
-        onClickCell?.(createCellPayload(event, entry, column, columnIndex, rawValue));
-      }}
-      onContextMenu={(event) => {
-        if ((event.target as Element).closest(".comins-row-detail-expander")) {
-          event.stopPropagation();
-          return;
-        }
-
-        if (cellDisabled) {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-
-        commitState((current) => {
-          const nextRows = rowSelectionOnClick ? selectRowForContextMenu(current, entry.rowId) : current;
-          const alreadySelected = isCominsCellSelected(current, address)
-            || isCominsCellInSelectedRange(current, address, getSelectionRowOrder());
-          return cellSelection && !alreadySelected ? selectCell(nextRows, address) : nextRows;
-        });
-        lastRowAnchorRef.current = entry.rowId;
-
-        if (cellSelection) {
-          lastCellAnchorRef.current = address;
-        }
-
-        if (onContextMenuCell) {
+      } : handlers.onClick}
+      onContextMenu={onContextMenuCell ? (event) => {
+        if (selectCellFromContextMenu(env, event, address, cellDisabled)) {
           event.stopPropagation();
           onContextMenuCell(createCellPayload(event, entry, column, columnIndex, rawValue));
         }
-      }}
+      } : handlers.onContextMenu}
       onDoubleClick={(event) => {
         if ((event.target as Element).closest(".comins-row-detail-expander")) {
           event.stopPropagation();
@@ -837,7 +953,7 @@ export function renderCominsDataCell<TData, TGroup>(
       data-comins-tooltip-key={tooltipKey}
       onFocusCapture={tooltipKey === undefined ? undefined : event => cellTooltip.enter(tooltipKey, event.currentTarget, "focus")}
       onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) cellTooltip.leave(tooltipKey ?? getCellTooltipKey(entry.rowId, column.id), "focus"); }}
-      onKeyDown={(event) => handleCellKeyDown(event, entry, column, columnIndex, address, cellDisabled)}
+      onKeyDown={handlers.onKeyDown}
       onMouseDown={(event) => beginCellRangeDrag(event, address, cellDisabled)}
       onMouseOver={(event) => {
         if (event.buttons === 1 && !activePointerGestureCleanupRef.current) {
@@ -866,65 +982,10 @@ export function renderCominsDataCell<TData, TGroup>(
       {renderPlainTextDirectly ? formattedCellValue : (
         <>
           {hasLeadingRowControls ? (
-        <div className="comins-row-cell-content">
-          <span className="comins-row-leading-controls">
-            {rowDetailEnabled ? (
-              rowDetailExpandable ? (
-                <CominsRowDetailToggle
-                  controlsId={rowDetailContentId}
-                  disabled={!onChangeExpandedRowIds}
-                  expanded={rowDetailExpanded}
-                  id={rowDetailToggleId}
-                  label={`${rowDetailExpanded ? "Collapse" : "Expand"} ${String(entry.rowId)} details`}
-                  onElement={createDisclosureElementRef(rowDetailToggleElementsRef, entry.rowId)}
-                  onToggle={() => toggleRowDetail(entry.rowId, rowDetailExpandable)}
-                  testId={`row-detail-toggle-${String(entry.rowId)}`}
-                />
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="comins-row-detail-expander-spacer"
-                  data-comins-row-leading-control="disclosure"
-                />
-              )
-            ) : null}
-            {rowRuntimeProps.draggable && treeContext ? (
-              <button
-                type="button"
-                aria-label={`Move ${String(entry.rowId)}`}
-                className="comins-row-drag-handle"
-                data-comins-tree-drag-handle="true"
-                data-testid={`row-drag-handle-${String(entry.rowId)}`}
-                disabled={rowRuntimeProps.disabled}
-                onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                onPointerDown={(event) => { if (!rowRuntimeProps.disabled) treeContext.drag.onPointerDown(event, createEventRow(entry)); }}
-                onKeyDown={(event) => treeContext.drag.onKeyDown(event, createEventRow(entry))}
-              />
-            ) : rowRuntimeProps.draggable ? (
-              <span
-                aria-hidden="true"
-                className="comins-row-drag-handle"
-                data-comins-row-leading-control="drag"
-                data-testid={`row-drag-handle-${String(entry.rowId)}`}
-                draggable={false}
-                onClick={(event) => event.stopPropagation()}
-                onMouseDown={(event) => event.stopPropagation()}
-                onPointerDown={(event) =>
-                  beginRowHandlePointerDrag(
-                    event,
-                    entry,
-                    rowRuntimeProps.disabled,
-                    rowRuntimeProps.draggable,
-                  )
-                }
-              />
-            ) : null}
-          </span>
-          <div className="comins-row-cell-content__value">{renderedCellContent}</div>
-        </div>
-      ) : (
-        renderedCellContent
-      )}
+            renderCominsLeadingCellContent(env, view, renderedCellContent)
+          ) : (
+            renderedCellContent
+          )}
           {isFillHandleCell ? cellFill.handle : null}
         </>
       )}
@@ -932,14 +993,42 @@ export function renderCominsDataCell<TData, TGroup>(
   );
 }
 
+type CellFieldPath = string | readonly string[];
+
 export function renderCominsDataCells<TData, TGroup>(
   env: CominsBodyRenderEnvironment<TData, TGroup>,
   view: DataRowRenderView<TData>,
   output: CominsBodyRenderOutput,
+  fieldPaths: readonly CellFieldPath[],
 ) {
+  const { visibleColumns, handleCellKeyDown } = env;
+  const { entry } = view;
+  const onKeyDown: React.KeyboardEventHandler<HTMLTableCellElement> = (event) => {
+    const cell = event.currentTarget;
+    const columnIndex = cell.cellIndex;
+    const column = visibleColumns[columnIndex];
+    if (!column) return;
+    handleCellKeyDown(event, entry, column, columnIndex,
+      { columnId: column.id, rowId: entry.rowId }, cell.dataset.disabled === "true");
+  };
+  const handlers: RowCellHandlers = {
+    onKeyDown,
+    onClick: env.onClickCell ? undefined : (event) => {
+      const cell = event.currentTarget;
+      const column = visibleColumns[cell.cellIndex];
+      if (!column) return;
+      selectCellFromClick(env, event, { columnId: column.id, rowId: entry.rowId }, cell.dataset.disabled === "true");
+    },
+    onContextMenu: env.onContextMenuCell ? undefined : (event) => {
+      const cell = event.currentTarget;
+      const column = visibleColumns[cell.cellIndex];
+      if (!column) return;
+      selectCellFromContextMenu(env, event, { columnId: column.id, rowId: entry.rowId }, cell.dataset.disabled === "true");
+    },
+  };
   const cells: React.ReactNode[] = [];
-  for (let columnIndex = 0; columnIndex < env.visibleColumns.length; columnIndex++) {
-    cells.push(renderCominsDataCell(env, view, env.visibleColumns[columnIndex]!, columnIndex, output));
+  for (let columnIndex = 0; columnIndex < visibleColumns.length; columnIndex++) {
+    cells.push(renderCominsDataCell(env, view, visibleColumns[columnIndex]!, columnIndex, output, handlers, fieldPaths[columnIndex]!));
   }
   return cells;
 }
@@ -979,8 +1068,13 @@ export function renderCominsBodyRows<TData, TGroup>(
   output: CominsBodyRenderOutput,
 ) {
   const rows: React.ReactNode[] = [];
+  let fieldPaths: CellFieldPath[] | undefined;
   for (let entryIndex = 0; entryIndex < env.rowWindow.slots.length; entryIndex++) {
-    rows.push(renderCominsBodySlot(env, env.rowWindow.slots[entryIndex]!, entryIndex, output));
+    const slot = env.rowWindow.slots[entryIndex]!;
+    if (slot.kind === "data") {
+      fieldPaths ??= env.visibleColumns.map(({ field }) => field.includes(".") ? field.split(".") : field);
+    }
+    appendCominsBodySlot(env, slot, entryIndex, output, rows, fieldPaths);
   }
   return rows;
 }

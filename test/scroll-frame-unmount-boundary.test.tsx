@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, StrictMode, Suspense, useLayoutEffect } from "react";
+import { act, startTransition, StrictMode, Suspense, useLayoutEffect } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CominsTable } from "../src";
@@ -29,14 +30,14 @@ vi.mock("react", async () => {
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const data = Array.from({ length: 100 }, (_, id) => ({ id, name: `Row ${id}` }));
-const columns = [{ field: "name" as const, label: "Name" }];
+const columns = [{ field: "name" as const, label: "Name", width: 1300 }];
 const blocked = new Promise<void>(() => {});
 let root: Root;
 let host: HTMLDivElement;
 let nextFrame: number;
 let frames: Map<number, { callback: FrameRequestCallback; scroll: boolean }>;
-function table() {
-  return <CominsTable data={data} columns={columns} getRowId={row => row.id} virtualized
+function table(virtualized = true) {
+  return <CominsTable data={data} columns={columns} getRowId={row => row.id} virtualized={virtualized}
     rowHeight={36} buffer-size={0} data-testid="scroll-owner" />;
 }
 function flushFrames() {
@@ -47,9 +48,17 @@ function flushFrames() {
   }
 }
 function pendingScrollFrames() { return [...frames.values()].filter(frame => frame.scroll); }
+function getViewport() { return host.querySelector<HTMLDivElement>('[data-testid="scroll-owner"]')!; }
+function dispatchScroll(viewport: HTMLDivElement, top: number, left?: number) {
+  viewport.scrollTop = top;
+  if (left !== undefined) viewport.scrollLeft = left;
+  viewport.dispatchEvent(new Event("scroll"));
+}
+function firstRowIndex() {
+  return Number(host.querySelector("tr[data-comins-row-data-index]")?.getAttribute("data-comins-row-data-index"));
+}
 function scroll(top = 720) {
-  const viewport = host.querySelector<HTMLDivElement>('[data-testid="scroll-owner"]')!;
-  act(() => { viewport.scrollTop = top; viewport.dispatchEvent(new Event("scroll", { bubbles: true })); });
+  act(() => { dispatchScroll(getViewport(), top); });
   expect(pendingScrollFrames()).toHaveLength(1);
 }
 beforeEach(() => {
@@ -70,6 +79,70 @@ afterEach(() => {
   observation.retired = false;
   act(() => root.unmount());
   host.remove(); frames.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+it("does not dispatch vertical state updates during horizontal-only virtual scrolling", () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(1300);
+  act(() => { root.render(table()); });
+  act(flushFrames);
+  const viewport = getViewport();
+  const before = observation.mountedDispatches;
+  for (const left of [75, 150, 225]) {
+    act(() => { dispatchScroll(viewport, 0, left); });
+    act(flushFrames);
+    expect(viewport.scrollLeft).toBe(left);
+    expect(host.querySelector(".comins-table__header")?.scrollLeft).toBe(left);
+  }
+  expect(firstRowIndex()).toBe(0);
+  expect(observation.mountedDispatches - before).toBe(0);
+});
+it("reads the latest DOM position when a pending frame follows an undelivered scroll", () => {
+  act(() => { root.render(table()); });
+  act(flushFrames);
+  const viewport = getViewport();
+  act(() => { dispatchScroll(viewport, 720); });
+  viewport.scrollTop = 1080;
+  act(flushFrames);
+  expect(firstRowIndex()).toBe(30);
+});
+it("keeps a vertical reversal when two scroll frames run before a React commit", () => {
+  act(() => { root.render(table()); });
+  act(flushFrames);
+  const viewport = getViewport();
+  const before = observation.mountedDispatches;
+  act(() => {
+    dispatchScroll(viewport, 720);
+    flushFrames();
+    dispatchScroll(viewport, 0);
+    flushFrames();
+  });
+  expect(observation.mountedDispatches - before).toBe(2);
+  expect(firstRowIndex()).toBe(0);
+});
+it("synchronizes virtualization reactivation before a queued frame update commits", () => {
+  act(() => { root.render(table()); });
+  act(flushFrames);
+  act(() => {
+    startTransition(() => {
+      dispatchScroll(getViewport(), 720);
+      flushFrames();
+    });
+    flushSync(() => { root.render(table(false)); });
+    flushSync(() => { root.render(table(true)); });
+    expect(firstRowIndex()).toBe(20);
+  });
+});
+it("commits fractional scroll movement accumulated across separate frames", () => {
+  act(() => { root.render(table()); });
+  act(flushFrames);
+  const viewport = getViewport();
+  act(() => { dispatchScroll(viewport, 35.5); flushFrames(); });
+  expect(firstRowIndex()).toBe(0);
+  const before = observation.mountedDispatches;
+  act(() => { dispatchScroll(viewport, 36); flushFrames(); });
+  expect(observation.mountedDispatches - before).toBe(0);
+  act(() => { dispatchScroll(viewport, 36.25); flushFrames(); });
+  expect(firstRowIndex()).toBe(1);
 });
 it("cancels a queued virtual scroll frame before replacement layout can run it", () => {
   function App({ show }: { show: boolean }) {

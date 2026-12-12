@@ -126,7 +126,8 @@ name은 정확히 `Expand <row-id> details` 또는 `Collapse <row-id> details`�
 native Enter와 Space activation은 유지하지만 disclosure keydown은 owner Cell/Row의
 keyboard 및 clipboard 처리로 전달하지 않는다. Detail의 interactive content는
 일반 tab 순서에 포함된다. focus가 Detail 내부에 있을 때 controlled collapse로
-unmount되면 owner disclosure로 focus가 돌아간다.
+unmount되면 owner disclosure로 focus가 돌아간다. 접힌 뒤 연결된 다른 컨트롤로
+focus를 옮기면 그 위치를 유지한다.
 
 Detail cell은 Column hide, restore, reorder 이후의 effective visible Column
 개수만큼 span한다. 하나의 non-sticky full-width cell이며 body와 함께 horizontal

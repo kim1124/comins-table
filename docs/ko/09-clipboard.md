@@ -61,6 +61,8 @@ Cell을 클릭해 포커스를 둔 뒤 Ctrl/Cmd+C로 복사하고, 대상 Cell�
 
 `copySelection(target?: CominsCopyTarget)`은 `"auto"`, `"cells"`, `"rows"`를 받습니다. 사용자 조작에 따른 버튼이나 Context Menu에서 호출하고 클립보드 접근 거부를 처리합니다. 이 Ref 메서드는 `clipboard` prop이 false여도 OS 클립보드에 기록하며, prop은 키보드 복사 활성화 여부를 제어합니다. 복사된 문자열을 `Promise<string | null>`로 반환합니다. 복사 가능한 선택이 없으면 `null`, 브라우저 클립보드 접근이 불가능하거나 거부되면 Promise rejection이 발생합니다. 키보드 복사는 native `copy` 이벤트를 사용하며 입력 요소의 텍스트 복사는 유지합니다. `copySelection()`의 완료 대기는 준비된 문자열만 보유하므로 Unmount 후에도 종료된 Table을 보유하지 않고 성공 또는 거부될 수 있습니다. Unmount는 브라우저의 클립보드 작업을 취소하지 않습니다.
 
+중첩 테이블의 키보드 복사는 이벤트 대상이 속한 가장 안쪽 테이블에서 처리합니다. 그 테이블의 native 복사가 꺼져 있으면 바깥 테이블이 복사 이벤트를 처리하지 않습니다.
+
 | 대상 | 복사 데이터 |
 | --- | --- |
 | `"auto"` 또는 생략 | 여러 선택 Cell → 선택 Row → 단일 선택 Cell |

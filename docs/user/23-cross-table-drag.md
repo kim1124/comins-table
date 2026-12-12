@@ -88,6 +88,8 @@ The pure `transferCominsRowBetweenTables()` and `transferCominsGroupBetweenTable
 
 Duplicate registration of a `tableId` within one Coordinator scope fails closed. A stale/unmounted source or target, missing target identity, changed business ID, incompatible flat/grouped shape, or rejected callback produces no `onTransfer` call.
 
+Transfers use the source and target Tables' latest committed rows and policies. A pending React render does not change the transfer policy until it commits. Unmounting a Table clears its transfer snapshot.
+
 While a valid pointer is within the top or bottom edge of a different target body, Cross-Table Drag auto-scrolls that target vertically and re-resolves the Drop target. Local same-Table Drag behavior is unchanged. `pointercancel`, `Escape`, window blur, and unmount clear listeners, markers, and pending animation frames.
 
 Cross-Table Transfer is unavailable with Tree Grid, Column Filtering, Infinite Scroll, and Lazy Load. Tree transfer remains a separate feature.

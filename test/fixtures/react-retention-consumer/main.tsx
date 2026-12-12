@@ -119,7 +119,9 @@ const controller = {
   },
   unmount() {
     if (current) cohorts.push({ label: "unmounted-current", array: new WeakRef(current), rows: currentReferences });
-    root.unmount(); dispatch = null; current = null; expected = null; previous = null; currentReferences = [];
+    root.unmount();
+    changeVisibility = null;
+    dispatch = null; current = null; expected = null; previous = null; currentReferences = [];
   },
 };
 Object.assign(window, { retention: controller });

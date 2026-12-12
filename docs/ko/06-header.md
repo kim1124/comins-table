@@ -183,7 +183,7 @@ Phase 2 Header components는 `button`, `input`, `checkbox`, `radio`, `select`, `
 - 같은 depth와 parent의 유효한 target은 파란색 2px 테두리, marker, 저투명도 배경으로 표시한다. depth, parent 또는 position lock을 위반한 target은 같은 형태의 붉은색 표시와 `not-allowed` cursor를 사용한다. Header content 자체의 opacity는 변경하지 않는다.
 - 유효한 이동을 반영하면 Header, 현재 렌더링된 Body Cell과 Summary Cell이 새 수평 위치로 짧게 이동한다. `prefers-reduced-motion: reduce`에서는 transition을 적용하지 않는다.
 - built-in Header control을 유지하기 위한 기본 최소 Column 너비는 88px다. Label은 말줄임될 수 있고, 더 넓은 custom Header content는 별도 `minWidth`를 지정한다.
-- 유효한 target 위에서 Pointer Up한 경우에만 이동을 반영한다. Pointer cancel, `Escape`, window blur는 layout 변경 없이 취소한다.
+- 드래그를 시작한 포인터를 유효한 대상에서 놓으면 이동을 확정한다. 해당 포인터의 취소, `Escape`, 창의 포커스 해제는 레이아웃 변경 없이 이동을 취소한다.
 - non-mouse pointer 입력은 1초 long-press 호환 동작을 유지한다.
 - Parent group도 동일한 동작을 사용하며 child columns를 하나의 block으로 이동한다.
 - Sort cycle은 `none -> asc -> desc -> none`이다.

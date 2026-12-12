@@ -387,8 +387,11 @@ export function createCominsTableState<TData>(input: CominsTableStateInput<TData
 
 export function initializeCominsTableAndLayout<TData>(input: CominsTableStateInput<TData>) {
   const runtimeColumns = columns.normalizeColumns(input.columns);
-  const runtimeGroups = columns.normalizeColumnGroups(runtimeColumns, input.columnGroups);
-  const lookup = columns.createLayoutGroupLookup(runtimeGroups);
+  const lookup: columns.LayoutGroupLookup<CominsTableState<TData>["columnGroups"][number]> = {
+    groupIdByColumnId: new Map(),
+    groupById: new Map(),
+  };
+  const runtimeGroups = columns.normalizeColumnGroups(runtimeColumns, input.columnGroups, lookup);
   const state: CominsTableState<TData> = { ...table.createNormalizedCominsTableState(input, runtimeColumns, runtimeGroups, undefined, lookup), theme: input.theme ?? {} };
   return { state, layout: columns.getLayoutProjection(state, lookup) };
 }

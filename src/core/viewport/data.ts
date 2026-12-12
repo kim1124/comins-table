@@ -68,7 +68,12 @@ function trim<T>(data: CominsViewportData<T>): CominsViewportData<T> {
 export function resizeCominsViewportCache<T>(data: CominsViewportData<T>, cacheSize: number): CominsViewportData<T> {
   if (data.cacheSize === cacheSize) return data;
   const resized = { ...data, cacheSize };
-  return cacheSize < data.cacheSize ? trim(resized) : resized;
+  const trimmed = cacheSize < data.cacheSize ? trim(resized) : resized;
+  if (trimmed.blocks.length === data.blocks.length || !data.changes.length) return trimmed;
+
+  const retainedStarts = new Set(trimmed.blocks.map(block => block.startIndex));
+  const changes = data.changes.filter(change => retainedStarts.has(change.index - change.index % data.blockSize));
+  return changes.length === data.changes.length ? trimmed : { ...trimmed, changes };
 }
 
 export function reduceCominsViewportData<T>(data: CominsViewportData<T>, event: CominsViewportDataEvent<T>): CominsViewportData<T> {

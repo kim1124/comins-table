@@ -13,6 +13,8 @@ import { Button } from "../components/ui/button";
 import { createExampleRows, type PersonRow } from "../fixtures/people";
 import { defineLocalizedText, usePlaygroundLocale } from "../i18n/playground-locale";
 
+const getPersonRowId = (row: PersonRow) => row.id;
+
 function createEmptySelection(): CominsSelectionState {
   return {
     cell: null,
@@ -33,6 +35,7 @@ export function SelectionClipboardFeature() {
     catch { setCopiedText(text(defineLocalizedText("클립보드에 접근할 수 없습니다.", "Clipboard access is unavailable."))); }
   };
   const [rows, setRows] = useState(() => createExampleRows(30));
+  const pagination = useMemo(() => ({ pageIndex: 0, pageSize: rows.length }), [rows.length]);
   const [selection, setSelection] = useState<CominsSelectionState>(createEmptySelection);
   const [sampleVersion, setSampleVersion] = useState(0);
   const columns = useMemo<Array<CominsTableColumn<PersonRow>>>(
@@ -114,11 +117,11 @@ export function SelectionClipboardFeature() {
           columns={columns}
           data={rows}
           data-testid="selection-clipboard-viewport"
-          getRowId={(row) => row.id}
+          getRowId={getPersonRowId}
           onChangeData={setRows}
           onClipboardError={(error) => setPasteError(error.message)}
           onChangeSelection={setSelection}
-          pagination={{ pageIndex: 0, pageSize: rows.length }}
+          pagination={pagination}
           theme={{ density: "compact" }}
         />
         <pre className="state-output" data-testid="selection-read-result">{readSelection}</pre>
