@@ -5,6 +5,8 @@ import { heldCount } from "./server";
 type Entry = { ref: WeakRef<object>; kind: string; mount: number };
 let entries: Entry[] = [];
 let seen = new WeakSet<object>();
+// 계속 떠 있는 표는 DOM이 세대를 넘어 살아 있는 것이 정상이므로 등록하지 않는다.
+let trackDom = true;
 let mount = 0, active = 0, registered = 0;
 let instance = { stores: 0, size: 0 };
 
@@ -15,8 +17,9 @@ function add(kind: string, value: object) {
   registered += 1;
 }
 
-export function registerMount(root: Element, owned: Record<string, readonly object[]>) {
+export function registerMount(root: Element, owned: Record<string, readonly object[]>, dom = true) {
   if (!__BENCH_REGISTRY__) return () => {};
+  trackDom = dom;
   mount += 1;
   active = mount;
   for (const [kind, values] of Object.entries(owned)) for (const value of values) add(kind, value);
@@ -32,7 +35,7 @@ export function observeTables(container: Element) {
   if (!__BENCH_REGISTRY__ || !active) return;
   instance = { stores: 0, size: 0 };
   for (const root of tableRoots(container)) {
-    add("dom", root);
+    if (trackDom) add("dom", root);
     for (const state of readTableStates(root)) add("state", state);
     const own = readInstanceStoreSize(root);
     instance.stores += own.stores;

@@ -6,7 +6,13 @@ import { CellEditPage } from "./cell-edit";
 import { ClipboardPage } from "./clipboard";
 import { ColumnGroupsPage } from "./column-groups";
 import { DragPage } from "./drag";
+import { HydrationPage } from "./hydration";
 import { LazyLoadPage } from "./lazy-load";
+import { CellComponentsPage, ContextMenuPage, RenderersPage, SelectionPage, TooltipPage, VirtualListPage } from "./cells";
+import { ExportPage, XlsxPage } from "./files";
+import { ColumnSchemaPage, HeaderComponentsPage, PinningPage, ResizeMovePage, SortPage } from "./header";
+import { CrudPage, LoadingPage, PersistentPage, RefApiPage, RowDragPage, SharedTransferPage, ThemePage } from "./lifecycle";
+import { AutoHeightPage, ConditionFilterPage, GroupingPage, GroupingVirtualPage, PaginationPage, RowExpandPage, SummaryPage, TreePage, ValueFilterPage, ViewportAutoPage } from "./projection";
 import { installProbe } from "./probe";
 import { settleHeld } from "./server";
 import { ViewportPage } from "./viewport";
@@ -19,6 +25,37 @@ const Page = __BENCH_FEATURE__ === "virtualization" ? VirtualizationPage
   : __BENCH_FEATURE__ === "cell-edit" ? CellEditPage
   : __BENCH_FEATURE__ === "clipboard" ? ClipboardPage
   : __BENCH_FEATURE__ === "drag" ? DragPage
+  : __BENCH_FEATURE__ === "sort" ? SortPage
+  : __BENCH_FEATURE__ === "column-resize-move" ? ResizeMovePage
+  : __BENCH_FEATURE__ === "column-pinning" ? PinningPage
+  : __BENCH_FEATURE__ === "header-components" ? HeaderComponentsPage
+  : __BENCH_FEATURE__ === "column-schema" ? ColumnSchemaPage
+  : __BENCH_FEATURE__ === "cell-components" ? CellComponentsPage
+  : __BENCH_FEATURE__ === "virtual-list" ? VirtualListPage
+  : __BENCH_FEATURE__ === "cell-renderers" ? RenderersPage
+  : __BENCH_FEATURE__ === "cell-tooltip" ? TooltipPage
+  : __BENCH_FEATURE__ === "context-menu" ? ContextMenuPage
+  : __BENCH_FEATURE__ === "selection" ? SelectionPage
+  : __BENCH_FEATURE__ === "condition-filter" ? ConditionFilterPage
+  : __BENCH_FEATURE__ === "value-filter" ? ValueFilterPage
+  : __BENCH_FEATURE__ === "row-grouping" ? GroupingPage
+  : __BENCH_FEATURE__ === "grouping-virtual" ? GroupingVirtualPage
+  : __BENCH_FEATURE__ === "row-expand" ? RowExpandPage
+  : __BENCH_FEATURE__ === "tree-grid" ? TreePage
+  : __BENCH_FEATURE__ === "auto-row-height" ? AutoHeightPage
+  : __BENCH_FEATURE__ === "viewport-auto" ? ViewportAutoPage
+  : __BENCH_FEATURE__ === "pagination" ? PaginationPage
+  : __BENCH_FEATURE__ === "summary" ? SummaryPage
+  : __BENCH_FEATURE__ === "loading-empty" ? LoadingPage
+  : __BENCH_FEATURE__ === "crud" ? CrudPage
+  : __BENCH_FEATURE__ === "ref-api" ? RefApiPage
+  : __BENCH_FEATURE__ === "theme-size" ? ThemePage
+  : __BENCH_FEATURE__ === "row-drag-scroll" ? RowDragPage
+  : __BENCH_FEATURE__ === "shared-transfer" ? SharedTransferPage
+  : __BENCH_FEATURE__ === "ssr-hydration" ? HydrationPage
+  : __BENCH_FEATURE__ === "persistent" ? PersistentPage
+  : __BENCH_FEATURE__ === "export-core" ? ExportPage
+  : __BENCH_FEATURE__ === "xlsx" ? XlsxPage
   : ColumnGroupsPage;
 
 // 한 문서 안에서 history로만 이동한다. 전체 새로고침은 없다.

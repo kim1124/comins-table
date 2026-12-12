@@ -15,19 +15,21 @@ const load = async out => {
 };
 const pick = (runs, kind, key, read) => runs.filter(run => run.kind === kind).map(run => run.completed ? `${run.scores[key].fail ? "**FAIL**" : "PASS"} ${read(run.scores[key])}` : "실행 실패").join("<br>");
 
+const option = (name, fallback) => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
+const group = option("group", "p0"), source = option("src");
 const reportOnly = process.argv.includes("--report-only");
 for (const feature of process.argv.slice(2).filter(value => !value.startsWith("--"))) {
   if (!features.includes(feature)) throw new Error(`Unknown feature: ${feature}`);
   if (!reportOnly) for (const [mode, repeats] of [["none", 3], ["leak-every-cycle", 1]]) for (const kind of ["lifetime", "count"]) {
-    const { status } = spawnSync(process.execPath, [runner, `--feature=${feature}`, `--only=${kind}`, `--modes=${mode}`, `--repeats=${repeats}`, `--out=p0/${feature}-${mode}-${kind}`], { stdio: "inherit" });
+    const { status } = spawnSync(process.execPath, [runner, `--feature=${feature}`, `--only=${kind}`, `--modes=${mode}`, `--repeats=${repeats}`, `--out=${group}/${feature}-${mode}-${kind}`, ...(source ? [`--src=${source}`] : [])], { stdio: "inherit" });
     if (status) console.log(`${feature} ${mode} ${kind}: exit ${status}`);
   }
   const rows = [];
   for (const mode of ["none", "leak-every-cycle"]) {
-    const runs = [...await load(`p0/${feature}-${mode}-lifetime`), ...await load(`p0/${feature}-${mode}-count`)];
+    const runs = [...await load(`${group}/${feature}-${mode}-lifetime`), ...await load(`${group}/${feature}-${mode}-count`)];
     const slope = score => score.slope.toFixed(2);
     rows.push(`| ${feature} | ${mode} | ${pick(runs, "lifetime", "retired", score => score.alive)} | ${pick(runs, "lifetime", "pending", score => `${score.alive} (대기 ${score.held})`)} | ${pick(runs, "lifetime", "store", slope)} | ${pick(runs, "count", "objects", score => `${slope(score)} (${score.first}→${score.last})`)} | ${pick(runs, "count", "lateObjects", slope)} | ${pick(runs, "count", "listeners", slope)} | ${pick(runs, "count", "nodes", slope)} |`);
   }
-  await writeFile(path.join(cache, "p0", `${feature}.md`), ["| 기능 | 모드 | 퇴역 객체 | 응답 대기 중 보유 | 저장소 기울기 | 객체 기울기(30회) | 객체 기울기(후반 15회, 보조) | 리스너 | DOM |", "|---|---|---|---|---|---|---|---|---|", ...rows, ""].join("\n"));
+  await writeFile(path.join(cache, group, `${feature}.md`), ["| 기능 | 모드 | 퇴역 객체 | 응답 대기 중 보유 | 저장소 기울기 | 객체 기울기(30회) | 객체 기울기(후반 15회, 보조) | 리스너 | DOM |", "|---|---|---|---|---|---|---|---|---|", ...rows, ""].join("\n"));
   console.log(rows.join("\n"));
 }

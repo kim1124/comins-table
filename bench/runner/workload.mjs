@@ -1,3 +1,5 @@
+import { extraScenarios } from "./scenarios.mjs";
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const dynamicRow = '[data-table="dynamic"] tr[data-comins-row-data-index="29"]';
@@ -20,6 +22,7 @@ export function createDriver(open, feature, focusReset = true) {
     const { root } = await session.send("DOM.getDocument", { depth: 0 });
     return (await session.send("DOM.querySelector", { nodeId: root.nodeId, selector })).nodeId;
   };
+  let mouse = { x: 1270, y: 710 };
   const until = async (selector, present = true) => {
     const deadline = Date.now() + 5000;
     for (;;) {
@@ -34,27 +37,31 @@ export function createDriver(open, feature, focusReset = true) {
     const { nodeIds } = await session.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector });
     if (nodeIds.length !== expected) throw new Error(`Expected ${expected} of ${selector}, got ${nodeIds.length}`);
   };
-  const click = async selector => {
-    const nodeId = await until(selector);
-    const { quads } = await session.send("DOM.getContentQuads", { nodeId });
-    if (!quads.length) throw new Error(`Not visible: ${selector}`);
-    const [x1, y1, , , x3, y3] = quads[0];
-    const point = { x: (x1 + x3) / 2, y: (y1 + y3) / 2 };
-    await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-    await session.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...point });
-    await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, ...point });
+  /** 너비 계산이나 이동 전환이 끝나 좌표가 두 번 연속 같을 때의 중심을 돌려준다. */
+  const center = async selector => {
+    let previous;
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const { quads } = await session.send("DOM.getContentQuads", { nodeId: await until(selector) }).catch(() => ({ quads: [] }));
+      const text = quads.length ? String(quads[0]) : undefined;
+      if (text && text === previous) { const [x1, y1, , , x3, y3] = quads[0]; return { x: (x1 + x3) / 2, y: (y1 + y3) / 2, height: y3 - y1 }; }
+      previous = text;
+      await sleep(12);
+    }
+    throw new Error(`Not visible or not stable: ${selector}`);
+  };
+  const click = async (selector, { button = "left", modifiers = 0, clicks = 1 } = {}) => {
+    const point = await center(selector);
+    mouse = { x: point.x, y: point.y };
+    await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...mouse });
+    for (let clickCount = 1; clickCount <= clicks; clickCount += 1) {
+      await session.send("Input.dispatchMouseEvent", { type: "mousePressed", button, buttons: button === "right" ? 2 : 1, clickCount, modifiers, ...mouse });
+      await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", button, buttons: 0, clickCount, modifiers, ...mouse });
+    }
   };
   const space = async () => {
     const key = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 49 };
     await session.send("Input.dispatchKeyEvent", { type: "keyDown", text: " ", ...key });
     await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
-  };
-  let mouse = { x: 1270, y: 710 };
-  const center = async selector => {
-    const { quads } = await session.send("DOM.getContentQuads", { nodeId: await until(selector) });
-    if (!quads.length) throw new Error(`Not visible: ${selector}`);
-    const [x1, y1, , , x3, y3] = quads[0];
-    return { x: (x1 + x3) / 2, y: (y1 + y3) / 2, height: y3 - y1 };
   };
   const press = async selector => {
     const { x, y } = await center(selector);
@@ -72,10 +79,20 @@ export function createDriver(open, feature, focusReset = true) {
       await sleep(8);
     }
   };
+  const dragBy = async (dx, dy) => {
+    const from = mouse;
+    for (let step = 1; step <= 6; step += 1) {
+      mouse = { x: from.x + dx * step / 6, y: from.y + dy * step / 6 };
+      await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, ...mouse });
+      await sleep(8);
+    }
+  };
+  const hover = async selector => { const { x, y } = await center(selector); mouse = { x, y }; await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }); };
+  const act = async name => click(`[data-act="${name}"]`);
   const drop = () => session.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, ...mouse });
-  const wheel = async (selector, deltaY) => {
+  const wheel = async (selector, deltaY, deltaX = 0) => {
     const { x, y } = await center(selector);
-    await session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+    await session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
   };
   const key = async (name, code = name, keyCode = 0, text = undefined) => {
     const event = { key: name, code, windowsVirtualKeyCode: keyCode };
@@ -100,7 +117,7 @@ export function createDriver(open, feature, focusReset = true) {
   const leaveByKey = async () => { await key("F9", "F9", 120); await until('[data-page="empty"]'); };
   /** 붙잡아 둔 이전 세대의 요청을 늦게 완료시킨다. */
   const settle = async () => { await click('[data-nav="settle"]'); await sleep(20); };
-  const tools = { until, count, click, space, press, dragTo, drop, wheel, key, type, enter, leave, leaveByKey, settled, settle };
+  const tools = { dragBy, hover, act, sleep, until, count, click, space, press, dragTo, drop, wheel, key, type, enter, leave, leaveByKey, settled, settle };
   const scenario = scenarios[feature];
   const cycle = async () => { index += 1; await scenario(tools, index); };
   return { cycle, settle, settled, until, release };
@@ -112,6 +129,7 @@ const PHYSICAL_ROW = 15;
 const row = index => `tr[data-comins-row-data-index="${index}"]`;
 
 const scenarios = {
+  ...extraScenarios,
   async "column-groups"({ enter, until, count, click, space, leave }) {
     await enter();
     await until('[data-table="dynamic"][data-visible="5"] tr[data-comins-row-data-index="29"]');

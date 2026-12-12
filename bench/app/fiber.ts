@@ -28,7 +28,9 @@ function visitHooks(root: Element, visit: (value: unknown) => void) {
   throw new Error("Comins table state hook not found");
 }
 
-export const tableRoots = (container: Element) => [...container.querySelectorAll("[data-comins-table-instance-id]")];
+export const tableRoots = (container: Element) => [...container.querySelectorAll("[data-comins-table-instance-id]")]
+  // hydrate 전의 서버 HTML에는 아직 fiber가 없다.
+  .filter(root => Object.keys(root).some(name => name.startsWith("__reactFiber$")));
 
 export function readTableStates(root: Element) {
   const states = new Set<object>();

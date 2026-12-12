@@ -22,8 +22,10 @@ const source = option("src");
 const focusReset = !process.argv.includes("--no-focus-reset");
 const modes = option("modes", allModes.join(",")).split(",");
 const repeats = Number(option("repeats", smoke ? 1 : 3));
-const countPlan = { warmup: 5, cycles: smoke ? 6 : 30 };
-const bytePlan = { warmup: 10, cycles: smoke ? 40 : 300, every: 10 };
+// V8의 AllocationSite 원형 객체가 10~11번째 사이클까지 늘어난 뒤 멈추므로 15회 예열한다.
+const warmup = Number(option("warmup", 15));
+const countPlan = { warmup, cycles: smoke ? 6 : 30 };
+const bytePlan = { warmup, cycles: smoke ? 40 : 300, every: 10 };
 const legacySteps = [0, 10, 50, 100, 200, 300];
 const directory = path.join(cache, out);
 const sum = object => Object.values(object).reduce((a, b) => a + b, 0);
@@ -62,6 +64,10 @@ async function withPage(dist, jsFlags, body) {
     if (after.frame.loaderId !== loader) throw new Error("Document changed during run");
     if (errors.length) throw new Error(`Browser errors: ${errors.join("; ")}`);
     return { browser: browser.version, v8: browser.v8, port: server.port, flagWarnings: browser.stderr().split("\n").filter(line => /illegal|unrecognized.*flag/iu.test(line)), ...result };
+  } catch (error) {
+    const shot = await browser.session.send("Page.captureScreenshot", { format: "png" }).catch(() => undefined);
+    if (shot) await writeFile(path.join(directory, "error.png"), Buffer.from(shot.data, "base64"));
+    throw error;
   } finally {
     await driver?.release();
     await browser.session.close();
