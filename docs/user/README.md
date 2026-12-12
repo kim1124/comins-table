@@ -1,6 +1,6 @@
 # English Feature Guides
 
-0.2.4 makes initial rendering, sorting, and filtering faster, and fixes memory retention, drag, and clipboard issues. It also adds initial SSR HTML and hydration, an Excel theme, and `releaseFocus()`. The DOM of plain text cells and the ID rules for row paste changed; see the [changelog](../../CHANGELOG.md). The [0.2.2 render API migration](27-migration-0.2.2.md) and legacy compatibility throughout 0.x remain unchanged.
+0.2.4 reduces main-thread work for mounting, sorting, and filtering, and fixes memory retention, drag, and clipboard issues. It also adds initial SSR HTML and hydration, an Excel theme, and `releaseFocus()`. The DOM of plain text cells and the ID rules for row paste changed; see the [changelog](../../CHANGELOG.md). The [0.2.2 render API migration](27-migration-0.2.2.md) and legacy compatibility throughout 0.x remain unchanged.
 
 These guides target 0.2.4, including CSV import, structured export, Tree slots, opt-in TSV paste, and Fill Handle. [Export](14-export.md) · [Tree Grid](17-tree-grid.md) · [Clipboard and Fill](09-clipboard.md).
 

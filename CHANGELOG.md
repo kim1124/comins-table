@@ -17,17 +17,17 @@
 
 ### Performance
 
-Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 19, one Mac, 12 paired runs per task). Results depend on data, columns, and hardware.
+Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 19, one Mac, 12 paired runs per task). These are scenario totals, not perceived latency or frame rate, and they depend on data, columns, and hardware.
 
 | Task | Change |
 | --- | --- |
-| Initial render, 500 rows / 100,000 virtualized rows | about 45% / 65% less |
+| Create data, mount, and unmount: 500 rows / 100,000 virtualized rows | about 45% / 65% less |
 | Sort, 10,000 / 100,000 rows | about 30% / 50% less |
 | Text filter, 10,000 / 100,000 rows | about 25% / 65% less |
-| Fill Handle | about 35% less |
-| Column drag, Lazy Load, Viewport loading | about 5-10% less |
+| Range fill through `fillSelection` | about 35% less |
+| Column drag, Lazy Load, Viewport loading | about 5-12% less |
 | Cell edit, paste | slightly less |
-| Scrolling 100,000 rows | no measurable change |
+| Scrolling 100,000 rows | no clear difference detected |
 
 - Build virtual row and Tree Grid slots only for the rendered window, and traverse visible Tree rows once.
 - Render plain cells, headers, and tooltips with fewer elements and fewer React updates. Scrolling a non-virtual Table no longer queues React updates.

@@ -1,6 +1,6 @@
 # 한글 기능 가이드
 
-0.2.4는 초기 렌더링·정렬·필터 속도를 높이고 메모리 보유, 드래그, 클립보드 결함을 수정합니다. SSR 초기 HTML과 hydration, Excel 테마, `releaseFocus()`도 추가됩니다. 일반 텍스트 셀의 DOM 구조와 행 붙여넣기의 ID 규칙이 바뀌었으니 [변경 이력](../../CHANGELOG.md)을 확인하세요. [0.2.2 render API 전환](27-migration-0.2.2.md)과 0.x의 기존 속성 호환성은 유지됩니다.
+0.2.4는 마운트·정렬·필터의 메인 스레드 작업량을 줄이고 메모리 보유, 드래그, 클립보드 결함을 수정합니다. SSR 초기 HTML과 hydration, Excel 테마, `releaseFocus()`도 추가됩니다. 일반 텍스트 셀의 DOM 구조와 행 붙여넣기의 ID 규칙이 바뀌었으니 [변경 이력](../../CHANGELOG.md)을 확인하세요. [0.2.2 render API 전환](27-migration-0.2.2.md)과 0.x의 기존 속성 호환성은 유지됩니다.
 
 이 가이드는 0.2.4 기준이며, CSV Import, 구조 Export, Tree 슬롯, 선택적으로 활성화하는 TSV 붙여넣기와 Fill Handle을 포함합니다. [Export](14-export.md) · [Tree Grid](17-tree-grid.md) · [Clipboard와 Fill](09-clipboard.md).
 
