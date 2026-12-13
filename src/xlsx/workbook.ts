@@ -1,6 +1,6 @@
 import type { CominsXlsxWorkbookInfo } from "../core/editing/xlsx-model";
 import { CominsXlsxError } from "./errors";
-import { canonicalXlsxRelationship, child, children, parseXlsxXml, type XmlNode } from "./xml";
+import { canonicalXlsxRelationship, child, children, decodeXlsxText, parseXlsxXml, readXlsxSharedStrings, xlsxItemText, type XmlNode } from "./xml";
 import type { VerifiedXlsxContainer } from "./zip";
 const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -51,15 +51,21 @@ function workbook(container: VerifiedXlsxContainer) {
     return { name, visibility: visibility as "visible" | "hidden" | "veryHidden", path: relationship.path };
   });
   if (!sheets.length) invalid();
-  const stylePath = [...rels.values()].find(r => r.type === `${REL}/styles`)?.path;
-  const formatIds = stylePath ? children(child(root(xml(container, stylePath), "styleSheet", MAIN), "cellXfs") ?? invalid(), "xf").map(n => Number(n.attrs.numFmtId ?? 0)) : [];
-  return { sheets, formatIds, date1904: ["1", "true"].includes(child(node, "workbookPr")?.attrs.date1904 ?? ""), path };
+  // Some producers declare a part only by content type; the relationship is authoritative when both exist.
+  const part = (name: string) => [...rels.values()].find(r => r.type === `${REL}/${name}`)?.path
+    ?? children(types, "Override").find(n => n.attrs.ContentType === `application/vnd.openxmlformats-officedocument.spreadsheetml.${name}+xml`)?.attrs.PartName?.replace(/^\//, "");
+  const stylePath = part("styles");
+  const styles = stylePath ? root(xml(container, stylePath), "styleSheet", MAIN) : undefined;
+  const formatIds = styles ? children(child(styles, "cellXfs") ?? invalid(), "xf").map(n => Number(n.attrs.numFmtId ?? 0)) : [];
+  const numberFormats = styles && child(styles, "numFmts");
+  const formatCodes = new Map(numberFormats ? children(numberFormats, "numFmt").map(n => [Number(n.attrs.numFmtId), decodeXlsxText(n.attrs.formatCode ?? "")] as const) : []);
+  return { sheets, formatIds, formatCodes, sharedStringsPath: part("sharedStrings"), date1904: ["1", "true"].includes(child(node, "workbookPr")?.attrs.date1904 ?? ""), path };
 }
 export function inspectCominsXlsxContainer(container: VerifiedXlsxContainer): CominsXlsxWorkbookInfo {
   return { sheets: workbook(container).sheets.map(({ name, visibility }) => ({ name, visibility })) };
 }
-export type XlsxCellMetadata = { address: string; row: number; col: number; type?: string; style?: number; formula: boolean; cachePresent: boolean; inlinePresent: boolean; value?: string; formulaRange?: string; formulaType?: string };
-export type XlsxSheetMetadata = { name: string; path: string; date1904: boolean; formatIds: readonly number[]; rows: number; cols: number; cells: ReadonlyMap<string, XlsxCellMetadata> };
+export type XlsxCellMetadata = { address: string; row: number; col: number; type?: string; style?: number; formula: boolean; cachePresent: boolean; inlinePresent: boolean; inline?: string; value?: string; formulaRange?: string; formulaType?: string };
+export type XlsxSheetMetadata = { name: string; path: string; date1904: boolean; formatIds: readonly number[]; formatCodes: ReadonlyMap<number, string>; sharedStringsPath?: string; rows: number; cols: number; cells: ReadonlyMap<string, XlsxCellMetadata> };
 export function cellAddress(row: number, col: number): string {
   let letters = ""; while (col > 0) { col--; letters = String.fromCharCode(65 + col % 26) + letters; col = Math.floor(col / 26); }
   return letters + row;
@@ -74,6 +80,7 @@ function range(ref: string) {
   const parts = ref.split(":"); if (parts.length > 2) return invalid(); const start = coordinate(parts[0]!); const end = coordinate(parts[1] ?? parts[0]!);
   if (end.row < start.row || end.col < start.col) return invalid(); return { start, end };
 }
+const holdsCells = (node: XmlNode): boolean => node.children.some(n => n.uri === MAIN && (n.local === "c" || n.local === "row") || holdsCells(n));
 export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, requested: string | undefined, maxCells: number): XlsxSheetMetadata {
   const book = workbook(container); const visible = book.sheets.filter(s => s.visibility === "visible");
   if (!requested && visible.length > 1) throw new CominsXlsxError("SHEET_SELECTION_REQUIRED", { sheetNames: visible.map(s => s.name) });
@@ -85,7 +92,10 @@ export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, re
   const bounded = (row: number, col: number) => { if (row * col > maxCells) throw new CominsXlsxError("LIMIT_EXCEEDED", { sheetName: selected.name }); };
   const declared = child(sheet, "dimension")?.attrs.ref; if (declared) { const area = range(declared); bounded(area.end.row, area.end.col); }
   const cells = new Map<string, XlsxCellMetadata>(); const formulaRanges: ReturnType<typeof range>[] = [];
-  for (const row of children(child(sheet, "sheetData") ?? invalid(), "row")) {
+  const data = child(sheet, "sheetData") ?? invalid();
+  // Cells behind markup-compatibility wrappers would otherwise read as blank.
+  if ([data, ...children(data, "row")].some(node => node.children.some(n => n.local === "AlternateContent" && holdsCells(n)))) return invalid();
+  for (const row of children(data, "row")) {
     for (const cell of children(row, "c")) {
       const address = cell.attrs.r; if (!address || cells.has(address)) return invalid(); const position = coordinate(address);
       if (row.attrs.r !== undefined && Number(row.attrs.r) !== position.row) return invalid();
@@ -98,7 +108,7 @@ export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, re
       if (value && cell.attrs.t === "s" && (!/^\d+$/.test(value.text.trim()) || !Number.isSafeInteger(Number(value.text)))) return invalid();
       const style = cell.attrs.s === undefined ? undefined : Number(cell.attrs.s);
       if (style !== undefined && (!Number.isSafeInteger(style) || style < 0)) return invalid();
-      cells.set(address, { address, ...position, type: cell.attrs.t, style, formula: !!formula, cachePresent: !!value, inlinePresent: !!inline, value: value?.text, formulaRange: formula?.attrs.ref, formulaType: formula?.attrs.t });
+      cells.set(address, { address, ...position, type: cell.attrs.t, style, formula: !!formula, cachePresent: !!value, inlinePresent: !!inline, inline: inline && xlsxItemText(inline), value: value?.text, formulaRange: formula?.attrs.ref, formulaType: formula?.attrs.t });
       if (formula || value || inline) { rows = Math.max(rows, position.row); cols = Math.max(cols, position.col); bounded(rows, cols); }
     }
   }
@@ -106,7 +116,7 @@ export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, re
   for (const area of formulaRanges) {
     rows = Math.max(rows, area.end.row); cols = Math.max(cols, area.end.col); bounded(rows, cols);
     for (let row = area.start.row; row <= area.end.row; row++) for (let col = area.start.col; col <= area.end.col; col++) {
-      // No formula cell may disappear merely because the engine omitted its missing cache.
+      // Every cell in a formula range needs its own cached result.
       const address = cellAddress(row, col);
       if (visitedFormulaCells.has(address)) return invalid();
       visitedFormulaCells.add(address);
@@ -115,5 +125,14 @@ export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, re
       value.formula = true;
     }
   }
-  return { name: selected.name, path: selected.path, date1904: book.date1904, formatIds: book.formatIds, rows, cols, cells };
+  return { name: selected.name, path: selected.path, date1904: book.date1904, formatIds: book.formatIds, formatCodes: book.formatCodes, sharedStringsPath: book.sharedStringsPath, rows, cols, cells };
+}
+/** Resolves only the shared strings this sheet references. */
+export function readCominsXlsxSharedStrings(container: VerifiedXlsxContainer, sheet: XlsxSheetMetadata): ReadonlyMap<number, string> {
+  const wanted = new Set<number>();
+  for (const cell of sheet.cells.values()) if (cell.type === "s" && cell.cachePresent) wanted.add(Number(cell.value));
+  if (!wanted.size) return new Map();
+  const bytes = sheet.sharedStringsPath === undefined ? undefined : container.files.get(sheet.sharedStringsPath);
+  if (!bytes) throw new CominsXlsxError("INVALID_WORKBOOK", { sheetName: sheet.name });
+  return readXlsxSharedStrings(bytes, MAIN, wanted);
 }

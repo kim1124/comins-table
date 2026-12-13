@@ -1,6 +1,8 @@
 # Comins Table Documentation
 
-These guides target **0.2.4**. The [0.2.0 Core migration](user/26-migration-0.2.0.md) remains the entry-point and state-contract migration reference; see the [changelog](../CHANGELOG.md) for version history.
+These guides target **0.2.5**. The [0.2.0 Core migration](user/26-migration-0.2.0.md) remains the entry-point and state-contract migration reference; see the [changelog](../CHANGELOG.md) for version history.
+
+Version 0.2.5 removes the `xlsx` URL dependency, so the package installs with the default settings of npm 12.
 
 Version 0.2.4 adds initial SSR HTML and hydration ([English](user/01-quick-start.md) · [한국어](ko/01-quick-start.md)), an Excel theme ([English](user/04-styling.md) · [한국어](ko/04-styling.md)), and `releaseFocus()` ([English](user/03-core-state.md) · [한국어](ko/03-core-state.md)).
 
@@ -12,9 +14,9 @@ Version 0.2.1 added framework-neutral CSV import, Tree/Group export metadata, an
 
 Comins Table documentation is organized by feature and language. Every guide links a runnable local Playground route and the matching guide in the other language.
 
-## Version 0.2.4
+## Version 0.2.5
 
-The 0.2.4 guides cover CSV import, structured export, Tree slots, typed external TSV paste, atomic Fill Handle editing, Tree and cross-table drag, automatic heights, bounded Viewport loading, and separate Row/Cell selection.
+The 0.2.5 guides cover CSV import, structured export, Tree slots, typed external TSV paste, atomic Fill Handle editing, Tree and cross-table drag, automatic heights, bounded Viewport loading, and separate Row/Cell selection.
 
 | Topic | English | 한국어 |
 | --- | --- | --- |

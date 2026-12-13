@@ -1,4 +1,4 @@
-import { ZipReader, ZipWriter, Uint8ArrayReader, Uint8ArrayWriter } from "@zip.js/zip.js/index-native.js";
+import { ZipReader, Uint8ArrayReader } from "@zip.js/zip.js/index-native.js";
 import type { CominsXlsxImportLimits } from "../core/editing/xlsx-model";
 import { CominsXlsxError } from "./errors";
 import { validateXlsxXml } from "./xml";
@@ -38,10 +38,4 @@ export async function readBoundedXlsxContainer(input: Uint8Array | ArrayBuffer, 
     if (error instanceof CominsXlsxError) throw error;
     throw new CominsXlsxError("INVALID_WORKBOOK");
   } finally { await reader.close(); }
-}
-/** Engine only receives re-encoded, original-CRC-verified entries, never raw input ZIP. */
-export async function encodeVerifiedXlsxContainer(container: VerifiedXlsxContainer): Promise<Uint8Array> {
-  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false, dataDescriptor: false });
-  for (const [name, bytes] of container.files) await writer.add(name, new Uint8ArrayReader(bytes), { level: 0 });
-  return writer.close();
 }
