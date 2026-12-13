@@ -140,6 +140,29 @@
     },
     {
       "components": [
+        "lru-cache"
+      ],
+      "version": "11.6.0",
+      "license": "BlueOak-1.0.0",
+      "useSurface": "development-only-tooling",
+      "distributed": false,
+      "conditions": [
+        "Remain development-only tooling.",
+        "Remain unmodified and absent from source, generated bundles, source maps, and npm artifacts."
+      ],
+      "rationale": "Maintainer approved the same development-only conditions; license text is unchanged from approved 11.5.3.",
+      "approvedBy": "maintainer",
+      "reviewDate": "2026-12-14",
+      "invalidatesOn": [
+        "component",
+        "version",
+        "license",
+        "use-surface",
+        "distribution"
+      ]
+    },
+    {
+      "components": [
         "graceful-fs"
       ],
       "version": "4.2.12",

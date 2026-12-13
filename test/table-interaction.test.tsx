@@ -2045,7 +2045,7 @@ describe("comins-table keyboard interaction", () => {
       expect(viewport.scrollTop).toBe(3400);
       expect(
         element.querySelector<HTMLElement>(".comins-table__body-table")?.style.transform,
-      ).toBe("translate3d(0, 3312px, 0)");
+      ).toMatch(/^translate3d\(0(?:px)?, 3312px, 0(?:px)?\)$/);
       expect(element.querySelector("[data-testid='row-row-94']")).not.toBeNull();
     } finally {
       requestAnimationFrame.mockRestore();
@@ -2099,7 +2099,7 @@ describe("comins-table keyboard interaction", () => {
       expect(viewport.scrollTop).toBe(1776);
       expect(
         element.querySelector<HTMLElement>(".comins-table__body-table")?.style.transform,
-      ).toBe("translate3d(0, 1692px, 0)");
+      ).toMatch(/^translate3d\(0(?:px)?, 1692px, 0(?:px)?\)$/);
       expect(element.querySelector("[data-testid='row-row-49']")).not.toBeNull();
     } finally {
       requestAnimationFrame.mockRestore();
@@ -2153,7 +2153,7 @@ describe("comins-table keyboard interaction", () => {
       expect(viewport.scrollTop).toBe(12);
       expect(
         element.querySelector<HTMLElement>(".comins-table__body-table")?.style.transform,
-      ).toBe("translate3d(0, 0px, 0)");
+      ).toMatch(/^translate3d\(0(?:px)?, 0px, 0(?:px)?\)$/);
       expect(element.querySelector("[data-testid='row-row-51']")).not.toBeNull();
     } finally {
       requestAnimationFrame.mockRestore();
@@ -3734,7 +3734,7 @@ describe("comins-table keyboard interaction", () => {
           firstOwner.dataset.cominsRowDataIndex,
         );
         const transformMatch = table.style.transform.match(
-          /translate3d\(0, ([\d.-]+)px, 0\)/,
+          /translate3d\(0(?:px)?, ([\d.-]+)px, 0(?:px)?\)/,
         );
         const renderOffset = Number(transformMatch?.[1] ?? 0);
         const detailBeforeAnchor =
