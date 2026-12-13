@@ -20,7 +20,7 @@ A React data table backed by the framework-neutral TypeScript `comins-table/core
 
 ![Comins Table: clipboard and Fill Handle, Tree drag, automatic row heights, and Viewport loading](https://raw.githubusercontent.com/kim1124/comins-table/main/docs/assets/comins-table-overview.gif)
 
-The preview was recorded with 0.1.11. Feature-specific recordings and examples are available in the guides.
+The preview was recorded with 0.2.4. Feature-specific recordings and examples are available in the guides.
 
 ## Highlights
 
