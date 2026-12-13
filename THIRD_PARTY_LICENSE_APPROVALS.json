@@ -137,6 +137,29 @@
         "use-surface",
         "distribution"
       ]
+    },
+    {
+      "components": [
+        "graceful-fs"
+      ],
+      "version": "4.2.12",
+      "license": "BlueOak-1.0.0",
+      "useSurface": "development-only-tooling",
+      "distributed": false,
+      "conditions": [
+        "Remain development-only tooling.",
+        "Remain unmodified and absent from source, generated bundles, source maps, and npm artifacts."
+      ],
+      "rationale": "Transitive development dependency whose license changed from ISC to BlueOak-1.0.0 in 4.2.12; same development-only conditions as the approved BlueOak-1.0.0 lru-cache entries.",
+      "approvedBy": "maintainer",
+      "reviewDate": "2026-12-13",
+      "invalidatesOn": [
+        "component",
+        "version",
+        "license",
+        "use-surface",
+        "distribution"
+      ]
     }
   ]
 }
