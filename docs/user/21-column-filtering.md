@@ -119,7 +119,7 @@ Server-side filtering, custom Filter editor renderers, OR groups, multi-rule-per
 
 ## Value lists and custom UI — introduced in 0.2.2
 
-The 0.2.2 candidate adds `filter.mode: "values"`; the default remains `"condition"`. Keep `kind` for text/number/boolean/UTC date comparisons. Checked values use OR within one column and AND across columns. Every check immediately proposes the complete application-owned model through `onChangeModel`; update local state immediately and persist remotely separately. Without this callback, selection and Clear are readonly, while search remains available.
+Version 0.2.2 adds `filter.mode: "values"`; the default remains `"condition"`. Keep `kind` for text/number/boolean/UTC date comparisons. Checked values use OR within one column and AND across columns. Every check immediately proposes the complete application-owned model through `onChangeModel`; update local state immediately and persist remotely separately. Without this callback, selection and Clear are readonly, while search remains available.
 
 <!-- comins-doc-example: fragment -->
 ```tsx
@@ -163,4 +163,4 @@ Undefined render returns select built-in content; null/false/empty strings clear
 
 For framework-neutral consumers, `getCominsColumnFilterOptions`, `setCominsColumnFilterValues`, `normalizeCominsColumnFilterModel` and `getCominsFilteredRowIndexes` are exported from `comins-table/core`. Their inputs use neutral columns and source rows; root functions accept React columns. `CominsColumnFilterOptionsInput`, `CominsColumnFilterOptionsResult` and `CominsColumnFilterValuesAction` describe pure calculations and immutable proposals. Options return null for an unsupported target or an active condition rule; value selection actions preserve such models, while Clear removes the target rule. No React/DOM/render configuration enters Core.
 
-These APIs are not available in published 0.2.1. Existing filtering restrictions still apply: no Tree/Viewport/Infinite/Lazy/server filtering or ordinary row drag. The built-in panel displays up to 50 matching options per page. Search and Select all matching values cover every matching option across pages. Custom panels control how they display the options. Calculating options still uses the full input set, and the Playground includes 10,000-row fixtures to measure that cost.
+These APIs require 0.2.2 or later. Existing filtering restrictions still apply: no Tree/Viewport/Infinite/Lazy/server filtering or ordinary row drag. The built-in panel displays up to 50 matching options per page. Search and Select all matching values cover every matching option across pages. Custom panels control how they display the options. Calculating options still uses the full input set, and the Playground includes 10,000-row fixtures to measure that cost.
