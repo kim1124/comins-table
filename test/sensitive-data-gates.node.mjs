@@ -108,9 +108,13 @@ test('pins shared Gitleaks, hooks, scripts, and workflows', () => {
   assert.match(prePush, /check-public-identities\.mjs "\$base_sha" "\$local_sha"/);
   assert.match(prePush, /--log-opts="\$base_sha\.\.\$local_sha"/);
 
+  // Require every action to be pinned to a full commit SHA without fixing the
+  // SHA itself, so reviewed Dependabot updates can move the pin.
   for (const workflow of [verify, publish]) {
-    assert.match(workflow, /actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
-    assert.match(workflow, /actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1/);
+    const uses = [...workflow.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map((match) => match[1]);
+    assert.ok(uses.some((action) => action.startsWith('actions/checkout@')));
+    assert.ok(uses.some((action) => action.startsWith('actions/setup-node@')));
+    for (const action of uses) assert.match(action, /^[\w.-]+\/[\w.\/-]+@[0-9a-f]{40}$/, action);
     assert.match(workflow, /persist-credentials: false/);
   }
   assert.match(verify, /fetch-depth: 0/);
@@ -122,7 +126,7 @@ test('pins shared Gitleaks, hooks, scripts, and workflows', () => {
   assert.match(verify, /npm run verify\n/);
   assert.match(verify, /npm run verify:e2e/);
   assert.doesNotMatch(verify, /npm run verify:full/);
-  assert.match(verify, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
+  assert.match(verify, /actions\/upload-artifact@[0-9a-f]{40}/);
   assert.match(verify, /needs: \[changes, security, fast, gif_metadata, browser\]/);
   assert.match(verify, /required-verification: failed/);
   assert.match(publish, /verify-package-artifact\.mjs/);

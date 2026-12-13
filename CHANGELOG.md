@@ -1,5 +1,7 @@
 # Comins Table
 
+Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
+
 ## 0.2.4 - 2026-12-13
 
 ### Added
