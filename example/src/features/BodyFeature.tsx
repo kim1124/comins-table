@@ -319,6 +319,7 @@ export function BodyFeature() {
         id="body"
         title={text(defineLocalizedText("대용량 데이터 표시", "Large dataset rendering"))}
       >
+        <span data-testid="virtualization-logical-row-count" data-row-count={rows.length} hidden />
         <CominsTable
           rowProps={{ draggable: true }}
           className="example-table body-virtualization-table"
@@ -392,19 +393,21 @@ export function BodyFeature() {
         <p className="body-virtualization-table__event" data-testid="component-large-event">
           {componentEvent ?? text(defineLocalizedText("컴포넌트 대용량 이벤트 대기", "Waiting for a large Component event"))}
         </p>
-        <CominsTable
-          rowProps={{ draggable: true }}
-          className="example-table body-virtualization-table component-large-virtualization-table"
-          columns={componentColumns}
-          data={rows}
-          onChangeData={setRows}
-          data-testid="data-table-viewport-component-large"
-          getRowId={(row) => Number(row.id)}
-          pagination={{ pageIndex: 0, pageSize: rows.length }}
-          rowHeight={112}
-          theme={{ density: "compact" }}
-          virtualized
-        />
+        <form onSubmit={(event) => event.preventDefault()}>
+          <CominsTable
+            rowProps={{ draggable: true }}
+            className="example-table body-virtualization-table component-large-virtualization-table"
+            columns={componentColumns}
+            data={rows}
+            onChangeData={setRows}
+            data-testid="data-table-viewport-component-large"
+            getRowId={(row) => Number(row.id)}
+            pagination={{ pageIndex: 0, pageSize: rows.length }}
+            rowHeight={112}
+            theme={{ density: "compact" }}
+            virtualized
+          />
+        </form>
       </FeatureSampleSection>
     </section>
   );

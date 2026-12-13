@@ -4,7 +4,7 @@
 
 0.2.2부터 렌더링의 표준 경로는 `.render`입니다. 기존 속성은 0.x에서 유지하며 1.0.0 제거 대상으로 안내합니다. [전환 규칙](27-migration-0.2.2.md)을 참고하십시오.
 
-Cell 값은 `field`로 읽고, `cell.format`, `cell.components`, `cell.render`로 ReactNode를 렌더링할 수 있다. Nested path도 지원한다.
+Cell 값은 `field`로 읽고, `cell.format`, `cell.components`, `cell.render`로 ReactNode를 렌더링할 수 있다. Nested path도 지원한다. 기본 텍스트 Cell의 DOM 구조는 [Styling](04-styling.md#기본-cell의-dom-구조)을 참고한다.
 
 <!-- comins-doc-example: fragment -->
 ```tsx

@@ -68,6 +68,18 @@ function createVirtualGroupingRows(count: number): VirtualGroupingRow[] {
 const virtualGroupingAggregations = { amount: "sum", id: "count" } as const;
 const virtualGroups: ExampleGroup[] = [{ id: "all", label: "All rows" }];
 
+function getVirtualExampleRowGroupId() {
+  return "all";
+}
+
+function getRowRegion(row: RowGroupingExampleRow) {
+  return row.region;
+}
+
+function getRowTeam(row: RowGroupingExampleRow) {
+  return row.team;
+}
+
 function getExampleGroupId(group: ExampleGroup) {
   return group.id;
 }
@@ -205,7 +217,7 @@ export function RowGroupingFeature() {
             expandedGroupIds: singleExpandedGroupIds,
             getGroupId: getExampleGroupId,
             label: { render: getExampleGroupLabel },
-            getRowGroupId: (row) => row.region,
+            getRowGroupId: getRowRegion,
             groupDraggable: movementAllowed,
             groups: regionGroups,
             onChangeExpandedGroupIds: setSingleExpandedGroupIds,
@@ -263,7 +275,7 @@ export function RowGroupingFeature() {
                 "--comins-table-group-row-color": "#0f172a",
               } as CSSProperties,
             }),
-            getRowGroupId: (row) => row.team,
+            getRowGroupId: getRowTeam,
             groups: teamGroups,
             onChangeExpandedGroupIds: setCustomExpandedGroupIds,
             content: { render: ({ aggregateValues, group, groupIndex, rowCount }) => (
@@ -311,7 +323,7 @@ export function RowGroupingFeature() {
             expandedGroupIds: virtualExpandedGroupIds,
             getGroupId: getExampleGroupId,
             label: { render: getExampleGroupLabel },
-            getRowGroupId: () => "all",
+            getRowGroupId: getVirtualExampleRowGroupId,
             groups: virtualGroups,
             onChangeExpandedGroupIds: setVirtualExpandedGroupIds,
           }}

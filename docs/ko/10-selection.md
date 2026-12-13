@@ -28,7 +28,7 @@ Core helper는 `selectRow`, `selectRows`, `selectCell`, `selectCellRange`, `getC
 
 `cellSelection={false}`를 사용하면 cell/range selection state와 스타일을 적용하지 않는다. Row selection과 일반 cell event callback은 별개로 유지된다.
 
-일반 클릭은 선택 Row와 Cell을 교체한다. Ctrl/Cmd+클릭은 Row와 해당 Cell을 함께 추가/해제하며, Shift+클릭은 마지막 anchor부터 visible Row range와 직사각형 Cell range를 선택한다. `cellSelection`을 활성화한 상태에서 Cell 사이를 drag해도 직사각형 Cell range가 생성된다.
+일반 클릭은 선택 Row와 Cell을 교체한다. Ctrl/Cmd+클릭은 Row와 해당 Cell을 함께 추가/해제하며, Shift+클릭은 마지막 anchor부터 visible Row range와 직사각형 Cell range를 선택한다. `cellSelection`을 활성화한 상태에서 Cell 사이를 drag해도 직사각형 Cell range가 생성된다. 시작 행이나 열이 선택 가능한 목록에서 빠지거나 표 연결이 끊기면 드래그가 종료된다. Viewport 드래그는 데이터가 로드된 연속 행에서만 범위를 늘릴 수 있다.
 
 `CominsSelectionState.cell`은 active focus와 단일 Cell Clipboard 주소를 유지한다. `CominsSelectionState.cells`는 Ctrl/Cmd 비연속 Cell 집합이며 application이 만든 legacy state와의 호환성을 위해 optional이다. `range`는 별도 상태이고 range 선택 시 비연속 집합을 clear한다. `clipboard` 활성화 시 비연속 Cell 집합도 미선택 위치가 비어 있는 Clipboard matrix로 복사할 수 있다.
 

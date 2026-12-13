@@ -25,7 +25,7 @@ function fixture() {
     controller = useCominsCellFill({ enabled, state: selected, rowIds: state.rowIds, columnIds, root: tableRoot, viewport,
       addressAtPoint: () => null, canUseRange: () => true,
       onFill: (source, target) => { commits.push([source, target]); return true; },
-      registerGesture: () => {}, releaseGesture: () => {}, scrollHorizontal: () => {},
+      registerGesture: () => true, releaseGesture: () => {}, scrollHorizontal: () => {},
     });
     return <>{controller.handle}{controller.menu}</>;
   }

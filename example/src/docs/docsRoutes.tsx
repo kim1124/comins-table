@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { getDataTableOptionGuide } from "./dataTableOptionGuide";
+import { getImplementedDataTableOptionGuide } from "./dataTableOptionGuide";
 import {
   apiSamples,
   bodySamples,
@@ -34,7 +34,7 @@ import type { DocsCodeSample, DocsPage } from "./types";
 import { findFeature } from "../features/featureRegistry";
 import type { FeatureId } from "../features/types";
 import type { PlaygroundLocale } from "../i18n/types";
-import { defineLocalizedText, usePlaygroundLocale } from "../i18n/playground-locale";
+import { usePlaygroundLocale } from "../i18n/playground-locale";
 
 function paragraphs(lines: string[]) {
   return (
@@ -79,41 +79,26 @@ function featurePage({
   };
 }
 
-function ImplementedApiReference() {
-  const { locale, text } = usePlaygroundLocale();
-  const guide = getDataTableOptionGuide(locale);
-  const implementedUsageItems = guide
-    .find((group) => group.title === "Roadmap" || group.title === "로드맵")
-    ?.items.filter((item) => item.name === "data + onChangeData" || item.name === "CSR");
-  const implementedGroups = [
-    ...guide.filter((group) => group.title !== "Roadmap" && group.title !== "로드맵"),
-    ...(implementedUsageItems?.length
-      ? [
-          {
-            items: implementedUsageItems,
-            title: text(defineLocalizedText("사용 계약", "Usage Contract")),
-          },
-        ]
-      : []),
-  ];
+function escapeReferenceText(text: string): string {
+  return text.replace(/[&<>"']/gu, character => {
+    switch (character) {
+      case "&": return "&amp;";
+      case "<": return "&lt;";
+      case ">": return "&gt;";
+      case '"': return "&quot;";
+      default: return "&#x27;";
+    }
+  });
+}
 
-  return (
-    <div className="docs-reference-list">
-      {implementedGroups.map((group) => (
-        <section key={group.title} className="docs-reference-list__group">
-          <h2>{group.title}</h2>
-          <dl>
-            {group.items.map((item) => (
-              <div key={item.name} className="docs-reference-list__item">
-                <dt>{item.name}</dt>
-                <dd>{item.description}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
-    </div>
-  );
+function ImplementedApiReference() {
+  const { locale } = usePlaygroundLocale();
+  const groups = getImplementedDataTableOptionGuide(locale);
+  // This document block contains text only; escape each value before joining static markup.
+  const html = groups.map(group => `<section class="docs-reference-list__group"><h2>${escapeReferenceText(group.title)}</h2><dl>${
+    group.items.map(item => `<div class="docs-reference-list__item"><dt>${escapeReferenceText(item.name)}</dt><dd>${escapeReferenceText(item.description)}</dd></div>`).join("")
+  }</dl></section>`).join("");
+  return <div className="docs-reference-list" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 const englishDocsPages: DocsPage[] = [
@@ -158,7 +143,7 @@ const englishDocsPages: DocsPage[] = [
     featureId: "theme",
     label: "Theme",
     path: "/examples/theme",
-    summary: "Review Basic, Dark, Skyblue, Mint, Gray, and Orange themes plus the CSS override contract.",
+    summary: "Review Basic, Dark, Skyblue, Mint, Gray, Orange, and Excel themes plus the CSS override contract.",
     title: "Theme",
   }),
   featurePage({
@@ -355,6 +340,7 @@ const englishDocsPages: DocsPage[] = [
     body: paragraphs([
       "`CominsTableRef<TData>` exposes imperative controls for selection, sort, layout, row movement, and Tree Grid expansion.",
       "`setSelectedRow`, `setSelectedRows`, and `setMoveTargetRow` use the visible index after current sorting and pagination are applied.",
+      "Call `releaseFocus()` before navigation or conditional removal while the Table is still mounted. After unmount, retained ref methods do nothing or return empty results.",
       "Use the Tree Grid route for live `expand(nodeIds?)` and `fold(nodeIds?)` controls. Flat tables treat both hierarchy methods as no-ops.",
       "Data changes stay in the controlled `data` and `onChangeData` flow instead of being owned by the ref.",
     ]),
@@ -445,6 +431,7 @@ const koreanDocsCopy: Record<string, KoreanDocsCopy> = {
     body: [
       "`CominsTableRef<TData>`는 선택, 정렬, layout, Row 이동과 Tree Grid 펼침을 위한 명령형 제어를 제공합니다.",
       "`setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`는 현재 정렬과 pagination이 적용된 visible index를 사용합니다.",
+      "화면을 이동하거나 Table을 조건부로 제거하기 전, Mount된 상태에서 `releaseFocus()`를 호출합니다. Unmount 후 보관한 Ref 메서드는 아무 동작도 하지 않거나 빈 결과를 반환합니다.",
       "Tree Grid route에서 `expand(nodeIds?)`와 `fold(nodeIds?)`를 확인할 수 있으며 Flat Table에서는 no-op입니다.",
       "Data 변경은 ref가 아니라 controlled `data`와 `onChangeData` 흐름으로 유지합니다.",
     ],
@@ -563,7 +550,7 @@ const koreanDocsCopy: Record<string, KoreanDocsCopy> = {
       "Row Grouping은 application-owned flat Row에서 synthetic business data 없이 client-side hierarchy를 만듭니다.",
       "Application은 `expandedGroupIds`를 소유하고 `onChangeExpandedGroupIds` 결과를 같은 controlled state에 반영합니다. Callback이 없으면 disclosure는 disabled read-only입니다.",
       "Grouping Column sort rule은 sibling Group을 정렬하고 나머지 rule은 leaf를 정렬합니다. count, sum, avg, min, max는 모든 descendant leaf를 집계합니다.",
-      "Group Row는 selection, Clipboard, Row Detail, 일반 Row/Cell callback, renderer와 drag 대상이 아닙니다. Pagination, Infinite/Lazy Loading, Tree Grid와 draggable Row는 Row Grouping과 결합할 수 없습니다.",
+      "Group Row는 selection과 Clipboard의 대상에서 제외됩니다. Group Drag로 그룹 순서를 바꾸고 Row Drag로 그룹 내 순서 또는 행의 소속 그룹을 바꿀 수 있습니다. Pagination, Infinite/Lazy Loading, Tree Grid는 Row Grouping과 결합할 수 없습니다.",
     ],
     category: "Row / Context",
     label: "Row Grouping",
@@ -638,7 +625,7 @@ const koreanDocsCopy: Record<string, KoreanDocsCopy> = {
     ],
     category: "스타일",
     label: "테마",
-    summary: "Basic, Dark, Skyblue, Mint, Gray, Orange Theme와 CSS override를 확인합니다.",
+    summary: "Basic, Dark, Skyblue, Mint, Gray, Orange, Excel Theme와 CSS override를 확인합니다.",
     title: "테마",
   },
   "/examples/tree-grid": {

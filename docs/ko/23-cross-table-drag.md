@@ -88,6 +88,8 @@ Pure `transferCominsRowBetweenTables()`와 `transferCominsGroupBetweenTables()` 
 
 하나의 Coordinator scope에서 `tableId`가 중복 등록되면 fail closed합니다. Stale/unmounted source 또는 target, 사라진 target identity, 변경된 business ID, 호환되지 않는 flat/grouped shape 또는 callback 거부는 `onTransfer`를 호출하지 않습니다.
 
+전송은 출발지와 대상 Table에서 가장 최근에 커밋된 행과 정책을 사용합니다. React 렌더가 대기 중이면 커밋까지 이전 전송 정책을 사용합니다. Table이 언마운트되면 전송 스냅샷을 비웁니다.
+
 Pointer가 다른 valid target Body의 위·아래 edge 안에 있으면 해당 target만 세로 auto-scroll하고 매 frame Drop target을 다시 확인합니다. 기존 same-Table Drag 동작은 변경하지 않습니다. `pointercancel`, `Escape`, window blur와 unmount는 listener, marker와 pending animation frame을 정리합니다.
 
 Tree Grid, Column Filtering, Infinite Scroll 및 Lazy Load와 Cross-Table Transfer를 결합할 수 없습니다. Tree transfer는 별도 기능으로 유지합니다.

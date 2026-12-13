@@ -1,25 +1,29 @@
+import { useCominsLayoutEffect } from "./react/layout-effect";
+import { useCominsRowDetailToggleOwner } from "./row-detail";
+import { getCellRangeMembership } from "./core/selection/state";
 import { createCrossTableAutoScroll, isCominsNativeEditor as isNativeEditor } from "./browser/pointer";
 import { createMeasurementObserver, hasCominsResizeObserver, measureCominsElement, observeCominsViewport, observeCominsFontChanges, getCominsElementRect } from "./browser/measurements";
 import { setCominsScrollTop, setCominsScrollLeft, scrollCominsRowIntoView, focusCominsElement, createCominsDetailFocusRestorer } from "./browser/scroll";
 import { writeCominsClipboardText, readCominsClipboardEvent, writeCominsClipboardEvent } from "./browser/clipboard";
 import { getCrossTableTransferHit as getBrowserTransferHit } from "./browser/table-transfer";
+import { settleRequestCompletion } from "./browser/viewport-requests";
 import {
   getEffectiveColumnMinWidth,
   getEffectiveColumnMaxWidth,
-  clampColumnWidth,
   setColumnWidthInsideParentGroup,
 } from "./column-layout";
 import { setCominsNestedInputValue } from "./row-value";
 import {
   getNextSortModel,
-  getSortRule,
-  getSortIndicatorState,
-  getAriaSortState,
+  type getSortRule,
   reconcileColumnOrderHistory,
 } from "./table-state";
 import { reconcileReactState, notifyReactInputChanges, notifyReactStateChanges } from "./react/state";
 import { CominsCellTooltip, useCominsCellTooltip } from "./react/cell-tooltip";
-import { getSortedReactTree, projectReactRows, projectCoreViewportWindow, getCorePageProjection } from "./react/rows";
+import { createCominsRowFontChangeHandler } from "./react/row-font";
+import { renderCominsHeaderRows, renderCominsColumnSizing } from "./react/header-renderer";
+import { deferredDefaultCellValue, renderCominsBodyRows, type CominsBodyRenderOutput, type CominsTreeToggleOwner } from "./react/body-renderer";
+import { getSortedReactTree, projectCoreViewportWindow, getCorePageProjection } from "./react/rows";
 import type { CominsEventRow } from "./model";
 export type { CominsEventRow } from "./model";
 import type React from "react";
@@ -30,7 +34,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
-  useLayoutEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -50,6 +54,8 @@ import {
   getCominsHeaderRows,
   getCominsSortedRowIndexes,
   getCominsVisibleColumns,
+  getReactColumnLayoutProjection,
+  initializeCominsTableAndLayout,
   isCominsCellInSelectedRange,
   isCominsCellSelected,
   moveCominsColumn,
@@ -78,6 +84,7 @@ import {
   getCominsPinnedBlockResizeMaxWidth,
   getCominsColumnPinningSpanFragments,
   resolveCominsColumnPinning,
+  type CominsResolvedColumnPinning,
 } from "./column-pinning";
 import { renderCominsBuiltInComponent, type CominsBuiltInComponentInteraction } from "./component-renderer";
 import {
@@ -104,16 +111,17 @@ import {
   emitCominsTableTransferRejected,
   getRegisteredTransferSnapshot as getReactTransferSnapshot,
   isCominsTableTransferCoordinator,
-  useCominsTableTransferRegistration,
+  CominsTableTransferRegistrationEffects,
   transferCominsGroupBetweenTables,
   transferCominsRowBetweenTables,
+  watchCominsTableTransfer,
 } from "./table-transfer";
 import { CominsPointerTooltip } from "./tooltip";
 import { createCominsViewportData, reduceCominsViewportData, normalizeCominsViewportInteger, type CominsViewportData, type CominsViewportRequest } from "./viewport-data";
 import { CominsViewportHeightIndex } from "./viewport-layout";
 import { useCominsViewportRequests } from "./react/viewport";
 import type { CominsViewportDatasource } from "./use-viewport";
-import { normalizeCominsRowHeight, resolveCominsRowHeight, type CominsRowHeight, type CominsRowHeightParams, type CominsRowMeasurement } from "./row-height";
+import { normalizeCominsRowHeight, reconcileCominsRowMeasurements, resolveCominsRowHeight, type CominsRowHeight, type CominsRowHeightParams, type CominsRowMeasurement } from "./row-height";
 import { useCominsTreeDrag, type CominsBeforeTreeRowDragPayload, type CominsTreeRowDragPayload, type CominsAfterTreeRowDragPayload } from "./tree-drag";
 import { resolveCominsSummaryValues } from "./summary";
 import {
@@ -126,6 +134,7 @@ import {
   CominsHeightIndex,
   captureCominsScrollAnchor,
   createCominsDataVirtualSlot,
+  getCominsDataSlotKey,
   getCominsMixedVirtualRange,
   getCominsPhysicalScrollTop,
   getCominsScrollScale,
@@ -294,7 +303,21 @@ export { importCominsRowsFromCsv } from "./core/editing/import";
 export type { CominsCsvImportOptions, CominsCsvImportRow } from "./model";
 export { getCominsSummaryValues } from "./summary";
 export type { CominsSummaryBuiltin, CominsSummaryAggregator, CominsSummaryFormatPayload, CominsSummaryRenderPayload, CominsSummaryColumnConfig, CominsSummaryColumn, CominsTableSummaryConfig } from "./summary";
-export * from "./tree";
+export {
+  flattenCominsTree,
+  getCominsTreeLeafItems,
+  moveCominsTreeNode,
+  sortCominsTreeSiblings,
+  toggleCominsTreeNode,
+  updateCominsTreeItem,
+  type CominsTreeDropContext,
+  type CominsTreeDropPosition,
+  type CominsTreeExpansionOptions,
+  type CominsTreeMoveDestination,
+  type CominsTreeNode,
+  type CominsTreeRowDragConfig,
+  type CominsVisibleTreeRow,
+} from "./tree";
 export { createCominsViewportData, reduceCominsViewportData } from "./viewport-data";
 export type { CominsViewportData, CominsViewportDataOptions, CominsViewportDataEvent, CominsViewportBlock, CominsViewportRange, CominsViewportRequest, CominsViewportRequestState, CominsViewportRevision, CominsViewportPatch } from "./viewport-data";
 export { useCominsViewport } from "./use-viewport";
@@ -361,10 +384,12 @@ import type {
 import type {
   CominsTableTransferConfig,
   CominsTableTransferConflict,
+  CominsTableTransferCoordinator,
   CominsTableTransferEndpoint,
   CominsTableTransferIntent,
   CominsTableTransferRejection,
   CominsTableTransferRegistrationSnapshot,
+  CominsTableTransferResult,
 } from "./table-transfer";
 
 import type {
@@ -404,6 +429,7 @@ type CominsColumnPointerInteraction = {
   cleanup: () => void;
   id: string;
   kind: "column" | "group";
+  pointerId: number;
   pointerType: string;
   startX: number;
   startY: number;
@@ -433,6 +459,7 @@ type CominsColumnPointerOptions = {
 type CominsSuppressedSortClick = {
   cleanup: () => void;
   columnId: string;
+  pendingPointerId?: number;
   timer: number | null;
 };
 type CominsRowMoveState = {
@@ -453,17 +480,20 @@ type CominsTransferTableHit<TData, TGroup> = {
   root: HTMLElement;
   snapshot: CominsTableTransferRegistrationSnapshot<TData, TGroup>;
 };
-type CominsCrossTableRowTarget<TData, TGroup> = CominsTransferTableHit<TData, TGroup> & {
+type CominsCrossTableDropTarget = {
   marker: HTMLElement;
-  targetGroupId?: CominsRowId;
-  targetRowId?: CominsRowId;
+  tableId: string;
+  instanceId: string;
+  viewport: HTMLElement | null;
   valid: boolean;
 };
-type CominsCrossTableGroupTarget<TData, TGroup> = CominsTransferTableHit<TData, TGroup> & {
-  marker: HTMLElement;
+type CominsCrossTableRowTarget = CominsCrossTableDropTarget & {
+  targetGroupId?: CominsRowId;
+  targetRowId?: CominsRowId;
+};
+type CominsCrossTableGroupTarget = CominsCrossTableDropTarget & {
   position: "after" | "append" | "before";
   targetGroupId?: CominsRowId;
-  valid: boolean;
 };
 type CominsTransferRejectionFeedbackState = {
   content: React.ReactNode;
@@ -613,6 +643,8 @@ export type CominsRowDetailProps<TData> = {
 };
 
 export type CominsTableRef<TData = unknown> = {
+  /** Explicitly blur the focused element inside this table before consumer-driven removal. */
+  releaseFocus: () => boolean;
   copySelection: (target?: CominsCopyTarget) => Promise<string | null>;
   fillSelection: (direction: "down" | "right") => boolean;
   getSelectedRows: () => TData[];
@@ -633,6 +665,40 @@ export type CominsTableRef<TData = unknown> = {
   setSortModel: (sortModel: CominsSortModel) => void;
   setSortState: (sort: CominsSortState | null) => void;
 };
+
+type CominsHandleOwner<TData> = {
+  current: WeakMap<object, CominsTableRef<TData>> | null;
+};
+
+function exposeCominsHandle<TData>(owner: CominsHandleOwner<TData>, implementation: CominsTableRef<TData>): CominsTableRef<TData> {
+  // Copied methods capture only the owner and token. Unmount drops all implementations.
+  const token = {};
+  owner.current ??= new WeakMap();
+  owner.current.set(token, implementation);
+  const get = () => owner.current?.get(token);
+  return {
+    releaseFocus: () => get()?.releaseFocus() ?? false,
+    copySelection: (target) => get()?.copySelection(target) ?? Promise.resolve(null),
+    fillSelection: (direction) => get()?.fillSelection(direction) ?? false,
+    getSelectedRows: () => get()?.getSelectedRows() ?? [],
+    getSelectedCells: () => get()?.getSelectedCells() ?? [],
+    getSelection: () => get()?.getSelection() ?? { cell: null, range: null, rowIds: [] },
+    clearSort: () => get()?.clearSort(),
+    expand: (ids) => get()?.expand(ids),
+    expandGroups: (ids) => get()?.expandGroups(ids),
+    fold: (ids) => get()?.fold(ids),
+    foldGroups: (ids) => get()?.foldGroups(ids),
+    getColumnLayout: () => get()?.getColumnLayout() ?? { columns: {}, order: [] },
+    getSortModel: () => get()?.getSortModel() ?? [],
+    getSortState: () => get()?.getSortState() ?? null,
+    setColumnLayout: (layout) => get()?.setColumnLayout(layout),
+    setMoveTargetRow: (target, source) => get()?.setMoveTargetRow(target, source),
+    setSelectedRow: (index) => get()?.setSelectedRow(index),
+    setSelectedRows: (indexes) => get()?.setSelectedRows(indexes),
+    setSortModel: (sort) => get()?.setSortModel(sort),
+    setSortState: (sort) => get()?.setSortState(sort),
+  };
+}
 
 export type CominsLazyLoadReason = "initial" | "scroll" | "refresh";
 
@@ -984,8 +1050,8 @@ type CominsTreeRenderContext<TData> = {
   entriesByRowId: Map<CominsRowId, CominsVisibleTreeRow<TData>>;
   onExpand: (nodeIds?: readonly CominsRowId[]) => void;
   onFold: (nodeIds?: readonly CominsRowId[]) => void;
-  onToggle: (rowId: CominsRowId) => void;
-  summaryRows: readonly TData[];
+  toggleOwner: CominsTreeToggleOwner;
+  summaryRows: readonly TData[] | undefined;
   treeColumnId: string | null;
   slots?: CominsTreeSlots<TData>;
 };
@@ -1301,8 +1367,6 @@ function getRenderableCellStyle<TData>(
   return typeof style === "function" ? style(payload) : style;
 }
 
-const deferredDefaultCellValue = Symbol("deferredDefaultCellValue");
-
 function formatRenderableCellValue<TData>(
   column: CominsTableRuntimeColumn<TData>,
   payload: CominsCellComponentPayload<TData>,
@@ -1315,12 +1379,12 @@ function formatRenderableCellValue<TData>(
 }
 
 function createHeaderComponentPayload<TData>(
-  state: CominsTableState<TData>,
+  state: Pick<CominsTableState<TData>, "columns" | "columnState" | "columnGroupState" | "sortModel">,
   column: CominsTableRuntimeColumn<TData>,
   columnIndex: number,
+  sortRule: ReturnType<typeof getSortRule>,
 ): CominsHeaderComponentPayload<TData> {
   const columnState = state.columnState[column.id];
-  const sortRule = getSortRule(state.sortModel, column.id);
 
   return {
     column: createComponentColumnPayload(column, columnIndex),
@@ -1374,20 +1438,30 @@ function renderCominsComponentSlots<TData>(
     return [];
   }
 
-  return getRenderableCominsComponents(components, payload)
+  const placedComponents = getRenderableCominsComponents(components, payload)
     .map((component, index) => ({ component, index }))
-    .filter(({ component }) => (component.direction ?? "left") === direction)
-    .map(({ component, index }) => (
+    .filter(({ component }) => (component.direction ?? "left") === direction);
+  const slots: React.ReactNode[] = [];
+  for (const { component, index } of placedComponents) {
+    const stateful = component.type === "checkbox" || component.type === "toggle" ||
+      component.type === "input" || component.type === "virtual-list";
+    const slotId = component.id ?? `${component.type}-${index}`;
+    const key = stateful && isCominsCellComponentPayload(payload)
+      ? JSON.stringify([slotId, payload.row.id])
+      : slotId;
+    slots.push(
       <span
         className="comins-table__component-slot"
         data-comins-component-align={component.align ?? "center"}
         data-comins-component-direction={direction}
-        data-comins-component-id={component.id ?? `${component.type}-${index}`}
-        key={component.id ?? `${component.type}-${index}`}
+        data-comins-component-id={slotId}
+        key={key}
       >
         {renderCominsBuiltInComponent(component as never, payload as never, interaction)}
-      </span>
-    ));
+      </span>,
+    );
+  }
+  return slots;
 }
 
 // 종료된 disclosure ref가 slot과 렌더 컨텍스트를 함께 보유하지 않게 한다.
@@ -1411,23 +1485,35 @@ function blurCominsColumnPlaceholderFocus(event: React.FocusEvent<HTMLElement>) 
   }
 }
 
-const cominsColumnPlaceholderNativeBoundaries = new WeakSet<HTMLElement>();
+const EMPTY_COMINS_COLUMN_PINNING: CominsResolvedColumnPinning = {
+  columns: new Map(),
+  orderedColumnIds: [],
+};
 
-function bindCominsColumnPlaceholderNativeBoundary(element: HTMLElement | null) {
-  if (!element || cominsColumnPlaceholderNativeBoundaries.has(element)) {
+const COMINS_COLUMN_PLACEHOLDER_NATIVE_BOUNDARY = Symbol("comins-column-placeholder-native-boundary");
+
+type ColumnPlaceholderBoundary = HTMLTableSectionElement & { [COMINS_COLUMN_PLACEHOLDER_NATIVE_BOUNDARY]?: true };
+
+function blockNativeColumnPlaceholderInput(event: Event) {
+  const target = event.target as Node | null;
+  const element = target?.nodeType === 1 ? target as Element : target?.parentElement;
+  const placeholder = element?.closest('[data-comins-header-body][inert][aria-hidden="true"]');
+  const header = event.currentTarget as HTMLTableSectionElement;
+
+  if (placeholder && header.contains(placeholder)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
+function bindCominsColumnPlaceholderNativeBoundary(header: ColumnPlaceholderBoundary | null) {
+  if (!header || header[COMINS_COLUMN_PLACEHOLDER_NATIVE_BOUNDARY]) {
     return;
   }
 
-  const blockActiveInput = (event: Event) => {
-    if (element.hasAttribute("inert") && element.getAttribute("aria-hidden") === "true") {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  };
-
-  element.addEventListener("change", blockActiveInput, true);
-  element.addEventListener("input", blockActiveInput, true);
-  cominsColumnPlaceholderNativeBoundaries.add(element);
+  header.addEventListener("change", blockNativeColumnPlaceholderInput, true);
+  header.addEventListener("input", blockNativeColumnPlaceholderInput, true);
+  Object.defineProperty(header, COMINS_COLUMN_PLACEHOLDER_NATIVE_BOUNDARY, { value: true });
 }
 
 const COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS = {
@@ -1623,23 +1709,65 @@ type TableLifecycleRef<T> = { current: T };
 
 type TablePointerGestureCleanup = (unmounting?: boolean) => void;
 
+type HorizontalViewportMeasurement = {
+  scrollWidth: number;
+  outerWidth: number;
+  viewportWidth: number;
+};
+
+type ViewportGeometryState = HorizontalViewportMeasurement & {
+  height: number;
+  width: number | undefined;
+};
+
+const INITIAL_VIEWPORT_GEOMETRY: ViewportGeometryState = {
+  height: 0,
+  width: undefined,
+  scrollWidth: 0,
+  outerWidth: 0,
+  viewportWidth: 0,
+};
+
+type MeasuredViewportGeometry = ViewportGeometryState & { width: number };
+type MeasuredViewportEnd = {
+  geometry: MeasuredViewportGeometry;
+  clientHeight: number;
+  scrollHeight: number;
+};
+type NativeViewportFit = { columnWidthTotal: number; renderedRowsHeight: number };
+
+function viewportFitsNativeLayout(
+  element: HTMLElement,
+  header: HTMLElement | null,
+  fit: NativeViewportFit | null,
+  measurement: MeasuredViewportGeometry,
+): boolean {
+  if (!fit || measurement.width <= 0 || measurement.height <= 0 ||
+      measurement.width < fit.columnWidthTotal || measurement.height > fit.renderedRowsHeight ||
+      measurement.viewportWidth !== measurement.outerWidth ||
+      measurement.scrollWidth !== measurement.viewportWidth ||
+      measurement.width !== measurement.viewportWidth) return false;
+  return element.firstElementChild?.getBoundingClientRect().width === measurement.width &&
+    (!header || (header.getBoundingClientRect().width === measurement.width &&
+      header.firstElementChild?.getBoundingClientRect().width === measurement.width));
+}
+
 type ViewportMeasurementResources = {
   containerRef: TableLifecycleRef<HTMLElement | null>;
-  setContainerHeight: React.Dispatch<React.SetStateAction<number>>;
-  setContainerWidth: React.Dispatch<React.SetStateAction<number>>;
-  setHorizontalScrollContentWidth: React.Dispatch<React.SetStateAction<number>>;
-  setHorizontalViewportOuterWidth: React.Dispatch<React.SetStateAction<number>>;
-  setHorizontalViewportWidth: React.Dispatch<React.SetStateAction<number>>;
+  observedHorizontalGeometry: TableLifecycleRef<HorizontalViewportMeasurement | null>;
+  setViewportGeometry: React.Dispatch<React.SetStateAction<ViewportGeometryState>>;
+  viewportFit: TableLifecycleRef<NativeViewportFit | null>;
+  measurements: TableLifecycleRef<MeasuredViewportGeometry | null | undefined>;
+  measuredEnd: TableLifecycleRef<MeasuredViewportEnd | null>;
+  headerRef: TableLifecycleRef<HTMLDivElement | null>;
 };
 
 type TableUnmountResources = {
-  activePointerGestureCleanupRef: TableLifecycleRef<TablePointerGestureCleanup | null>;
   detailFocusRestorer: ReturnType<typeof createCominsDetailFocusRestorer>;
   externalDropMarkerRef: TableLifecycleRef<HTMLElement | null>;
   transferRejectionTimerRef: TableLifecycleRef<number | null>;
   transferRejectionTargetRef: TableLifecycleRef<HTMLElement | null>;
-  pendingTransferFocusFrameRef: TableLifecycleRef<number | null>;
-  scrollFrameRef: TableLifecycleRef<number | null>;
+  pendingTransferFocusRef: TableLifecycleRef<CominsTransferFocusRequest | null>;
   scrollCommitTimeoutRef: TableLifecycleRef<number | null>;
 };
 
@@ -1648,6 +1776,7 @@ type DetailObserverResources<TData> = {
   detailElementsRef: TableLifecycleRef<Map<Element, CominsObservedDetail>>;
   fallbackMeasuredDetailElementsRef: TableLifecycleRef<Set<Element>>;
   committedDetailObserverSnapshotRef: TableLifecycleRef<CominsCommittedDetailObserverSnapshot<TData> | null>;
+  committedDetailRegistrationRef: TableLifecycleRef<object | null>;
 };
 
 type ColumnInteractionResources = {
@@ -1670,22 +1799,209 @@ function createViewportMeasurementEffect(resources: ViewportMeasurementResources
       return undefined;
     }
 
-    return observeCominsViewport(element, measurement => {
-      resources.setContainerHeight(measurement.height);
-      resources.setContainerWidth(measurement.width);
-      resources.setHorizontalScrollContentWidth(measurement.scrollWidth);
-      resources.setHorizontalViewportOuterWidth(measurement.outerWidth);
-      resources.setHorizontalViewportWidth(measurement.viewportWidth);
+    // Undefined means there is no observation. Null means the initial delivery is pending.
+    resources.measurements.current = null;
+    const stop = observeCominsViewport(element, measurement => {
+      resources.observedHorizontalGeometry.current = measurement;
+      resources.measurements.current = measurement;
+      resources.measuredEnd.current = null;
+      if (viewportFitsNativeLayout(element, resources.headerRef.current, resources.viewportFit.current, measurement)) return;
+      if (measurement.scrollWidth > measurement.viewportWidth &&
+          element.dataset.virtualized !== "true" && element.dataset.horizontalOverflow !== "true") {
+        const { clientHeight, scrollHeight } = element;
+        if (scrollHeight > clientHeight) {
+          resources.measuredEnd.current = { geometry: measurement, clientHeight, scrollHeight };
+        }
+      }
+      resources.setViewportGeometry(current =>
+        current.height === measurement.height &&
+        current.width === measurement.width &&
+        current.scrollWidth === measurement.scrollWidth &&
+        current.outerWidth === measurement.outerWidth &&
+        current.viewportWidth === measurement.viewportWidth ? current : measurement,
+      );
     });
+    if (!stop) {
+      resources.measurements.current = undefined;
+      return undefined;
+    }
+    return () => {
+      stop();
+      resources.measurements.current = undefined;
+      resources.measuredEnd.current = null;
+    };
   };
+}
+
+function isCominsLoadedCellRange(
+  rowIds: readonly CominsRowId[],
+  viewportIndices: readonly number[] | undefined,
+  anchorId: CominsRowId,
+  focusId: CominsRowId,
+) {
+  if (!viewportIndices) return true;
+
+  const anchor = rowIds.indexOf(anchorId);
+  const focus = rowIds.indexOf(focusId);
+  if (anchor < 0 || focus < 0) return false;
+
+  const start = Math.min(anchor, focus);
+  const end = Math.max(anchor, focus);
+  for (let index = start; index < end; index++) {
+    if (viewportIndices[index + 1] !== viewportIndices[index]! + 1) return false;
+  }
+  return true;
+}
+
+function createTablePointerGestureCleanupEffect<TData>(
+  handleOwner: CominsHandleOwner<TData>,
+  activePointerGestureCleanupRef: TableLifecycleRef<TablePointerGestureCleanup | null>,
+  rangeDragAnchorRef: TableLifecycleRef<CominsCellAddress | null>,
+  rangeDragMovedRef: TableLifecycleRef<boolean>,
+): React.EffectCallback {
+  return () => () => {
+    handleOwner.current = null;
+    rangeDragAnchorRef.current = null;
+    rangeDragMovedRef.current = false;
+    const cleanup = activePointerGestureCleanupRef.current;
+
+    activePointerGestureCleanupRef.current = null;
+    cleanup?.(true);
+  };
+}
+
+function createTableScrollCleanupEffect(scrollFrameRef: TableLifecycleRef<number | null>): React.EffectCallback {
+  return () => () => {
+    const frame = scrollFrameRef.current;
+    scrollFrameRef.current = null;
+    if (frame !== null) window.cancelAnimationFrame(frame);
+  };
+}
+
+function clearCominsTransferRejection(
+  timer: TableLifecycleRef<number | null>,
+  target: TableLifecycleRef<HTMLElement | null>,
+) {
+  if (timer.current !== null) {
+    window.clearTimeout(timer.current);
+    timer.current = null;
+  }
+
+  target.current?.removeAttribute("data-comins-transfer-rejected");
+  target.current = null;
+}
+
+function createCominsTransferRejectionTimeout(
+  timer: TableLifecycleRef<number | null>,
+  target: TableLifecycleRef<HTMLElement | null>,
+  setFeedback: (feedback: null) => void,
+) {
+  return () => {
+    clearCominsTransferRejection(timer, target);
+    setFeedback(null);
+  };
+}
+
+function createCominsCrossTableDropTarget<TTarget extends CominsCrossTableDropTarget>(
+  watch: (tableId: string, onInvalidate: () => void) => (() => void) | null,
+  onInvalidate: () => void,
+) {
+  let current: TTarget | null = null;
+  let release: (() => void) | null = null;
+  const clear = () => {
+    current = null;
+    release?.();
+    release = null;
+  };
+  return {
+    clear,
+    get current() { return current; },
+    set(next: TTarget | null) {
+      if (!next) {
+        clear();
+        return null;
+      }
+      if (current?.instanceId !== next.instanceId || current.tableId !== next.tableId) {
+        clear();
+        release = watch(next.tableId, () => {
+          clear();
+          onInvalidate();
+        });
+        if (!release) return null;
+      }
+      current = next;
+      return current;
+    },
+  };
+}
+
+type CominsTransferFocusRequest = {
+  attempts: number;
+  frame: number | null;
+  getTargetRoot: () => HTMLElement | null;
+  identity: string;
+  kind: "group" | "row";
+};
+
+function clearCominsTransferFocus(pending: TableLifecycleRef<CominsTransferFocusRequest | null>) {
+  const frame = pending.current?.frame;
+  pending.current = null;
+  if (frame != null) window.cancelAnimationFrame(frame);
+}
+
+function createCominsTransferFocusLookup<TData, TGroup>(
+  coordinator: CominsTableTransferCoordinator<TData, TGroup>,
+  scope: string,
+  sourceTableId: string,
+  sourceInstanceId: string,
+  targetTableId: string,
+  targetInstanceId: string,
+) {
+  return () => {
+    const source = getReactTransferSnapshot(coordinator, scope, sourceTableId);
+    if (source?.instanceId !== sourceInstanceId || !source.root?.isConnected) return null;
+
+    const target = getReactTransferSnapshot(coordinator, scope, targetTableId);
+    return target?.instanceId === targetInstanceId && target.root?.isConnected ? target.root : null;
+  };
+}
+
+function scheduleCominsTransferFocus(pending: TableLifecycleRef<CominsTransferFocusRequest | null>) {
+  // This frame only retains the ref. Cleanup also releases its current lookup.
+  const frame = window.requestAnimationFrame(function attemptFocus() {
+    const request = pending.current;
+    if (request?.frame !== frame) return;
+
+    const root = request.getTargetRoot();
+    if (!root) {
+      pending.current = null;
+      return;
+    }
+
+    const row = [...root.querySelectorAll<HTMLElement>(
+      request.kind === "row" ? "[data-comins-transfer-row-id]" : "[data-comins-transfer-group-id]",
+    )].find((candidate) =>
+      (request.kind === "row" ? candidate.dataset.cominsTransferRowId : candidate.dataset.cominsTransferGroupId)
+        === request.identity,
+    );
+    const focusTarget = request.kind === "group"
+      ? row?.querySelector<HTMLElement>(".comins-row-group-drag-handle, .comins-row-group-expander")
+      : row;
+
+    request.attempts -= 1;
+    if (!focusTarget && request.attempts > 0) {
+      scheduleCominsTransferFocus(pending);
+      return;
+    }
+
+    pending.current = null;
+    focusCominsElement(focusTarget ?? root, { preventScroll: true });
+  });
+  pending.current!.frame = frame;
 }
 
 function createTableUnmountEffect(resources: TableUnmountResources): React.EffectCallback {
   return () => () => {
-    const cleanup = resources.activePointerGestureCleanupRef.current;
-
-    resources.activePointerGestureCleanupRef.current = null;
-    cleanup?.(true);
     resources.detailFocusRestorer.dispose();
 
     const marker = resources.externalDropMarkerRef.current;
@@ -1698,21 +2014,9 @@ function createTableUnmountEffect(resources: TableUnmountResources): React.Effec
       resources.externalDropMarkerRef.current = null;
     }
 
-    if (resources.transferRejectionTimerRef.current !== null) {
-      window.clearTimeout(resources.transferRejectionTimerRef.current);
-      resources.transferRejectionTimerRef.current = null;
-    }
+    clearCominsTransferRejection(resources.transferRejectionTimerRef, resources.transferRejectionTargetRef);
 
-    resources.transferRejectionTargetRef.current?.removeAttribute("data-comins-transfer-rejected");
-    resources.transferRejectionTargetRef.current = null;
-
-    if (resources.pendingTransferFocusFrameRef.current !== null) {
-      window.cancelAnimationFrame(resources.pendingTransferFocusFrameRef.current);
-    }
-
-    if (resources.scrollFrameRef.current !== null) {
-      window.cancelAnimationFrame(resources.scrollFrameRef.current);
-    }
+    clearCominsTransferFocus(resources.pendingTransferFocusRef);
 
     if (resources.scrollCommitTimeoutRef.current !== null) {
       window.clearTimeout(resources.scrollCommitTimeoutRef.current);
@@ -1727,6 +2031,7 @@ function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResou
     resources.detailElementsRef.current.clear();
     resources.fallbackMeasuredDetailElementsRef.current.clear();
     resources.committedDetailObserverSnapshotRef.current = null;
+    resources.committedDetailRegistrationRef.current = null;
   };
 }
 
@@ -1771,6 +2076,60 @@ function createColumnInteractionCleanupEffect(resources: ColumnInteractionResour
       resources.columnMoveAnimationCleanupRef.current?.();
     };
   };
+}
+
+function createCominsLazyLoadCleanup(
+  lazyRequestIdRef: { current: number },
+  lazyLoadingReasonRef: { current: CominsLazyLoadReason | null },
+  lazyAbortControllerRef: { current: AbortController | null },
+) {
+  return () => {
+    lazyRequestIdRef.current += 1;
+    const controller = lazyAbortControllerRef.current;
+    lazyAbortControllerRef.current = null;
+    // Keep the request busy while synchronous abort listeners can dispatch scroll.
+    try {
+      controller?.abort();
+    } finally {
+      lazyLoadingReasonRef.current = null;
+    }
+  };
+}
+
+const bodyRenderHelpers = {
+  getCominsTransferIdentity,
+  createDisclosureElementRef,
+  resolveRowProps,
+  getRowCustomBackground,
+  createEventRow,
+  createRowPayload,
+  selectRowForContextMenu,
+  getResolvedRowStyle,
+  createCellComponentPayload,
+  resolveRenderableCellProps,
+  isRenderableCellDisabled,
+  toClassName,
+  getRenderableCellClassName,
+  getRenderableCellStyle,
+  formatRenderableCellValue,
+  getRenderableCominsComponents,
+  renderCominsContentWithComponents,
+  renderTreeSlot,
+  resolveTreeSlotContent,
+  createCellPayload,
+};
+
+function useCommittedTableChangeCallbacks<TData>(
+  callbacks: Parameters<typeof notifyReactStateChanges<TData>>[2],
+) {
+  const callbacksRef = useRef(callbacks);
+
+  // Publish before exposing the handle. Callback-only updates keep the existing handle.
+  useCominsLayoutEffect(() => {
+    callbacksRef.current = callbacks;
+  });
+
+  return callbacksRef;
 }
 
 function CominsTableInner<TData, TGroup>(
@@ -1840,13 +2199,13 @@ function CominsTableInner<TData, TGroup>(
     skeletonRowCount,
     style,
     summary,
+    tableRef,
     tableTransfer,
     theme,
     treeContext,
     viewportContext,
     virtualized = false,
-  }: CominsTableInnerProps<TData, TGroup>,
-  ref: React.ForwardedRef<CominsTableRef<TData>>,
+  }: CominsTableInnerProps<TData, TGroup> & { tableRef: React.ForwardedRef<CominsTableRef<TData>> },
 ) {
   const rowHeight = normalizeCominsRowHeight(providedRowHeight);
   const [detailFocusRestorer] = useState(createCominsDetailFocusRestorer);
@@ -1856,8 +2215,15 @@ function CominsTableInner<TData, TGroup>(
   const horizontalScrollbarRef = useRef<HTMLDivElement | null>(null);
   const synchronizedScrollLeftRef = useRef(0);
   const tableRootRef = useRef<HTMLDivElement | null>(null);
-  const cellTooltip = useCominsCellTooltip();
-  let activeCellTooltipContent: React.ReactNode;
+  const handleOwner = useRef<WeakMap<object, CominsTableRef<TData>> | null>(null);
+  const changeCallbacksRef = useCommittedTableChangeCallbacks<TData>({
+    onChangeColumnLayout,
+    onChangeData,
+    onChangeSelection,
+    onChangeSort,
+    onChangeSortModel,
+  });
+  const bodyRenderOutput: CominsBodyRenderOutput = { activeCellTooltipContent: undefined };
   const copiedCellRef = useRef<CominsCopiedCell | null>(null);
   const copiedRangeRef = useRef<CominsCopiedCellRange | null>(null);
   const copiedRowRef = useRef<CominsCopiedRow<TData> | null>(null);
@@ -1875,13 +2241,15 @@ function CominsTableInner<TData, TGroup>(
   const committedDetailObserverSnapshotRef = useRef<
     CominsCommittedDetailObserverSnapshot<TData> | null
   >(null);
+  const committedDetailRegistrationRef = useRef<object | null>(null);
+  const detailRegistrationToken = {};
   const rowDetailToggleElementsRef = useRef(new Map<CominsRowId, HTMLButtonElement>());
   const activePointerGestureCleanupRef = useRef<TablePointerGestureCleanup | null>(null);
   const columnPointerInteractionRef = useRef<CominsColumnPointerInteraction | null>(null);
   const columnInteractionResetPendingRef = useRef(false);
   const columnMoveAnimationCleanupRef = useRef<(() => void) | null>(null);
   const columnMoveAnimationSnapshotRef = useRef<Map<HTMLElement, number> | null>(null);
-  const headerRendererBodyRef = useRef(new Map<string, { body: React.ReactNode; renderer: unknown; kind: "render" | "legacy" }>());
+  const headerRendererBodyRef = useRef<Map<string, { body: React.ReactNode; renderer: unknown; kind: "render" | "legacy" }> | null>(null);
   const lastCellAnchorRef = useRef<CominsCellAddress | null>(null);
   const lazyAbortControllerRef = useRef<AbortController | null>(null);
   const lazyLoadingReasonRef = useRef<CominsLazyLoadReason | null>(null);
@@ -1890,18 +2258,19 @@ function CominsTableInner<TData, TGroup>(
   const lastLoadMoreRowCountRef = useRef<number | null>(null);
   const lastRowAnchorRef = useRef<CominsRowId | null>(null);
   const rangeDragAnchorRef = useRef<CominsCellAddress | null>(null);
-  const rangeDragLastAddressRef = useRef<CominsCellAddress | null>(null);
+  const rangeDragInputRef = useRef<{
+    rowIds: readonly CominsRowId[];
+    viewportIndices: readonly number[] | undefined;
+  } | null>(null);
+  const rangeDragPointerCleanupRef = useRef<(() => void) | null>(null);
   const rangeDragMovedRef = useRef(false);
   const rowMoveStateRef = useRef<CominsRowMoveState | null>(null);
   const pendingRowMoveScrollTopRef = useRef<number | null>(null);
   const rowGroupMoveStateRef = useRef<CominsRowGroupMoveState | null>(null);
-  const transferSnapshotRef = useRef<
-    CominsTableTransferRegistrationSnapshot<TData, TGroup> | null
-  >(null);
   const externalDropMarkerRef = useRef<HTMLElement | null>(null);
   const transferRejectionTargetRef = useRef<HTMLElement | null>(null);
   const transferRejectionTimerRef = useRef<number | null>(null);
-  const pendingTransferFocusFrameRef = useRef<number | null>(null);
+  const pendingTransferFocusRef = useRef<CominsTransferFocusRequest | null>(null);
   const groupDisclosureElementsRef = useRef(new Map<CominsRowId, HTMLButtonElement>());
   const pendingGroupDisclosureFocusRef = useRef<CominsRowId | null>(null);
   const focusedLeafDataIndexRef = useRef<number | null>(null);
@@ -1909,16 +2278,25 @@ function CominsTableInner<TData, TGroup>(
   const anchorRevisionRef = useRef(0);
   const logicalAnchorTransactionRef = useRef<CominsLogicalAnchorTransaction | null>(null);
   const pendingDetailAnchorRef = useRef<CominsPendingDetailAnchor | null>(null);
-  const pendingScrollTopRef = useRef(0);
+  const requestedScrollTopRef = useRef(0);
   const previousVirtualProjectionRef = useRef<CominsVirtualProjection | null>(null);
   const scrollCommitTimeoutRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const suppressedSortClickRef = useRef<CominsSuppressedSortClick | null>(null);
-  const [containerHeight, setContainerHeight] = useState(0);
-  const [containerWidth, setContainerWidth] = useState(0);
-  const [horizontalScrollContentWidth, setHorizontalScrollContentWidth] = useState(0);
-  const [horizontalViewportOuterWidth, setHorizontalViewportOuterWidth] = useState(0);
-  const [horizontalViewportWidth, setHorizontalViewportWidth] = useState(0);
+  const [viewportGeometry, setViewportGeometry] = useState(INITIAL_VIEWPORT_GEOMETRY);
+  const {
+    height: containerHeight,
+    width: measuredContainerWidth,
+    scrollWidth: horizontalScrollContentWidth,
+    outerWidth: horizontalViewportOuterWidth,
+    viewportWidth: horizontalViewportWidth,
+  } = viewportGeometry;
+  const containerWidth = measuredContainerWidth ?? 0;
+  const observedHorizontalGeometry = useRef<HorizontalViewportMeasurement | null>(null);
+  const hadHorizontalOverflow = useRef(false);
+  const measuredViewportEnd = useRef<MeasuredViewportEnd | null>(null);
+  const viewportFit = useRef<NativeViewportFit | null>(null);
+  const viewportMeasurements = useRef<MeasuredViewportGeometry | null | undefined>(undefined);
   const [detailLayoutVersion, setDetailLayoutVersion] = useState(0);
   const [rowFontRevision, setRowFontRevision] = useState(0);
   const [movingColumnId, setMovingColumnId] = useState<string | null>(null);
@@ -1933,8 +2311,14 @@ function CominsTableInner<TData, TGroup>(
   const [transferRejectionFeedback, setTransferRejectionFeedback] =
     useState<CominsTransferRejectionFeedbackState | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  const requestScrollTop = (next: number) => {
+    // Track queued updates as well as rendered state so back-to-back frames can reverse direction.
+    if (requestedScrollTopRef.current === next && scrollTop === next) return;
+    requestedScrollTopRef.current = next;
+    setScrollTop(next);
+  };
   const tableInstanceId = useId();
-  const rowDetailIdPrefix = useId();
+  const cellTooltip = useCominsCellTooltip(tableInstanceId);
   const effectiveData = data;
   const groupingRequested =
     !treeContext &&
@@ -1973,8 +2357,10 @@ function CominsTableInner<TData, TGroup>(
   const effectiveRowProps = filteringRequested
     ? { ...rowProps, draggable: false }
     : rowProps;
-  const [state, setState] = useState(() =>
-    createCominsTableState({
+  // Reuse the projection only in the render that actually initialized this state.
+  let initial: ReturnType<typeof initializeCominsTableAndLayout<TData>> | undefined;
+  const [state, setState] = useState(() => {
+    initial = initializeCominsTableAndLayout({
       columnGroups,
       columns,
       getRowId,
@@ -1982,10 +2368,12 @@ function CominsTableInner<TData, TGroup>(
       rows: effectiveData,
       showHeader,
       theme,
-    }),
-  );
+    });
+    return initial.state;
+  });
   const stateRef = useRef(state);
   const columnOrderHistoryRef = useRef(state.columnOrder);
+  const retiredColumnIdsRef = useRef<readonly string[]>([]);
   const stateInputRef = useRef({ columnGroups, columns, data: effectiveData, getRowId, pagination: effectivePagination, showHeader });
   const virtualBufferSize = Math.max(0, Math.floor(Number.isFinite(bufferSize) ? Number(bufferSize) : 10));
   const resolvedLazyLoadBatchSize = Math.max(1, Math.floor(lazyLoadBatchSize));
@@ -2009,17 +2397,11 @@ function CominsTableInner<TData, TGroup>(
     () => new Set(normalizedExpandedRowIds),
     [normalizedExpandedRowIds],
   );
-  const toggleRowDetail = (rowId: CominsRowId, expandable: boolean) => {
-    if (!rowDetailEnabled || !expandable || !onChangeExpandedRowIds) {
-      return;
-    }
-
-    onChangeExpandedRowIds(
-      expandedRowIdSet.has(rowId)
-        ? normalizedExpandedRowIds.filter((current) => current !== rowId)
-        : [...normalizedExpandedRowIds, rowId],
-    );
-  };
+  const rowDetailToggleOwner = useCominsRowDetailToggleOwner(
+    normalizedExpandedRowIds,
+    expandedRowIdSet,
+    rowDetailEnabled ? onChangeExpandedRowIds : undefined,
+  );
   const clearActivePointerGesture = () => {
     const cleanup = activePointerGestureCleanupRef.current;
 
@@ -2027,8 +2409,20 @@ function CominsTableInner<TData, TGroup>(
     cleanup?.();
   };
   const registerActivePointerGesture = (cleanup: TablePointerGestureCleanup) => {
+    const tableRoot = tableRootRef.current;
+    if (!tableRoot) return false;
+
     clearActivePointerGesture();
+    // The previous gesture's cancellation callback can unmount or claim a new gesture.
+    if (tableRootRef.current !== tableRoot || activePointerGestureCleanupRef.current) return false;
+
     activePointerGestureCleanupRef.current = cleanup;
+    return true;
+  };
+  const releaseActivePointerGesture = (cleanup: TablePointerGestureCleanup) => {
+    if (activePointerGestureCleanupRef.current === cleanup) {
+      activePointerGestureCleanupRef.current = null;
+    }
   };
   const clearExternalDropMarker = () => {
     const marker = externalDropMarkerRef.current;
@@ -2043,19 +2437,6 @@ function CominsTableInner<TData, TGroup>(
     marker.removeAttribute("data-comins-row-drop-valid");
     externalDropMarkerRef.current = null;
   };
-  const clearTransferRejectionFeedback = (updateState = true) => {
-    if (transferRejectionTimerRef.current !== null) {
-      window.clearTimeout(transferRejectionTimerRef.current);
-      transferRejectionTimerRef.current = null;
-    }
-
-    transferRejectionTargetRef.current?.removeAttribute("data-comins-transfer-rejected");
-    transferRejectionTargetRef.current = null;
-
-    if (updateState) {
-      setTransferRejectionFeedback(null);
-    }
-  };
   const showTransferRejectionFeedback = (
     rejection: CominsTableTransferRejection<TData, TGroup>,
     targetSnapshot: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
@@ -2063,12 +2444,15 @@ function CominsTableInner<TData, TGroup>(
     clientY: number,
   ) => {
     const feedback = targetSnapshot.config.rejectionFeedback;
+    const sourceRoot = tableRootRef.current;
+    const targetRoot = targetSnapshot.root;
 
     if (feedback === false) {
       return;
     }
 
-    clearTransferRejectionFeedback();
+    clearCominsTransferRejection(transferRejectionTimerRef, transferRejectionTargetRef);
+    setTransferRejectionFeedback(null);
     const duplicateId = rejection.conflict.kind === "group"
       ? rejection.conflict.groupId
       : rejection.conflict.rowId;
@@ -2086,11 +2470,26 @@ function CominsTableInner<TData, TGroup>(
       ? Math.max(500, Math.min(10000, requestedDuration))
       : 1800;
 
-    targetSnapshot.root?.setAttribute("data-comins-transfer-rejected", "true");
-    transferRejectionTargetRef.current = targetSnapshot.root;
+    // Feedback callbacks can disconnect or unregister either table.
+    const source = getRegisteredTransferSnapshot(rejection.sourceTableId);
+    const target = getRegisteredTransferSnapshot(rejection.targetTableId);
+    if (
+      tableRootRef.current !== sourceRoot || !sourceRoot?.isConnected || !targetRoot?.isConnected ||
+      source?.root !== sourceRoot || source.instanceId !== tableInstanceId ||
+      target?.root !== targetRoot || target.instanceId !== targetSnapshot.instanceId
+    ) {
+      return;
+    }
+
+    // A renderer can synchronously trigger another rejection before returning.
+    if (transferRejectionTimerRef.current !== null) {
+      clearCominsTransferRejection(transferRejectionTimerRef, transferRejectionTargetRef);
+    }
+    targetRoot.setAttribute("data-comins-transfer-rejected", "true");
+    transferRejectionTargetRef.current = targetRoot;
     setTransferRejectionFeedback({ content, x: clientX, y: clientY });
     transferRejectionTimerRef.current = window.setTimeout(
-      () => clearTransferRejectionFeedback(),
+      createCominsTransferRejectionTimeout(transferRejectionTimerRef, transferRejectionTargetRef, setTransferRejectionFeedback),
       duration,
     );
   };
@@ -2124,60 +2523,65 @@ function CominsTableInner<TData, TGroup>(
   const getCrossTableTransferHit = (clientX: number, clientY: number): CominsTransferTableHit<TData, TGroup> | null => normalizedTableTransfer
     ? getBrowserTransferHit({ sourceTableId: normalizedTableTransfer.tableId, scope: normalizedTableTransfer.scope, instanceId: tableInstanceId, root: tableRootRef.current, clientX, clientY, document, getSnapshot: getRegisteredTransferSnapshot })
     : null;
-  const scheduleTransferFocus = (
-    targetTableId: string,
+  const isCurrentCrossTableTransferHit = (
+    hit: CominsTransferTableHit<TData, TGroup>,
+    marker: HTMLElement,
+  ) => {
+    if (!normalizedTableTransfer || !marker.isConnected || !hit.root.isConnected ||
+        marker.closest("[data-comins-table-instance-id]") !== hit.root) {
+      return false;
+    }
+
+    const source = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
+    const target = getRegisteredTransferSnapshot(hit.snapshot.endpoint.tableId);
+    return source?.root?.isConnected === true && source.root === tableRootRef.current &&
+      source.instanceId === tableInstanceId && target?.instanceId === hit.snapshot.instanceId &&
+      target.root === hit.root && target.viewport === hit.snapshot.viewport;
+  };
+  const watchCrossTableDropTarget = (targetTableId: string, onInvalidate: () => void) => {
+    if (!normalizedTableTransfer) return null;
+    const { coordinator, scope, tableId } = normalizedTableTransfer;
+    return watchCominsTableTransfer(coordinator, scope, tableId, targetTableId, onInvalidate);
+  };
+  const publishCrossTableTransfer = (
+    result: CominsTableTransferResult<TData, TGroup>,
+    targetInstanceId: string,
     kind: "group" | "row",
     id: CominsRowId,
   ) => {
-    if (pendingTransferFocusFrameRef.current !== null) {
-      window.cancelAnimationFrame(pendingTransferFocusFrameRef.current);
-    }
+    if (!normalizedTableTransfer) return false;
+    const { coordinator, scope, tableId } = normalizedTableTransfer;
+    const getTargetRoot = createCominsTransferFocusLookup(
+      coordinator, scope, tableId, tableInstanceId, result.target.tableId, targetInstanceId,
+    );
 
-    let remainingAttempts = 3;
-    const attemptFocus = () => {
-      pendingTransferFocusFrameRef.current = null;
-      const snapshot = getRegisteredTransferSnapshot(targetTableId);
-      const root = snapshot?.root;
+    // The model helpers invoke consumer callbacks that can retire either registration.
+    if (!getTargetRoot()) return false;
 
-      if (!root) {
-        return;
-      }
-
-      const identity = getCominsTransferIdentity(id);
-      const row = [...root.querySelectorAll<HTMLElement>(
-        kind === "row"
-          ? "[data-comins-transfer-row-id]"
-          : "[data-comins-transfer-group-id]",
-      )].find((candidate) =>
-        (kind === "row"
-          ? candidate.dataset.cominsTransferRowId
-          : candidate.dataset.cominsTransferGroupId) === identity,
-      );
-      const focusTarget = kind === "group"
-        ? row?.querySelector<HTMLElement>(
-            ".comins-row-group-drag-handle, .comins-row-group-expander",
-          )
-        : row;
-
-      if (focusTarget) {
-        focusCominsElement(focusTarget, { preventScroll: true });
-        return;
-      }
-
-      remainingAttempts -= 1;
-
-      if (remainingAttempts > 0) {
-        pendingTransferFocusFrameRef.current = window.requestAnimationFrame(attemptFocus);
-        return;
-      }
-
-      focusCominsElement(root, { preventScroll: true });
+    const pending = pendingTransferFocusRef;
+    clearCominsTransferFocus(pending);
+    const request: CominsTransferFocusRequest = {
+      attempts: 3,
+      frame: null,
+      getTargetRoot,
+      identity: getCominsTransferIdentity(id),
+      kind,
     };
-
-    pendingTransferFocusFrameRef.current = window.requestAnimationFrame(attemptFocus);
+    pending.current = request;
+    let emitted = false;
+    try {
+      emitted = emitCominsTableTransfer(coordinator, result);
+    } finally {
+      // A synchronous onTransfer can retire an endpoint or publish a newer transfer.
+      if (pending.current === request) {
+        if (emitted && getTargetRoot()) scheduleCominsTransferFocus(pending);
+        else pending.current = null;
+      }
+    }
+    return emitted;
   };
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     onLazyLoadRef.current = onLazyLoad;
   }, [onLazyLoad]);
 
@@ -2203,8 +2607,7 @@ function CominsTableInner<TData, TGroup>(
     lazyAbortControllerRef.current = controller;
     lazyLoadingReasonRef.current = reason;
     if (reason !== "scroll") {
-      pendingScrollTopRef.current = 0;
-      setScrollTop(0);
+      requestScrollTop(0);
       if (containerRef.current) {
         setCominsScrollTop(containerRef.current, 0);
       }
@@ -2224,18 +2627,14 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    void Promise.resolve(result)
-      .catch(() => {
-        // Error and retry UI are intentionally left to the consumer in this API pass.
-      })
-      .finally(() => {
-        if (lazyRequestIdRef.current !== requestId) {
-          return;
-        }
+    void settleRequestCompletion(result, controller.signal, () => {
+      if (lazyRequestIdRef.current !== requestId) {
+        return;
+      }
 
-        lazyLoadingReasonRef.current = null;
-        lazyAbortControllerRef.current = null;
-      });
+      lazyLoadingReasonRef.current = null;
+      lazyAbortControllerRef.current = null;
+    });
   };
 
   useEffect(() => {
@@ -2245,12 +2644,7 @@ function CominsTableInner<TData, TGroup>(
 
     requestLazyLoad("initial");
 
-    return () => {
-      lazyRequestIdRef.current += 1;
-      lazyLoadingReasonRef.current = null;
-      lazyAbortControllerRef.current?.abort();
-      lazyAbortControllerRef.current = null;
-    };
+    return createCominsLazyLoadCleanup(lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef);
   }, [filteringRequested, groupingRequested, hasLazyLoadHandler, lazyLoad, resolvedLazyLoadBatchSize]);
 
   useEffect(() => {
@@ -2273,16 +2667,18 @@ function CominsTableInner<TData, TGroup>(
       current,
       nextInput: { columnGroups, columns, getRowId, pagination: effectivePagination, rows: effectiveData, showHeader },
       columnOrderHistory: columnOrderHistoryRef.current,
+      retiredColumnIds: retiredColumnIdsRef.current,
       dataChanged: previousInput.data !== effectiveData,
       getRowIdChanged: previousInput.getRowId !== getRowId,
       viewportIndices: viewportContext?.indices,
     });
     const next = result.state;
     columnOrderHistoryRef.current = result.columnOrderHistory;
+    retiredColumnIdsRef.current = result.retiredColumnIds;
     result.invalidatedDetailRowIds.forEach(rowId => detailMeasurementsRef.current.delete(rowId));
     stateRef.current = next;
     setState(next);
-    notifyReactInputChanges(current, next, { onChangeSelection, onChangeSort, onChangeSortModel });
+    notifyReactInputChanges(current, next, changeCallbacksRef.current);
   }, [columnGroups, columns, effectiveData, effectivePagination, getRowId, showHeader]);
 
   useEffect(() => {
@@ -2291,38 +2687,49 @@ function CominsTableInner<TData, TGroup>(
     }
   }, [state.rows.length]);
 
+  useCominsLayoutEffect(createTablePointerGestureCleanupEffect(
+    handleOwner, activePointerGestureCleanupRef, rangeDragAnchorRef, rangeDragMovedRef,
+  ), []);
+  useCominsLayoutEffect(createTableScrollCleanupEffect(scrollFrameRef), []);
+
   useEffect(createTableUnmountEffect({
-    activePointerGestureCleanupRef,
     detailFocusRestorer,
     externalDropMarkerRef,
     transferRejectionTimerRef,
     transferRejectionTargetRef,
-    pendingTransferFocusFrameRef,
-    scrollFrameRef,
+    pendingTransferFocusRef,
     scrollCommitTimeoutRef,
   }), []);
 
-  useLayoutEffect(createViewportMeasurementEffect({
+  useCominsLayoutEffect(createViewportMeasurementEffect({
     containerRef,
-    setContainerHeight,
-    setContainerWidth,
-    setHorizontalScrollContentWidth,
-    setHorizontalViewportOuterWidth,
-    setHorizontalViewportWidth,
+    observedHorizontalGeometry,
+    viewportFit,
+    measurements: viewportMeasurements,
+    measuredEnd: measuredViewportEnd,
+    headerRef,
+    setViewportGeometry,
   }), []);
+
+  useCominsLayoutEffect(() => {
+    if (virtualized) {
+      const currentScrollTop = containerRef.current?.scrollTop ?? 0;
+      requestScrollTop(currentScrollTop);
+    } else if (scrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrollFrameRef.current);
+      scrollFrameRef.current = null;
+    }
+  }, [virtualized]);
 
   useEffect(() => {
     reconcileCominsDetailMeasurements(
       detailMeasurementsRef.current,
       new Set(state.rowIds),
     );
-    const ids = new Set(state.rowIds);
-    for (const id of rowMeasurementsRef.current.keys()) if (!ids.has(id)) rowMeasurementsRef.current.delete(id);
-  }, [state.rowIds]);
+  }, [state.rowIds, state.rows]);
   useEffect(() => {
     if (!getRowHeight) return;
-    const changed = () => setRowFontRevision(value => value + 1);
-    return observeCominsFontChanges(changed);
+    return observeCominsFontChanges(createCominsRowFontChangeHandler(setRowFontRevision));
   }, [Boolean(getRowHeight)]);
 
   const updateMixedProjectionDetailHeight = (
@@ -2476,10 +2883,6 @@ function CominsTableInner<TData, TGroup>(
   };
 
   const createDetailObserver = () => {
-    if (!hasCominsResizeObserver()) {
-      return null;
-    }
-
     const updates: Array<{ height: number; rowId: CominsRowId; width: number; kind?: "row" }> = [];
     const observer = createMeasurementObserver({
       onMeasure: measurement => {
@@ -2503,11 +2906,12 @@ function CominsTableInner<TData, TGroup>(
     return observer;
   };
 
-  useLayoutEffect(createDetailObserverCleanupEffect({
+  useCominsLayoutEffect(createDetailObserverCleanupEffect({
     detailObserverRef,
     detailElementsRef,
     fallbackMeasuredDetailElementsRef,
     committedDetailObserverSnapshotRef,
+    committedDetailRegistrationRef,
   }), []);
 
   const disconnectDetailObserverIfIdle = () => {
@@ -2537,6 +2941,17 @@ function CominsTableInner<TData, TGroup>(
     }
 
     detailElementsRef.current.set(element, { element, rowId, kind });
+
+    // A child layout effect can reconnect after the parent has committed.
+    // Registrations before the parent commit still wait for its new snapshot.
+    if (committedDetailRegistrationRef.current === detailRegistrationToken && hasCominsResizeObserver()) {
+      const observer = detailObserverRef.current;
+      if (observer) {
+        observer.observe(element);
+      } else {
+        createDetailObserver();
+      }
+    }
   };
 
   const notifyChanges = (
@@ -2544,7 +2959,7 @@ function CominsTableInner<TData, TGroup>(
     next: CominsTableState<TData>,
     options: { columnLayoutChanged?: boolean } = {},
   ) => {
-    notifyReactStateChanges(current, next, { onChangeData, onChangeSelection, onChangeColumnLayout, onChangeSort, onChangeSortModel }, options);
+    notifyReactStateChanges(current, next, changeCallbacksRef.current, options);
   };
 
   const commitState = (
@@ -2564,59 +2979,51 @@ function CominsTableInner<TData, TGroup>(
     notifyChanges(current, next, options);
   };
 
-  const visibleColumns = useMemo(() => getCominsVisibleColumns(state), [state]);
-  const renderedHeaderRendererBodies = new Map<string, { body: React.ReactNode; renderer: unknown; kind: "render" | "legacy" }>();
-
-  useEffect(() => {
-    headerRendererBodyRef.current = renderedHeaderRendererBodies;
-  });
-
+  const { columns: runtimeColumns, columnGroups: runtimeGroups, columnOrder, columnState, columnGroupState } = state;
+  const { visibleColumns, headerRows } = useMemo(() => initial?.state === state ? initial.layout : getReactColumnLayoutProjection({
+    columns: runtimeColumns, columnGroups: runtimeGroups, columnOrder, columnState, columnGroupState,
+  }), [runtimeColumns, runtimeGroups, columnOrder, columnState, columnGroupState]);
+  // Do not let closures from the mounting render retain its initial state.
+  initial = undefined;
   const columnWidths = useMemo(() => {
-    const columnCount = visibleColumns.length;
-
-    if (columnCount === 0) {
-      return [];
-    }
-
-    const configuredWidths = visibleColumns.map((column) => state.columnState[column.id]?.width ?? column.width);
-
-    if (containerWidth <= 0) {
-      const fallbackWidth = `${100 / columnCount}%`;
-
-      return configuredWidths.map((width, index) => {
-        if (width === undefined) {
-          return fallbackWidth;
-        }
-
-        const column = visibleColumns[index]!;
-
-        return clampColumnWidth(
-          width,
-          getEffectiveColumnMinWidth(column),
-          getEffectiveColumnMaxWidth(column),
-        );
-      });
-    }
-
+    const configuredWidths: Array<number | undefined> = [];
     let fixedTotal = 0;
+    let flexibleCount = 0;
 
-    for (const width of configuredWidths) {
-      fixedTotal += width ?? 0;
+    for (const column of visibleColumns) {
+      const width = state.columnState[column.id]?.width ?? column.width;
+      configuredWidths.push(width);
+      if (width === undefined) {
+        flexibleCount += 1;
+      } else {
+        fixedTotal += width;
+      }
     }
 
-    const flexibleColumns = visibleColumns.filter((_column, index) => configuredWidths[index] === undefined);
-    const flexibleWidth =
-      flexibleColumns.length > 0 ? Math.max(0, (containerWidth - fixedTotal) / flexibleColumns.length) : 0;
+    const unmeasured = containerWidth <= 0;
+    const flexibleWidth = flexibleCount === 0 ? 0 : unmeasured
+      ? `${100 / visibleColumns.length}%`
+      : Math.max(0, (containerWidth - fixedTotal) / flexibleCount);
+    const widths: Array<number | string> = [];
 
-    return visibleColumns.map((column, index) => {
+    for (let index = 0; index < visibleColumns.length; index += 1) {
+      const column = visibleColumns[index]!;
       const width = configuredWidths[index] ?? flexibleWidth;
-      const minWidth = getEffectiveColumnMinWidth(column);
-      const maxWidth = column.maxWidth ?? Number.POSITIVE_INFINITY;
+      widths.push(typeof width === "string" ? width : Math.min(
+        getEffectiveColumnMaxWidth(column),
+        Math.max(getEffectiveColumnMinWidth(column), width),
+      ));
+    }
 
-      return Math.min(maxWidth, Math.max(minWidth, width));
-    });
+    return widths;
   }, [containerWidth, state.columnState, visibleColumns]);
+  // 요약 셀은 고정 열이 없어도 열 위치와 span을 계산할 때 이 투영을 사용한다.
+  const needsColumnPinning = Boolean(summary) ||
+    visibleColumns.some((column) => state.columnState[column.id]?.pinned !== undefined) ||
+    state.columnGroups.some((group) => state.columnGroupState[group.id]?.pinned !== undefined);
   const columnPinningBlocks = useMemo(() => {
+    if (!needsColumnPinning) return [];
+
     const groupIdByColumnId = new Map<string, string>();
 
     for (const group of state.columnGroups) {
@@ -2663,10 +3070,12 @@ function CominsTableInner<TData, TGroup>(
       }];
     });
 
-  }, [columnWidths, state.columnGroupState, state.columnGroups, state.columnState, visibleColumns]);
+  }, [columnWidths, needsColumnPinning, state.columnGroupState, state.columnGroups, state.columnState, visibleColumns]);
   const columnPinning = useMemo(
-    () => resolveCominsColumnPinning(columnPinningBlocks, containerWidth),
-    [columnPinningBlocks, containerWidth],
+    () => needsColumnPinning
+      ? resolveCominsColumnPinning(columnPinningBlocks, containerWidth)
+      : EMPTY_COMINS_COLUMN_PINNING,
+    [columnPinningBlocks, containerWidth, needsColumnPinning],
   );
   const getPinnedColumnAttributes = (columnId: string) => {
     const pin = columnPinning.columns.get(columnId);
@@ -2706,7 +3115,6 @@ function CominsTableInner<TData, TGroup>(
     typeof tableWidth === "number" && Number.isFinite(tableWidth)
       ? Math.round(tableWidth)
       : 0;
-  const headerRows = useMemo(() => getCominsHeaderRows(state), [state]);
   const normalizedColumnFilters = useMemo(
     () => filteringRequested
       ? normalizeCominsColumnFilterModel({
@@ -2721,38 +3129,34 @@ function CominsTableInner<TData, TGroup>(
     () => new Map(normalizedColumnFilters.map((rule) => [rule.column.id, rule] as const)),
     [normalizedColumnFilters],
   );
-  const filterSourceRows = useMemo(() => state.rows.map((data, dataIndex) => ({ data, dataIndex, id: state.rowIds[dataIndex]! })), [state.rows, state.rowIds]);
+  const filterSourceRows = useMemo(() => filteringRequested
+    ? state.rows.map((data, dataIndex) => ({ data, dataIndex, id: state.rowIds[dataIndex]! }))
+    : [], [filteringRequested, state.rows, state.rowIds]);
   const filteredDataIndexes = useMemo(
     () => filteringRequested
       ? getCominsFilteredRowIndexes({
           columns: state.columns,
           model: columnFiltering?.model,
-          rows: state.rows.map((data, dataIndex) => ({
-            data,
-            dataIndex,
-            id: state.rowIds[dataIndex]!,
-          })),
+          rows: filterSourceRows,
         })
       : state.rows.map((_row, index) => index),
-    [columnFiltering?.model, filteringRequested, state.columns, state.rowIds, state.rows],
+    [columnFiltering?.model, filteringRequested, state.columns, filterSourceRows, state.rows],
   );
-  const filteredRows = useMemo(
-    () => filteredDataIndexes.flatMap((dataIndex) => {
+  const treeSummaryRows = treeContext?.summaryRows;
+  const needsSummaryRows = Boolean(summary) && treeSummaryRows == null;
+  const filteredSummaryRows = useMemo(
+    () => needsSummaryRows ? filteredDataIndexes.flatMap((dataIndex) => {
       const row = state.rows[dataIndex];
-
       return row === undefined ? [] : [row];
-    }),
-    [filteredDataIndexes, state.rows],
-  );
-  const summaryValues = useMemo(
-    () => (summary ? resolveCominsSummaryValues(treeContext?.summaryRows ?? filteredRows, visibleColumns, summary) : null),
-    [filteredRows, summary, treeContext?.summaryRows, visibleColumns],
+    }) : undefined,
+    [filteredDataIndexes, needsSummaryRows, state.rows],
   );
   const summaryCells = useMemo(() => {
     if (!summary) {
       return [];
     }
 
+    const summaryValues = resolveCominsSummaryValues(treeSummaryRows ?? filteredSummaryRows ?? [], visibleColumns, summary);
     const cells: Array<{
       className?: string;
       colSpan: number;
@@ -2765,7 +3169,7 @@ function CominsTableInner<TData, TGroup>(
 
     while (columnIndex < visibleColumns.length) {
       const column = visibleColumns[columnIndex]!;
-      const configuredColumn = summary.columns[column.id];
+      const configuredColumn = Object.hasOwn(summary.columns, column.id) ? summary.columns[column.id] : undefined;
       const config =
         typeof configuredColumn === "object" && configuredColumn !== null ? configuredColumn : undefined;
       const requestedColSpan = config?.colSpan;
@@ -2775,21 +3179,23 @@ function CominsTableInner<TData, TGroup>(
           : 1;
       const colSpan = Math.min(normalizedColSpan, visibleColumns.length - columnIndex);
 
+      const values = summaryValues.values;
+      const value = Object.hasOwn(values, column.id) ? values[column.id] : undefined;
       cells.push({
         className: config?.className,
         colSpan,
         column,
         startIndex: columnIndex,
         style: config?.style,
-        value: summaryValues?.renderedColumnIds.has(column.id)
-          ? summaryValues.values[column.id]
-          : summaryValues?.values[column.id] ?? (cells.length === 0 ? summary.label : null),
+        value: summaryValues.renderedColumnIds.has(column.id)
+          ? value
+          : value ?? (cells.length === 0 ? summary.label : null),
       });
       columnIndex += colSpan;
     }
 
     return cells;
-  }, [summary, summaryValues, visibleColumns]);
+  }, [summary, treeSummaryRows, filteredSummaryRows, visibleColumns]);
   const groupingAggregations = rowGrouping?.aggregations;
   const groupingGetGroupId = rowGrouping?.getGroupId;
   const groupingGetGroupLabel = rowGrouping?.getGroupLabel;
@@ -2911,19 +3317,7 @@ function CominsTableInner<TData, TGroup>(
           }
       : null;
 
-  transferSnapshotRef.current = normalizedTableTransfer && transferEndpoint
-    ? {
-        config: normalizedTableTransfer,
-        endpoint: transferEndpoint,
-        instanceId: tableInstanceId,
-        root: tableRootRef.current,
-        viewport: containerRef.current,
-      }
-    : null;
-
-  useCominsTableTransferRegistration({ config: normalizedTableTransfer, snapshot: transferSnapshotRef, root: tableRootRef, viewport: containerRef });
-
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (!groupingProjection || !orderedGroupModel) {
       previousGroupedDataIndexesRef.current = null;
       pendingGroupDisclosureFocusRef.current = null;
@@ -2980,7 +3374,8 @@ function CominsTableInner<TData, TGroup>(
   }, [groupingProjection, orderedGroupModel]);
   const sortedRowIndexes = useMemo(
     () => (treeContext || groupingActive ? null : getCominsSortedRowIndexes(state, filteredDataIndexes)),
-    [filteredDataIndexes, groupingActive, state, treeContext],
+    // Layout and selection changes do not change row order.
+    [filteredDataIndexes, groupingActive, state.columns, state.rows, state.sortModel, treeContext],
   );
   const projectedDataIndexes = useMemo(
     () => groupingProjection
@@ -2989,6 +3384,9 @@ function CominsTableInner<TData, TGroup>(
     [filteredDataIndexes, groupingProjection, sortedRowIndexes],
   );
   const selectionRowIds = useMemo(() => projectedDataIndexes.map(index => state.rowIds[index]!), [projectedDataIndexes, state.rowIds]);
+  const rangeMembership = useMemo(() => cellSelection && state.selection.range
+    ? getCellRangeMembership(visibleColumns, state.selection.range, selectionRowIds)
+    : null, [cellSelection, state.selection.range, visibleColumns, selectionRowIds]);
   const visibleRowCount = projectedDataIndexes.length;
   const visibleSlotCount = viewportContext?.data.rowCount ?? groupingProjection?.entries.length ?? visibleRowCount;
   const { pageSize, maxPageIndex, effectivePageIndex, pageStartIndex } = getCorePageProjection(visibleRowCount, state.pagination);
@@ -3023,7 +3421,6 @@ function CominsTableInner<TData, TGroup>(
       lastCellAnchorRef.current = visibleSelectedCells?.at(-1) ?? null;
     }
     rangeDragAnchorRef.current = null;
-    rangeDragLastAddressRef.current = null;
     commitState({
       ...current,
       selection: {
@@ -3088,72 +3485,91 @@ function CominsTableInner<TData, TGroup>(
   ]);
   const rowLayoutKey = `${detailContentWidth}:${visibleColumns.map((column, index) => `${column.id}:${columnWidths[index]}`).join("|")}:${JSON.stringify(theme ?? state.theme)}:${rowHeight}`;
   const rowContentRevision = useMemo(() => ({}), [columns, rowProps?.style, className, style, theme, rowFontRevision]);
+  const autoRowHeightEnabled = Boolean(getRowHeight);
+  useCominsLayoutEffect(() => {
+    const measurements = rowMeasurementsRef.current;
+    if (!autoRowHeightEnabled) {
+      measurements.clear();
+      return;
+    }
+    reconcileCominsRowMeasurements(measurements, state.rowIds, state.rows, {
+      layoutKey: rowLayoutKey,
+      contentRevision: rowContentRevision,
+    });
+  }, [autoRowHeightEnabled, rowContentRevision, rowLayoutKey, state.rowIds, state.rows]);
   const viewportIndexById = useMemo(() => viewportContext ? new Map(effectiveData.map((row, index) => [getRowId!(row, index), viewportContext.indices[index]!] as const)) : null, [effectiveData, getRowId, viewportContext?.indices]);
-  const rowProjection = useMemo(() => {
-    const source = { rows: state.rows, rowIds: state.rowIds, dataIndexes: projectedDataIndexes };
-    if (viewportIndexById) return projectReactRows({ ...source, mode: "viewport", absoluteIndexById: viewportIndexById, rowCount: viewportContext!.data.rowCount });
-    if (groupingProjection) return projectReactRows({ ...source, mode: "grouped", projection: groupingProjection });
-    return treeContext ? projectReactRows({ ...source, mode: "tree" }) : projectReactRows({ ...source, mode: "flat", virtualized: true });
-  }, [state.rows, state.rowIds, projectedDataIndexes, viewportIndexById, groupingProjection, treeContext !== undefined]);
+  const canUseFixedTreeSlots = virtualized && Boolean(treeContext) && !getRowHeight;
+  const fixedTreeRows = useMemo(
+    () => canUseFixedTreeSlots && Number.isFinite(rowHeight) && rowHeight >= 1 &&
+      state.rows.findIndex(row => row === undefined) === -1 &&
+      state.rowIds.findIndex(rowId => rowId === undefined) === -1,
+    [canUseFixedTreeSlots, rowHeight, state.rows, state.rowIds],
+  );
+  const fixedVirtualRows = virtualized && !viewportContext && (!treeContext || fixedTreeRows) &&
+    !groupingProjection && !getRowHeight && !rowDetailEnabled;
   const fullProjectionSlots = useMemo<Array<CominsVirtualSlot<TData>>>(() => {
+    if (fixedVirtualRows) return [];
+    const slots: Array<CominsVirtualSlot<TData>> = [];
     const safeRowHeight = Math.max(1, rowHeight);
-    return rowProjection.entries.flatMap<CominsVirtualSlot<TData>>((projectionEntry) => {
-      if (projectionEntry.kind === "placeholder") return [];
-      if (projectionEntry.kind === "group") {
-        return [{
-          groupId: projectionEntry.groupId,
-          height: safeRowHeight,
-          key: projectionEntry.key,
-          kind: "group",
-        }];
+    const appendDataSlot = (dataIndex: number, rowId: CominsRowId | undefined, visibleLeafIndex: number) => {
+      if (rowId === undefined) return;
+      const absoluteIndex = viewportIndexById?.get(rowId);
+      if (viewportIndexById && absoluteIndex === undefined) return;
+      const visibleIndex = absoluteIndex ?? visibleLeafIndex;
+      const row = state.rows[dataIndex];
+      if (row === undefined) return;
+
+      let detail: CominsDataVirtualSlot<TData>["detail"] | null = null;
+      const resolvedHeight = resolveCominsRowHeight({
+        value: getRowHeight?.({ row: createEventRow({ dataIndex, row, rowId, visibleIndex, absoluteIndex }) }),
+        rowHeight, estimate: estimatedRowHeight, measurement: rowMeasurementsRef.current.get(rowId), row, layoutKey: rowLayoutKey, contentRevision: rowContentRevision,
+      });
+
+      if (effectiveExpandedRowIdSet.has(rowId)) {
+        const params = { row: createEventRow({ dataIndex, row, rowId, visibleIndex }) };
+        const normalized = normalizeCominsDetailHeight(getRowDetailHeight?.(params));
+
+        detail =
+          normalized.mode === "auto"
+            ? {
+                ...resolveCominsMeasuredDetailHeight(
+                  detailMeasurementsRef.current,
+                  rowId,
+                  detailContentWidth,
+                  normalizeCominsDetailEstimate(estimatedRowDetailHeight, rowHeight),
+                ),
+                mode: "auto",
+              }
+            : { estimated: false, height: normalized.height, mode: "fixed" };
       }
 
-      const { dataIndex, rowId } = projectionEntry;
-      const absoluteIndex = projectionEntry.absoluteIndex;
-      const visibleIndex = absoluteIndex ?? projectionEntry.visibleLeafIndex;
-      if (viewportIndexById && absoluteIndex === undefined) return [];
-        const row = state.rows[dataIndex];
+      const slot = createCominsDataVirtualSlot({
+        dataIndex,
+        detail,
+        row,
+        rowHeight: resolvedHeight.height,
+        autoHeight: resolvedHeight.auto,
+        rowId,
+        visibleIndex,
+      });
+      slot.absoluteIndex = absoluteIndex;
+      slots.push(slot);
+    };
 
-        if (row === undefined || rowId === undefined) {
-          return [];
+    if (groupingProjection && !viewportIndexById) {
+      for (const entry of groupingProjection.entries) {
+        if (entry.kind === "group") {
+          slots.push({ groupId: entry.groupId, height: safeRowHeight, key: entry.key, kind: "group" });
+        } else {
+          appendDataSlot(entry.dataIndex, entry.rowId, entry.visibleLeafIndex);
         }
-
-        let detail: CominsDataVirtualSlot<TData>["detail"] | null = null;
-        const resolvedHeight = resolveCominsRowHeight({
-          value: getRowHeight?.({ row: createEventRow({ dataIndex, row, rowId, visibleIndex, absoluteIndex }) }),
-          rowHeight, estimate: estimatedRowHeight, measurement: rowMeasurementsRef.current.get(rowId), row, layoutKey: rowLayoutKey, contentRevision: rowContentRevision,
-        });
-
-        if (effectiveExpandedRowIdSet.has(rowId)) {
-          const params = { row: createEventRow({ dataIndex, row, rowId, visibleIndex }) };
-          const normalized = normalizeCominsDetailHeight(getRowDetailHeight?.(params));
-
-          detail =
-            normalized.mode === "auto"
-              ? {
-                  ...resolveCominsMeasuredDetailHeight(
-                    detailMeasurementsRef.current,
-                    rowId,
-                    detailContentWidth,
-                    normalizeCominsDetailEstimate(estimatedRowDetailHeight, rowHeight),
-                  ),
-                  mode: "auto",
-                }
-              : { estimated: false, height: normalized.height, mode: "fixed" };
-        }
-
-        return [
-          { ...createCominsDataVirtualSlot({
-            dataIndex,
-            detail,
-            row,
-            rowHeight: resolvedHeight.height,
-            autoHeight: resolvedHeight.auto,
-            rowId,
-            visibleIndex,
-          }), absoluteIndex },
-        ];
-    });
+      }
+    } else {
+      projectedDataIndexes.forEach((dataIndex, visibleLeafIndex) => {
+        appendDataSlot(dataIndex, state.rowIds[dataIndex], visibleLeafIndex);
+      });
+    }
+    return slots;
   }, [
     detailContentWidth,
     rowLayoutKey,
@@ -3165,10 +3581,12 @@ function CominsTableInner<TData, TGroup>(
     effectiveExpandedRowIdSet,
     estimatedRowDetailHeight,
     getRowDetailHeight,
-    rowProjection,
-    rowHeight,
+    fixedVirtualRows,
+    groupingProjection,
+    projectedDataIndexes,
     state.rowIds,
     state.rows,
+    rowHeight,
   ]);
   const mixedProjection = useMemo<CominsMixedVirtualProjection<TData> | null>(() => {
     if (viewportContext || !virtualized || (effectiveExpandedRowIdSet.size === 0 && !fullProjectionSlots.some(slot => slot.kind === "data" && (slot.autoHeight || slot.rowHeight !== rowHeight)))) {
@@ -3204,26 +3622,29 @@ function CominsTableInner<TData, TGroup>(
     virtualized,
     viewportContext !== undefined,
   ]);
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (!treeContext) return;
     treeContext.drag.navigateRef.current = (rowId) => {
       const viewport = containerRef.current;
-      const index = fullProjectionSlots.findIndex(slot => slot.kind === "data" && slot.rowId === rowId);
+      const index = fixedVirtualRows
+        ? state.rowIds.indexOf(rowId)
+        : fullProjectionSlots.findIndex(slot => slot.kind === "data" && slot.rowId === rowId);
       if (!viewport || index < 0) return;
       if (!virtualized) {
         scrollCominsRowIntoView(viewport, index);
         return;
       }
-      const total = mixedProjection?.heightIndex.getTotalHeight() ?? fullProjectionSlots.length * rowHeight;
+      const fixedRowCount = fixedVirtualRows ? state.rowIds.length : fullProjectionSlots.length;
+      const total = mixedProjection?.heightIndex.getTotalHeight() ?? fixedRowCount * rowHeight;
       const top = mixedProjection?.heightIndex.getPrefixHeight(index) ?? index * rowHeight;
-      const height = getCominsSlotHeight(fullProjectionSlots[index]!, rowHeight);
+      const height = fixedVirtualRows ? rowHeight : getCominsSlotHeight(fullProjectionSlots[index]!, rowHeight);
       const scale = getCominsScrollScale(total, viewport.clientHeight).scrollScale;
       const logicalTop = viewport.scrollTop * scale;
       const target = top < logicalTop ? top : top + height > logicalTop + viewport.clientHeight ? top + height - viewport.clientHeight : logicalTop;
       if (target !== logicalTop) setCominsScrollTop(viewport, getCominsPhysicalScrollTop(target, total, viewport.clientHeight));
     };
     return () => { treeContext.drag.navigateRef.current = null; };
-  }, [treeContext, fullProjectionSlots, mixedProjection, rowHeight, virtualized]);
+  }, [treeContext, fixedVirtualRows, fullProjectionSlots, mixedProjection, rowHeight, state.rowIds, virtualized]);
   const viewportConfigurationKey = viewportContext ? `${typeof viewportContext.data.revision}:${viewportContext.data.revision}:${viewportContext.data.rowCount}:${viewportContext.data.blockSize}:${rowLayoutKey}:${estimatedRowHeight}:${viewportContext.config.heightCacheSize}` : "";
   const viewportIndexKey = useMemo(() => ({}), [viewportConfigurationKey, rowContentRevision]);
   const viewportHeightIndex = useMemo(() => {
@@ -3244,7 +3665,7 @@ function CominsTableInner<TData, TGroup>(
     viewportAnchor = { index, offset: logical - previousViewportIndex.getPrefixHeight(index), previousPhysicalScrollTop: physical };
   }
   const viewportAnchorLogical = viewportAnchor && viewportHeightIndex ? viewportHeightIndex.getPrefixHeight(viewportAnchor.index) + Math.min(viewportAnchor.offset, viewportHeightIndex.getHeight(viewportAnchor.index)) : undefined;
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (!viewportHeightIndex) return;
     committedViewportIndexRef.current = { key: viewportIndexKey, index: viewportHeightIndex };
     viewportMeasurementAnchorRef.current = null;
@@ -3265,18 +3686,20 @@ function CominsTableInner<TData, TGroup>(
           : null;
         logicalAnchorTransactionRef.current = nextTransaction;
         setLogicalAnchorTransaction(nextTransaction);
-        pendingScrollTopRef.current = currentPhysical;
-        setScrollTop(currentPhysical);
+        requestScrollTop(currentPhysical);
         return;
       }
       const targetLogical = Math.min(Math.max(0, viewportAnchorLogical), Math.max(0, viewportHeightIndex.getTotalHeight() - viewportHeight));
       const requestedPhysical = getCominsPhysicalScrollTop(targetLogical, viewportHeightIndex.getTotalHeight(), viewportHeight);
+      if (targetLogical === 0 && requestedPhysical === 0 && element.scrollTop === 0 &&
+          logicalAnchorTransactionRef.current === null && requestedScrollTopRef.current === 0 && scrollTop === 0) {
+        return;
+      }
       setCominsScrollTop(element, requestedPhysical);
       const transaction = { actualPhysical: element.scrollTop, requestedPhysical, targetLogical, revision: ++anchorRevisionRef.current };
       logicalAnchorTransactionRef.current = transaction;
       setLogicalAnchorTransaction(transaction);
-      pendingScrollTopRef.current = element.scrollTop;
-      setScrollTop(element.scrollTop);
+      requestScrollTop(element.scrollTop);
     }
   }, [viewportHeightIndex, viewportAnchorLogical, viewportAnchor?.previousPhysicalScrollTop, viewportHeight, detailLayoutVersion]);
   const detailObserverSnapshotCandidate = useMemo<
@@ -3295,9 +3718,10 @@ function CominsTableInner<TData, TGroup>(
     [containerHeight, detailContentWidth, mixedProjection, rowHeight, rowLayoutKey, rowContentRevision, fullProjectionSlots, getRowHeight, viewportContext?.data.retainRange],
   );
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     committedDetailObserverSnapshotRef.current =
       detailObserverSnapshotCandidate;
+    committedDetailRegistrationRef.current = detailRegistrationToken;
 
     if (detailElementsRef.current.size === 0) {
       disconnectDetailObserverIfIdle();
@@ -3407,7 +3831,16 @@ function CominsTableInner<TData, TGroup>(
         mixed: false,
         renderOffset,
         scrollHeight: physicalTotalHeight,
-        slots: fullProjectionSlots.slice(startIndex, endIndex),
+        slots: fixedVirtualRows
+          ? projectedDataIndexes.slice(startIndex, endIndex).flatMap((dataIndex, offset) => {
+              const row = state.rows[dataIndex];
+              const rowId = state.rowIds[dataIndex];
+              if (row === undefined || rowId === undefined) return [];
+              return [createCominsDataVirtualSlot({
+                dataIndex, detail: null, row, rowId, rowHeight: safeRowHeight, visibleIndex: startIndex + offset,
+              })];
+            })
+          : fullProjectionSlots.slice(startIndex, endIndex),
       };
     }
 
@@ -3422,11 +3855,15 @@ function CominsTableInner<TData, TGroup>(
   }, [
     containerHeight,
     detailLayoutVersion,
+    fixedVirtualRows,
     fullProjectionSlots,
     groupingActive,
     logicalAnchorTransaction,
     mixedProjection,
     pageStartIndex,
+    projectedDataIndexes,
+    state.rowIds,
+    state.rows,
     rowHeight,
     scrollTop,
     pageSize,
@@ -3452,14 +3889,18 @@ function CominsTableInner<TData, TGroup>(
               mixed: true,
             }
           : {
-              keys: fullProjectionSlots.map((slot) => slot.key),
+              keys: fixedVirtualRows
+                ? selectionRowIds.map(getCominsDataSlotKey)
+                : fullProjectionSlots.map((slot) => slot.key),
               mixed: false,
               rowHeight: Math.max(1, rowHeight),
               visibleRowCount: visibleSlotCount,
             },
     [
       mixedProjection,
+      fixedVirtualRows,
       fullProjectionSlots,
+      selectionRowIds,
       rowHeight,
       virtualized,
       visibleSlotCount,
@@ -3492,13 +3933,16 @@ function CominsTableInner<TData, TGroup>(
     pendingDetailAnchor?.status === "pending"
       ? pendingDetailAnchor
       : pendingVirtualAnchor;
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (viewportContext) return;
     if (!currentVirtualProjection) {
       previousVirtualProjectionRef.current = null;
       pendingDetailAnchorRef.current = null;
-      logicalAnchorTransactionRef.current = null;
-      setLogicalAnchorTransaction(null);
+      // The ref tracks the last queued transaction, including updates React has not rendered.
+      if (logicalAnchorTransactionRef.current !== null) {
+        logicalAnchorTransactionRef.current = null;
+        setLogicalAnchorTransaction(null);
+      }
       return;
     }
 
@@ -3531,7 +3975,7 @@ function CominsTableInner<TData, TGroup>(
       pendingDetailAnchorRef.current = null;
       logicalAnchorTransactionRef.current = null;
       setLogicalAnchorTransaction(null);
-      setScrollTop(viewport.scrollTop);
+      requestScrollTop(viewport.scrollTop);
       return;
     }
 
@@ -3556,9 +4000,8 @@ function CominsTableInner<TData, TGroup>(
         ? latestLogicalTransaction
         : null;
       logicalAnchorTransactionRef.current = nextLogicalTransaction;
-      pendingScrollTopRef.current = currentPhysicalScrollTop;
       setLogicalAnchorTransaction(nextLogicalTransaction);
-      setScrollTop(currentPhysicalScrollTop);
+      requestScrollTop(currentPhysicalScrollTop);
       return;
     }
 
@@ -3644,16 +4087,13 @@ function CominsTableInner<TData, TGroup>(
       pendingDetailAnchorRef.current = null;
     }
     logicalAnchorTransactionRef.current = nextAnchorTransaction;
-    pendingScrollTopRef.current = actualPhysicalScrollTop;
     setLogicalAnchorTransaction(nextAnchorTransaction);
-    setScrollTop(actualPhysicalScrollTop);
+    requestScrollTop(actualPhysicalScrollTop);
   }, [currentVirtualProjection, pendingAnchorTransaction]);
-  useLayoutEffect(() => {
-    // Wait for both controlled data and the anchor-adjusted virtual window.
-    // Fixed-height virtual slots reuse DOM nodes, so either pending update
-    // can otherwise change the identity of an already focused handle.
-    if (state.rows === effectiveData && (!virtualized || containerRef.current?.scrollTop === scrollTop)) {
-      treeContext?.drag.restoreFocus();
+  useCominsLayoutEffect(() => {
+    // Fixed-height virtual slots reuse DOM nodes while the scroll anchor settles.
+    if (!virtualized || containerRef.current?.scrollTop === scrollTop) {
+      treeContext?.drag.restoreFocus(state.rowIds, state.rows, effectiveData);
     }
   });
   const currentTheme = theme ?? state.theme;
@@ -3666,18 +4106,47 @@ function CominsTableInner<TData, TGroup>(
   const selectedRowIdSet = useMemo(() => new Set(state.selection.rowIds), [state.selection.rowIds]);
   const hasHorizontalOverflow =
     typeof columnWidthTotal === "number" && containerWidth > 0 ? columnWidthTotal > containerWidth + 1 : false;
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
+    const scrollbarAppeared = hasHorizontalOverflow && !hadHorizontalOverflow.current;
+    hadHorizontalOverflow.current = hasHorizontalOverflow;
+    if (!scrollbarAppeared) return;
+    const measuredEnd = measuredViewportEnd.current;
+    measuredViewportEnd.current = null;
+    const body = containerRef.current;
+    if (virtualized || !body || !measuredEnd || measuredEnd.geometry !== viewportGeometry ||
+        measuredEnd.clientHeight <= body.clientHeight || measuredEnd.scrollHeight !== body.scrollHeight) return;
+
+    // Preserve the previous end only if the content and the current scroll position still agree.
+    const previousEnd = measuredEnd.scrollHeight - measuredEnd.clientHeight;
+    if (Math.abs(body.scrollTop - previousEnd) <= 0.5) {
+      setCominsScrollTop(body, body.scrollHeight);
+    }
+  }, [hasHorizontalOverflow, virtualized, viewportGeometry]);
+  useCominsLayoutEffect(() => {
+    // ResizeObserver delivers the initial scrollbar geometry with the first viewport measurement.
+    if (measuredContainerWidth === undefined && viewportMeasurements.current !== undefined) return;
+
     const nextContentWidth = containerRef.current?.scrollWidth ?? 0;
     const nextViewportOuterWidth = containerRef.current?.offsetWidth ?? 0;
     const nextViewportWidth = containerRef.current?.clientWidth ?? 0;
+    // Avoid scheduling a second update for geometry already published by the observer.
+    const observed = observedHorizontalGeometry.current;
+    if (observed &&
+        Math.abs(observed.scrollWidth - nextContentWidth) <= 0.5 &&
+        Math.abs(observed.outerWidth - nextViewportOuterWidth) <= 0.5 &&
+        Math.abs(observed.viewportWidth - nextViewportWidth) <= 0.5) {
+      return;
+    }
 
-    setHorizontalScrollContentWidth((current) =>
-      Math.abs(current - nextContentWidth) > 0.5 ? nextContentWidth : current);
-    setHorizontalViewportOuterWidth((current) =>
-      Math.abs(current - nextViewportOuterWidth) > 0.5 ? nextViewportOuterWidth : current);
-    setHorizontalViewportWidth((current) =>
-      Math.abs(current - nextViewportWidth) > 0.5 ? nextViewportWidth : current);
-  }, [containerWidth, hasHorizontalOverflow, tableWidth]);
+    observedHorizontalGeometry.current = null;
+    setViewportGeometry(current => {
+      const scrollWidth = Math.abs(current.scrollWidth - nextContentWidth) > 0.5 ? nextContentWidth : current.scrollWidth;
+      const outerWidth = Math.abs(current.outerWidth - nextViewportOuterWidth) > 0.5 ? nextViewportOuterWidth : current.outerWidth;
+      const viewportWidth = Math.abs(current.viewportWidth - nextViewportWidth) > 0.5 ? nextViewportWidth : current.viewportWidth;
+      if (scrollWidth === current.scrollWidth && outerWidth === current.outerWidth && viewportWidth === current.viewportWidth) return current;
+      return { ...current, scrollWidth, outerWidth, viewportWidth };
+    });
+  }, [measuredContainerWidth, hasHorizontalOverflow, tableWidth]);
   const synchronizedHorizontalViewportWidth =
     horizontalViewportWidth > 0
       ? horizontalViewportWidth
@@ -3717,8 +4186,26 @@ function CominsTableInner<TData, TGroup>(
       0,
     ) + stateRowCount * rowHeight;
   const emptyFillerHeight = virtualized ? 0 : Math.max(0, containerHeight - renderedRowsHeight);
+  const mayUseNativeViewport = measuredContainerWidth === undefined && horizontalViewportWidth === 0 &&
+    !virtualized && !viewportContext && !summary &&
+    !needsColumnPinning && !rowDetailEnabled && !getRowHeight && !resolvedLoading && !resolvedLoadingMore &&
+    columnWidthTotal !== undefined && visibleColumns.length > 0;
+  useCominsLayoutEffect(() => {
+    viewportFit.current = mayUseNativeViewport && columnWidthTotal !== undefined
+      ? { columnWidthTotal, renderedRowsHeight }
+      : null;
+    const measurement = viewportMeasurements.current;
+    const viewport = containerRef.current;
+    if (measuredContainerWidth === undefined && measurement && viewport &&
+        !viewportFitsNativeLayout(viewport, headerRef.current, viewportFit.current, measurement)) {
+      setViewportGeometry(measurement);
+    }
+  }, [mayUseNativeViewport, measuredContainerWidth, columnWidthTotal, renderedRowsHeight]);
+  const nativeViewportTableWidth = mayUseNativeViewport && typeof tableWidth === "number"
+    ? `max(100%, ${tableWidth}px)`
+    : tableWidth;
   const renderedHeaderVisible = state.showHeader && (persistHeaderWhenEmpty || !isEmpty || resolvedLoading);
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     const scrollLeft = containerRef.current?.scrollLeft ?? 0;
 
     // 새 Header·Summary만 현재 body 위치에 맞추고 활성 스크롤 영역은 건드리지 않는다.
@@ -3742,9 +4229,10 @@ function CominsTableInner<TData, TGroup>(
     anchorRowId: CominsRowId,
     focusRowId: CominsRowId,
   ) => {
-    if (groupingProjection) {
-      const anchorIndex = groupingProjection.visibleLeafRowIds.indexOf(anchorRowId);
-      const focusIndex = groupingProjection.visibleLeafRowIds.indexOf(focusRowId);
+    const visibleIds = groupingProjection?.visibleLeafRowIds ?? (filteringRequested ? selectionRowIds : null);
+    if (visibleIds) {
+      const anchorIndex = visibleIds.indexOf(anchorRowId);
+      const focusIndex = visibleIds.indexOf(focusRowId);
 
       if (anchorIndex < 0 || focusIndex < 0) {
         return [focusRowId];
@@ -3753,7 +4241,7 @@ function CominsTableInner<TData, TGroup>(
       const start = Math.min(anchorIndex, focusIndex);
       const end = Math.max(anchorIndex, focusIndex);
 
-      return groupingProjection.visibleLeafRowIds.slice(start, end + 1);
+      return visibleIds.slice(start, end + 1);
     }
 
     const visibleRowIndexes = treeContext ? current.rows.map((_row, index) => index) : getCominsSortedRowIndexes(current);
@@ -3796,6 +4284,12 @@ function CominsTableInner<TData, TGroup>(
         return entry ? [entry.rowId] : [];
       });
 
+      if (!viewportContext && rowIds.length > 0 && state.rowIds !== current.rowIds) {
+        // A previous render's indexes still identify its rows, but deleted rows cannot be selected.
+        const currentRowIds = new Set(current.rowIds);
+        return selectRows(current, rowIds.filter((rowId) => currentRowIds.has(rowId)));
+      }
+
       return selectRows(current, rowIds);
     });
   };
@@ -3831,31 +4325,46 @@ function CominsTableInner<TData, TGroup>(
 
     suppressed.cleanup();
     suppressed.cleanup = () => undefined;
+    delete suppressed.pendingPointerId;
     suppressed.timer = window.setTimeout(() => {
       if (suppressedSortClickRef.current === suppressed) {
         suppressedSortClickRef.current = null;
       }
     }, 0);
   };
-  const keepSuppressedSortClickUntilPointerEnd = () => {
+  const suppressSortClickAfterResize = (columnId: string) => {
+    // A canceled column drag still owns the suppression until its own pointer ends.
+    if (suppressedSortClickRef.current?.pendingPointerId !== undefined) {
+      return;
+    }
+
+    suppressNextSortClick(columnId);
+    scheduleSuppressedSortClickClear();
+  };
+  const keepSuppressedSortClickUntilPointerEnd = (pointerId: number) => {
     const suppressed = suppressedSortClickRef.current;
 
     if (!suppressed) {
       return;
     }
 
-    const handlePointerUp = () => scheduleSuppressedSortClickClear();
-    const handlePointerCancel = () => clearSuppressedSortClick();
+    const handlePointerUp = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) scheduleSuppressedSortClickClear();
+    };
+    const handlePointerCancel = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) clearSuppressedSortClick();
+    };
     const handleWindowBlur = () => clearSuppressedSortClick();
 
     suppressed.cleanup();
+    suppressed.pendingPointerId = pointerId;
     suppressed.cleanup = () => {
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
       window.removeEventListener("blur", handleWindowBlur);
     };
-    window.addEventListener("pointerup", handlePointerUp, { once: true });
-    window.addEventListener("pointercancel", handlePointerCancel, { once: true });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
     window.addEventListener("blur", handleWindowBlur, { once: true });
   };
   const consumeSuppressedSortClick = (columnId: string) => {
@@ -3863,7 +4372,10 @@ function CominsTableInner<TData, TGroup>(
       return false;
     }
 
-    clearSuppressedSortClick();
+    // The canceled pointer is still down, so this click came from another pointer.
+    if (suppressedSortClickRef.current.pendingPointerId === undefined) {
+      clearSuppressedSortClick();
+    }
 
     return true;
   };
@@ -3885,11 +4397,13 @@ function CominsTableInner<TData, TGroup>(
   };
 
   const getColumnMoveTarget = (clientX: number, clientY: number): CominsColumnMoveHeader | null => {
-    const targetHeader = document
+    const tableRoot = tableRootRef.current;
+    if (!tableRoot) return null;
+    const targetHeader = tableRoot.ownerDocument
       .elementFromPoint(clientX, clientY)
       ?.closest<HTMLElement>("[data-comins-column-id], [data-comins-column-group-id]");
 
-    if (!targetHeader) {
+    if (!targetHeader || targetHeader.closest("[data-comins-table-instance-id]") !== tableRoot) {
       return null;
     }
 
@@ -3935,13 +4449,29 @@ function CominsTableInner<TData, TGroup>(
   };
 
   useImperativeHandle(
-    ref,
-    () => ({
-      copySelection: async (target = "auto") => {
-        const result = prepareSelectionCopy(target);
-        if (!result) return null;
-        await writeCominsClipboardText(result.text);
-        return result.text;
+    tableRef,
+    () => exposeCominsHandle(handleOwner, {
+      releaseFocus: () => {
+        const root = tableRootRef.current;
+        const doc = root?.ownerDocument;
+        const view = doc?.defaultView;
+        const focused = doc?.activeElement;
+
+        if (!root || !doc || !view || !(focused instanceof view.HTMLElement) || !root.contains(focused)) {
+          return false;
+        }
+
+        focused.blur();
+        return doc.activeElement !== focused;
+      },
+      copySelection: (target = "auto") => {
+        try {
+          const result = prepareSelectionCopy(target);
+          // 완료 대기는 문자열만 보유하고 컴포넌트 컨텍스트를 보유하지 않는다.
+          return result ? writeCominsClipboardText(result.text) : Promise.resolve(null);
+        } catch (error) {
+          return Promise.reject(error);
+        }
       },
       fillSelection: (direction) => cellFill.fillSelection(direction),
       getSelectedRows: () => selectedRowData(stateRef.current),
@@ -4029,15 +4559,20 @@ function CominsTableInner<TData, TGroup>(
 
             return rowId === undefined ? [] : [rowId];
           });
-          const sourceRowId = visibleRowIds[sourceIdx];
+          const { pageStartIndex, pageSize } = virtualized
+            ? { pageStartIndex: 0, pageSize: visibleRowIds.length }
+            : getCorePageProjection(visibleRowIds.length, current.pagination);
+          const pageRowCount = Math.min(pageSize, visibleRowIds.length - pageStartIndex);
 
-          if (sourceRowId === undefined || targetIdx < 0 || sourceIdx < 0) {
+          if (!Number.isInteger(sourceIdx) || sourceIdx < 0 || sourceIdx >= pageRowCount ||
+              !Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= pageRowCount) {
             return current;
           }
 
+          const sourceRowId = visibleRowIds[pageStartIndex + sourceIdx];
+          if (sourceRowId === undefined) return current;
           const nextVisibleRowIds = visibleRowIds.filter((rowId) => rowId !== sourceRowId);
-          const targetPosition = Math.min(nextVisibleRowIds.length, targetIdx);
-          nextVisibleRowIds.splice(targetPosition, 0, sourceRowId);
+          nextVisibleRowIds.splice(pageStartIndex + targetIdx, 0, sourceRowId);
 
           const rowById = new Map(current.rowIds.map((rowId, index) => [rowId, current.rows[index]] as const));
           const nextRows = nextVisibleRowIds.flatMap((rowId) => {
@@ -4079,6 +4614,7 @@ function CominsTableInner<TData, TGroup>(
       viewportContext,
       state,
       treeContext,
+      virtualized,
     ],
   );
 
@@ -4100,7 +4636,7 @@ function CominsTableInner<TData, TGroup>(
     setColumnMoveTarget(null);
   };
 
-  useLayoutEffect(createColumnInteractionCleanupEffect({
+  useCominsLayoutEffect(createColumnInteractionCleanupEffect({
     columnPointerInteractionRef,
     suppressedSortClickRef,
     columnMoveAnimationCleanupRef,
@@ -4138,7 +4674,7 @@ function CominsTableInner<TData, TGroup>(
     columnMoveAnimationSnapshotRef.current = snapshot;
   };
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     const snapshot = columnMoveAnimationSnapshotRef.current;
     columnMoveAnimationSnapshotRef.current = null;
 
@@ -4198,7 +4734,11 @@ function CominsTableInner<TData, TGroup>(
   }, [state.columnOrder]);
 
   const beginColumnPointerInteraction = (options: CominsColumnPointerOptions) => {
-    if (options.event.button !== 0) {
+    const { pointerId } = options.event;
+    const previous = columnPointerInteractionRef.current;
+    const pendingPointerId = suppressedSortClickRef.current?.pendingPointerId;
+    if (options.event.button !== 0 || (previous && previous.pointerId !== pointerId) ||
+        (pendingPointerId !== undefined && pendingPointerId !== pointerId)) {
       return;
     }
 
@@ -4225,7 +4765,7 @@ function CominsTableInner<TData, TGroup>(
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const current = columnPointerInteractionRef.current;
 
-      if (!current || current !== interaction) {
+      if (current !== interaction || moveEvent.pointerId !== pointerId) {
         return;
       }
 
@@ -4267,21 +4807,29 @@ function CominsTableInner<TData, TGroup>(
     const handlePointerUp = (upEvent: PointerEvent) => {
       const current = columnPointerInteractionRef.current;
 
-      if (current === interaction && current.active) {
-        const target = getColumnMoveTarget(upEvent.clientX, upEvent.clientY);
+      if (current !== interaction || upEvent.pointerId !== pointerId) return;
 
-        if (target && options.resolveTarget(target) === "valid") {
-          options.commitTarget(target);
+      try {
+        if (current.active) {
+          const target = getColumnMoveTarget(upEvent.clientX, upEvent.clientY);
+
+          if (target && options.resolveTarget(target) === "valid") {
+            options.commitTarget(target);
+          }
+        }
+      } finally {
+        // A throwing layout callback must not leave the gesture's listeners and preview behind.
+        if (columnPointerInteractionRef.current === interaction) {
+          if (current.cancelSort) {
+            scheduleSuppressedSortClickClear();
+          }
+
+          clearColumnPointerInteraction();
         }
       }
-
-      if (current === interaction && current.cancelSort) {
-        scheduleSuppressedSortClickClear();
-      }
-
-      clearColumnPointerInteraction();
     };
-    const handlePointerCancel = () => {
+    const handlePointerCancel = (cancelEvent: PointerEvent) => {
+      if (columnPointerInteractionRef.current !== interaction || cancelEvent.pointerId !== pointerId) return;
       clearSuppressedSortClick();
       clearColumnPointerInteraction();
     };
@@ -4290,7 +4838,7 @@ function CominsTableInner<TData, TGroup>(
         keyEvent.preventDefault();
 
         if (columnPointerInteractionRef.current === interaction && interaction.cancelSort) {
-          keepSuppressedSortClickUntilPointerEnd();
+          keepSuppressedSortClickUntilPointerEnd(pointerId);
         }
 
         clearColumnPointerInteraction();
@@ -4313,6 +4861,7 @@ function CominsTableInner<TData, TGroup>(
       },
       id: options.id,
       kind: options.kind,
+      pointerId,
       pointerType,
       startX: options.event.clientX,
       startY: options.event.clientY,
@@ -4620,7 +5169,7 @@ function CominsTableInner<TData, TGroup>(
         ? copyCominsCellRange(
             clipboardState,
             state.selection.range,
-            groupingProjection?.visibleLeafRowIds ?? state.rowIds,
+            getSelectionRowOrder(),
           )
         : null;
       copiedCellRef.current = copiedRangeRef.current ? null : copyCominsCell(clipboardState, address);
@@ -4633,20 +5182,34 @@ function CominsTableInner<TData, TGroup>(
       event.preventDefault();
       event.stopPropagation();
       if (viewportContext && copiedRangeRef.current) {
-        const start = state.rowIds.indexOf(address.rowId);
+        const start = editingRowIds.indexOf(address.rowId);
         const end = start + copiedRangeRef.current.rows.length - 1;
-        if (start < 0 || state.rowIds[end] === undefined || !isLoadedCellRange(address.rowId, state.rowIds[end]!)) return;
+        const endRowId = editingRowIds[end];
+        if (start < 0 || endRowId === undefined || !isLoadedCellRange(address.rowId, endRowId)) return;
       }
       commitState((current) => {
         const clipboardState = getClipboardState(current);
         const next = copiedRangeRef.current
-          ? pasteCominsCellRange(clipboardState, address, copiedRangeRef.current, clipboard ? getSelectionRowOrder() : groupingProjection?.visibleLeafRowIds ?? current.rowIds)
+          ? pasteCominsCellRange(clipboardState, address, copiedRangeRef.current, editingRowIds)
           : pasteCominsCell(clipboardState, address, copiedCellRef.current);
         return next === clipboardState ? current : { ...next, columns: current.columns };
       });
     }
   };
-  const beginCellRangeDrag = (
+  const getCellAddressFromElement = (cell: HTMLElement | null | undefined): CominsCellAddress | null => {
+    const columnId = cell?.dataset.cominsCellColumnId;
+    const dataIndex = cell?.dataset.cominsDataIndex === undefined ? NaN : Number(cell.dataset.cominsDataIndex);
+    const rowId = Number.isInteger(dataIndex) ? rangeDragInputRef.current?.rowIds[dataIndex] : undefined;
+
+    return cell?.closest("[data-comins-table-instance-id]") === tableRootRef.current && columnId && rowId !== undefined ? { columnId, rowId } : null;
+  };
+  const isCurrentCellRangeAnchor = (cell: HTMLTableCellElement, tableRoot: HTMLDivElement | null, address: CominsCellAddress) => {
+    if (!tableRoot || tableRootRef.current !== tableRoot || !cell.isConnected || cell.dataset.disabled === "true") return false;
+
+    const current = getCellAddressFromElement(cell);
+    return current?.rowId === address.rowId && current.columnId === address.columnId;
+  };
+  const canBeginCellRangeDrag = (
     event: React.MouseEvent<HTMLTableCellElement>,
     address: CominsCellAddress,
     disabled: boolean,
@@ -4665,65 +5228,100 @@ function CominsTableInner<TData, TGroup>(
 
     // Cell selection owns this gesture. A document text selection can otherwise
     // route the native copy event outside the focused Table.
+    const cell = event.currentTarget;
+    const tableRoot = tableRootRef.current;
+    const previousGesture = activePointerGestureCleanupRef.current;
     event.preventDefault();
-    event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
-    focusCominsElement(event.currentTarget, { preventScroll: true });
-    // Shift extends the existing Cell anchor in onClick; it must not start a drag.
-    if (event.shiftKey) return false;
+    cell.ownerDocument.getSelection()?.removeAllRanges();
+    focusCominsElement(cell, { preventScroll: true });
+    // Focus handlers can synchronously invalidate this selection start.
+    if (activePointerGestureCleanupRef.current !== previousGesture ||
+        !isCurrentCellRangeAnchor(cell, tableRoot, address)) {
+      return false;
+    }
 
-    rangeDragAnchorRef.current = address;
-    rangeDragLastAddressRef.current = address;
-    rangeDragMovedRef.current = false;
-    return true;
+    // Shift extends the existing Cell anchor in onClick; it must not start a drag.
+    return !event.shiftKey;
   };
-  const isLoadedCellRange = (anchorId: CominsRowId, focusId: CominsRowId) => {
-    if (!viewportContext) return true;
-    const first = state.rowIds.indexOf(anchorId), last = state.rowIds.indexOf(focusId);
-    if (first < 0 || last < 0) return false;
-    const start = Math.min(first, last), end = Math.max(first, last);
-    for (let index = start; index < end; index++) if (viewportContext.indices[index + 1] !== viewportContext.indices[index]! + 1) return false;
-    return true;
+  const beginCellRangeDrag = (
+    event: React.MouseEvent<HTMLTableCellElement>,
+    address: CominsCellAddress,
+    disabled: boolean,
+  ) => {
+    if (canBeginCellRangeDrag(event, address, disabled)) {
+      rangeDragAnchorRef.current = address;
+      rangeDragMovedRef.current = false;
+    }
   };
+  const loadedViewportIndices = viewportContext?.indices;
+  const isLoadedCellRange = (anchorId: CominsRowId, focusId: CominsRowId) =>
+    isCominsLoadedCellRange(state.rowIds, loadedViewportIndices, anchorId, focusId);
   const getCellAddressFromPoint = (clientX: number, clientY: number): CominsCellAddress | null => {
-    const element = document
+    const cell = document
       .elementFromPoint(clientX, clientY)
       ?.closest<HTMLElement>("[data-comins-cell-column-id][data-comins-data-index]");
-    const columnId = element?.dataset.cominsCellColumnId;
-    const dataIndex = element?.dataset.cominsDataIndex === undefined ? NaN : Number(element.dataset.cominsDataIndex);
-    const rowId = Number.isInteger(dataIndex) ? state.rowIds[dataIndex] : undefined;
-
-    return element?.closest("[data-comins-table-instance-id]") === tableRootRef.current && columnId && rowId !== undefined ? { columnId, rowId } : null;
+    return getCellAddressFromElement(cell);
   };
   const updateCellRangeDrag = (address: CominsCellAddress) => {
-    if (!cellSelection) {
+    const input = rangeDragInputRef.current;
+    if (!input) {
       return;
     }
 
     const anchor = rangeDragAnchorRef.current;
 
-    if (!anchor || !isLoadedCellRange(anchor.rowId, address.rowId) || (anchor.rowId === address.rowId && anchor.columnId === address.columnId)) {
+    if (!anchor || !isCominsLoadedCellRange(input.rowIds, input.viewportIndices, anchor.rowId, address.rowId)) {
+      return;
+    }
+
+    if (!rangeDragMovedRef.current && anchor.rowId === address.rowId && anchor.columnId === address.columnId) {
       return;
     }
 
     rangeDragMovedRef.current = true;
-    rangeDragLastAddressRef.current = address;
     lastCellAnchorRef.current = anchor;
     commitState((current) => selectCellRange(current, { anchor, focus: address }));
   };
   const endCellRangeDrag = () => {
-    if (!cellSelection) {
+    rangeDragAnchorRef.current = null;
+  };
+  const viewportRowIdsMatch = !loadedViewportIndices || state.getRowId === getRowId;
+  useCominsLayoutEffect(() => {
+    // A new Viewport slot mapping can commit before the core reconciles its row IDs.
+    rangeDragInputRef.current = cellSelection && viewportRowIdsMatch
+      ? { rowIds: state.rowIds, viewportIndices: loadedViewportIndices }
+      : null;
+  }, [cellSelection, viewportRowIdsMatch, state.rowIds, loadedViewportIndices]);
+  useCominsLayoutEffect(() => {
+    const anchor = rangeDragAnchorRef.current;
+    if (!anchor) return;
+
+    const tableRoot = tableRootRef.current;
+    const dataIndex = state.rowIds.indexOf(anchor.rowId);
+    // A virtual cell may leave the DOM while its logical address stays selectable.
+    const disabledCells = tableRoot?.querySelectorAll<HTMLElement>(
+      `[data-comins-data-index="${dataIndex}"][data-disabled="true"]`,
+    );
+    const anchorDisabled = disabledCells && Array.from(disabledCells).some(cell =>
+      cell.dataset.cominsCellColumnId === anchor.columnId &&
+      cell.closest("[data-comins-table-instance-id]") === tableRoot,
+    );
+    if (cellSelection && selectionRowIds.includes(anchor.rowId) &&
+        visibleColumns.some(column => column.id === anchor.columnId) && !anchorDisabled) {
       return;
     }
 
-    rangeDragAnchorRef.current = null;
-    rangeDragLastAddressRef.current = null;
-  };
+    endCellRangeDrag();
+    rangeDragPointerCleanupRef.current?.();
+  });
   const beginCellRangePointerDrag = (
     event: React.PointerEvent<HTMLTableCellElement>,
     address: CominsCellAddress,
     disabled: boolean,
   ) => {
-    if (!beginCellRangeDrag(event, address, disabled)) {
+    const cell = event.currentTarget;
+    const tableRoot = tableRootRef.current;
+    if (!canBeginCellRangeDrag(event, address, disabled)) {
       return;
     }
 
@@ -4747,6 +5345,9 @@ function CominsTableInner<TData, TGroup>(
       if (activePointerGestureCleanupRef.current === cleanup) {
         activePointerGestureCleanupRef.current = null;
       }
+      if (rangeDragPointerCleanupRef.current === cleanup) {
+        rangeDragPointerCleanupRef.current = null;
+      }
     };
     const handlePointerUp = () => {
       cleanup();
@@ -4757,7 +5358,15 @@ function CominsTableInner<TData, TGroup>(
       endCellRangeDrag();
     };
 
-    registerActivePointerGesture(cleanup);
+    if (!registerActivePointerGesture(cleanup)) return;
+    if (!isCurrentCellRangeAnchor(cell, tableRoot, address)) {
+      releaseActivePointerGesture(cleanup);
+      return;
+    }
+
+    rangeDragAnchorRef.current = address;
+    rangeDragMovedRef.current = false;
+    rangeDragPointerCleanupRef.current = cleanup;
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerCancel);
@@ -4769,28 +5378,46 @@ function CominsTableInner<TData, TGroup>(
     disabled: boolean,
     draggable: boolean,
   ) => {
-    if (disabled || !draggable || event.button !== 0) {
+    const tableRoot = tableRootRef.current;
+    if (disabled || !draggable || event.button !== 0 || !tableRoot) {
       return;
     }
 
+    const handle = event.currentTarget;
+    const sourceIdentity = getCominsTransferIdentity(entry.rowId);
+    const isCurrentRowDragSource = () => {
+      if (tableRootRef.current !== tableRoot || !handle.isConnected ||
+          handle.closest("[data-comins-table-instance-id]") !== tableRoot) return false;
+
+      const row = handle.closest<HTMLElement>("[data-comins-row-data-index]");
+      if (row?.dataset.cominsTransferRowId !== sourceIdentity ||
+          row.dataset.rowDraggable !== "true" || row.dataset.disabled === "true") return false;
+
+      // Controlled data reconciliation can update the row IDs before the DOM follows.
+      const rowIds = stateRef.current.rowIds;
+      return rowIds[Number(row.dataset.cominsRowDataIndex)] === entry.rowId || rowIds.includes(entry.rowId);
+    };
+    const previousGesture = activePointerGestureCleanupRef.current;
     const sourceGroupId = groupingActive && rowGrouping
       ? rowGrouping.getRowGroupId(entry.row, entry.dataIndex)
       : undefined;
     const sourceTableId = normalizedTableTransfer?.tableId;
     const row = createEventRow(entry);
 
-    if (onBeforeRowDrag?.({ event, row, sourceGroupId, sourceTableId }) === false) {
+    const allowed = onBeforeRowDrag?.({ event, row, sourceGroupId, sourceTableId });
+    if (activePointerGestureCleanupRef.current !== previousGesture || !isCurrentRowDragSource()) {
+      event.stopPropagation();
       return;
     }
+    if (allowed === false) return;
 
     event.preventDefault();
     event.stopPropagation();
 
     const sourceRowId = entry.rowId;
-    let crossTarget: CominsCrossTableRowTarget<TData, TGroup> | null = null;
     let autoScroll: ReturnType<typeof createCrossTableAutoScroll>;
     let finished = false;
-    let lastPointerEvent = event.nativeEvent;
+    let lastPointerEvent: PointerEvent | null = event.nativeEvent;
     let lastTarget: CominsRowDragTarget | null = null;
     let registeredCleanup: TablePointerGestureCleanup | null = null;
     const notifyTarget = (pointerEvent: PointerEvent, target: CominsRowDragTarget) => {
@@ -4831,10 +5458,20 @@ function CominsTableInner<TData, TGroup>(
       rowMoveStateRef.current = next;
       setRowMoveState(next);
     };
+    const crossTableDropTarget = createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
+      watchCrossTableDropTarget,
+      () => {
+        clearExternalDropMarker();
+        autoScroll.stop();
+        lastPointerEvent = null;
+        lastTarget = null;
+        setActiveRowMoveState({ sourceRowId, valid: false });
+      },
+    );
     const resolveCrossTarget = (
       clientX: number,
       clientY: number,
-    ): CominsCrossTableRowTarget<TData, TGroup> | null => {
+    ): CominsCrossTableRowTarget | null => {
       const hit = getCrossTableTransferHit(clientX, clientY);
 
       if (!hit || !normalizedTableTransfer) {
@@ -4923,9 +5560,13 @@ function CominsTableInner<TData, TGroup>(
           : null;
       const valid = Boolean(intent) && (hit.snapshot.config.canTransfer?.(intent!) ?? true);
 
+      // Consumer callbacks may retire or re-register an endpoint during hit resolution.
+      if (!isCurrentCrossTableTransferHit(hit, marker)) return null;
       return {
-        ...hit,
         marker,
+        tableId: hit.snapshot.endpoint.tableId,
+        instanceId: hit.snapshot.instanceId,
+        viewport: hit.snapshot.viewport,
         targetGroupId,
         targetRowId,
         valid,
@@ -4934,8 +5575,9 @@ function CominsTableInner<TData, TGroup>(
     const updateTarget = (
       clientX: number,
       clientY: number,
-      pointerEvent: PointerEvent = lastPointerEvent,
+      pointerEvent: PointerEvent | null = lastPointerEvent,
     ) => {
+      if (finished || !pointerEvent) return;
       lastPointerEvent = pointerEvent;
       const pointElement = document.elementFromPoint(clientX, clientY);
       const target = pointElement
@@ -4945,7 +5587,7 @@ function CominsTableInner<TData, TGroup>(
         ?.dataset.cominsTableInstanceId;
 
       if (target && targetTableInstanceId === tableInstanceId) {
-        crossTarget = null;
+        crossTableDropTarget.clear();
         clearExternalDropMarker();
 
         if (target.dataset.cominsRowDataIndex !== undefined) {
@@ -5007,7 +5649,7 @@ function CominsTableInner<TData, TGroup>(
       }
 
       if (targetTableInstanceId === tableInstanceId) {
-        crossTarget = null;
+        crossTableDropTarget.clear();
         clearExternalDropMarker();
         if (pointElement?.closest(".comins-row-move-placeholder")) {
           autoScroll.update(containerRef.current, clientX, clientY, rowMoveStateRef.current?.valid === true);
@@ -5018,33 +5660,38 @@ function CominsTableInner<TData, TGroup>(
         return;
       }
 
-      crossTarget = resolveCrossTarget(clientX, clientY);
+      const resolvedCrossTarget = resolveCrossTarget(clientX, clientY);
+      if (finished) return;
+      const crossTarget = crossTableDropTarget.set(resolvedCrossTarget);
 
       if (crossTarget) {
+        lastPointerEvent = pointerEvent;
         setExternalDropMarker(crossTarget.marker, "row", crossTarget.valid);
         setActiveRowMoveState({
           sourceRowId,
           targetGroupId: crossTarget.targetGroupId,
-          targetTableId: crossTarget.snapshot.endpoint.tableId,
-          valid: crossTarget.valid,
-        });
-        notifyTarget(pointerEvent, {
-          groupId: crossTarget.targetGroupId,
-          rowId: crossTarget.targetRowId,
-          tableId: crossTarget.snapshot.endpoint.tableId,
+          targetTableId: crossTarget.tableId,
           valid: crossTarget.valid,
         });
         autoScroll.update(
-          crossTarget.snapshot.viewport,
+          crossTarget.viewport,
           clientX,
           clientY,
           crossTarget.valid,
         );
+        notifyTarget(pointerEvent, {
+          groupId: crossTarget.targetGroupId,
+          rowId: crossTarget.targetRowId,
+          tableId: crossTarget.tableId,
+          valid: crossTarget.valid,
+        });
         return;
       }
 
       clearExternalDropMarker();
       autoScroll.stop();
+      // Hit resolution can remove the event target before its registration is watched.
+      lastPointerEvent = null;
       setActiveRowMoveState({ sourceRowId, valid: false });
       notifyTarget(pointerEvent, { valid: false });
     };
@@ -5063,6 +5710,8 @@ function CominsTableInner<TData, TGroup>(
       window.removeEventListener("blur", handleWindowBlur);
       window.removeEventListener("keydown", handleKeyDown);
       autoScroll.stop();
+      crossTableDropTarget.clear();
+      lastPointerEvent = null;
 
       if (activePointerGestureCleanupRef.current === registeredCleanup) {
         activePointerGestureCleanupRef.current = null;
@@ -5070,9 +5719,10 @@ function CominsTableInner<TData, TGroup>(
     };
     const handlePointerUp = (upEvent: PointerEvent) => {
       updateTarget(upEvent.clientX, upEvent.clientY, upEvent);
+      if (finished) return;
 
       const moveState = rowMoveStateRef.current;
-      const finalCrossTarget = crossTarget;
+      const finalCrossTarget = crossTableDropTarget.current;
       cleanup();
       clearExternalDropMarker();
       setActiveRowMoveState(null);
@@ -5089,7 +5739,7 @@ function CominsTableInner<TData, TGroup>(
         if (
           !sourceSnapshot ||
           !targetSnapshot ||
-          targetSnapshot.instanceId !== finalCrossTarget.snapshot.instanceId
+          targetSnapshot.instanceId !== finalCrossTarget.instanceId
         ) {
           finish(upEvent, "rejected", "stale-target");
           return;
@@ -5117,8 +5767,7 @@ function CominsTableInner<TData, TGroup>(
           targetRowId: finalCrossTarget.targetRowId,
         });
 
-        if (result && emitCominsTableTransfer(normalizedTableTransfer.coordinator, result)) {
-          scheduleTransferFocus(targetSnapshot.endpoint.tableId, "row", sourceRowId);
+        if (result && publishCrossTableTransfer(result, targetSnapshot.instanceId, "row", sourceRowId)) {
           finish(upEvent, "moved", "drop");
         } else if (rejectedConflict.conflict) {
           const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
@@ -5215,13 +5864,17 @@ function CominsTableInner<TData, TGroup>(
     };
 
     registeredCleanup = (unmounting = false) => cancel(null, "pointer-cancel", !unmounting);
-    updateTarget(event.clientX, event.clientY, event.nativeEvent);
-    registerActivePointerGesture(registeredCleanup);
+    if (!registerActivePointerGesture(registeredCleanup)) return;
+    if (!isCurrentRowDragSource()) {
+      releaseActivePointerGesture(registeredCleanup);
+      return;
+    }
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerCancel);
     window.addEventListener("blur", handleWindowBlur);
     window.addEventListener("keydown", handleKeyDown);
+    updateTarget(event.clientX, event.clientY, event.nativeEvent);
   };
   const beginRowGroupHandlePointerDrag = (
     event: React.PointerEvent<HTMLElement>,
@@ -5242,16 +5895,23 @@ function CominsTableInner<TData, TGroup>(
     event.preventDefault();
     event.stopPropagation();
 
-    let crossTarget: CominsCrossTableGroupTarget<TData, TGroup> | null = null;
     let autoScroll: ReturnType<typeof createCrossTableAutoScroll>;
     const setActiveGroupMoveState = (next: CominsRowGroupMoveState | null) => {
       rowGroupMoveStateRef.current = next;
       setRowGroupMoveState(next);
     };
+    const crossTableDropTarget = createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
+      watchCrossTableDropTarget,
+      () => {
+        clearExternalDropMarker();
+        autoScroll.stop();
+        setActiveGroupMoveState(null);
+      },
+    );
     const resolveCrossTarget = (
       clientX: number,
       clientY: number,
-    ): CominsCrossTableGroupTarget<TData, TGroup> | null => {
+    ): CominsCrossTableGroupTarget | null => {
       const hit = getCrossTableTransferHit(clientX, clientY);
 
       if (!hit || !normalizedTableTransfer) {
@@ -5316,15 +5976,20 @@ function CominsTableInner<TData, TGroup>(
           : null;
       const valid = Boolean(intent) && (hit.snapshot.config.canTransfer?.(intent!) ?? true);
 
+      // Consumer callbacks may retire or re-register an endpoint during hit resolution.
+      if (!isCurrentCrossTableTransferHit(hit, marker)) return null;
       return {
-        ...hit,
         marker,
+        tableId: hit.snapshot.endpoint.tableId,
+        instanceId: hit.snapshot.instanceId,
+        viewport: hit.snapshot.viewport,
         position,
         targetGroupId,
         valid,
       };
     };
     const updateTarget = (clientX: number, clientY: number) => {
+      if (activePointerGestureCleanupRef.current !== cleanup) return;
       const pointElement = document.elementFromPoint(clientX, clientY);
       const targetRow = pointElement?.closest<HTMLElement>("[data-comins-group-index]");
       const targetTableInstanceId = pointElement
@@ -5332,7 +5997,7 @@ function CominsTableInner<TData, TGroup>(
         ?.dataset.cominsTableInstanceId;
 
       if (targetRow && targetTableInstanceId === tableInstanceId) {
-        crossTarget = null;
+        crossTableDropTarget.clear();
         clearExternalDropMarker();
 
         if (typeof onChangeGroups !== "function") {
@@ -5361,14 +6026,16 @@ function CominsTableInner<TData, TGroup>(
       }
 
       if (targetTableInstanceId === tableInstanceId) {
-        crossTarget = null;
+        crossTableDropTarget.clear();
         clearExternalDropMarker();
         setActiveGroupMoveState(null);
         autoScroll.update(containerRef.current, clientX, clientY, typeof onChangeGroups === "function");
         return;
       }
 
-      crossTarget = resolveCrossTarget(clientX, clientY);
+      const resolvedCrossTarget = resolveCrossTarget(clientX, clientY);
+      if (activePointerGestureCleanupRef.current !== cleanup) return;
+      const crossTarget = crossTableDropTarget.set(resolvedCrossTarget);
 
       if (crossTarget) {
         setExternalDropMarker(
@@ -5381,10 +6048,10 @@ function CominsTableInner<TData, TGroup>(
           position: crossTarget.position,
           sourceGroupId,
           targetGroupId: crossTarget.targetGroupId,
-          targetTableId: crossTarget.snapshot.endpoint.tableId,
+          targetTableId: crossTarget.tableId,
         });
         autoScroll.update(
-          crossTarget.snapshot.viewport,
+          crossTarget.viewport,
           clientX,
           clientY,
           crossTarget.valid,
@@ -5409,6 +6076,8 @@ function CominsTableInner<TData, TGroup>(
       window.removeEventListener("blur", handlePointerCancel);
       window.removeEventListener("keydown", handleKeyDown);
       autoScroll.stop();
+      crossTableDropTarget.clear();
+      clearExternalDropMarker();
 
       if (activePointerGestureCleanupRef.current === cleanup) {
         activePointerGestureCleanupRef.current = null;
@@ -5416,11 +6085,11 @@ function CominsTableInner<TData, TGroup>(
     };
     const handlePointerUp = (upEvent: PointerEvent) => {
       updateTarget(upEvent.clientX, upEvent.clientY);
+      if (activePointerGestureCleanupRef.current !== cleanup) return;
 
       const moveState = rowGroupMoveStateRef.current;
-      const finalCrossTarget = crossTarget;
+      const finalCrossTarget = crossTableDropTarget.current;
       cleanup();
-      clearExternalDropMarker();
       setActiveGroupMoveState(null);
 
       if (
@@ -5434,7 +6103,7 @@ function CominsTableInner<TData, TGroup>(
         if (
           !sourceSnapshot ||
           !targetSnapshot ||
-          targetSnapshot.instanceId !== finalCrossTarget.snapshot.instanceId
+          targetSnapshot.instanceId !== finalCrossTarget.instanceId
         ) {
           return;
         }
@@ -5461,8 +6130,8 @@ function CominsTableInner<TData, TGroup>(
           targetGroupId: finalCrossTarget.targetGroupId,
         });
 
-        if (result && emitCominsTableTransfer(normalizedTableTransfer.coordinator, result)) {
-          scheduleTransferFocus(targetSnapshot.endpoint.tableId, "group", sourceGroupId);
+        if (result) {
+          publishCrossTableTransfer(result, targetSnapshot.instanceId, "group", sourceGroupId);
         } else if (rejectedConflict.conflict) {
           const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
             conflict: rejectedConflict.conflict,
@@ -5523,7 +6192,6 @@ function CominsTableInner<TData, TGroup>(
     };
     const handlePointerCancel = () => {
       cleanup();
-      clearExternalDropMarker();
       setActiveGroupMoveState(null);
     };
     const handleKeyDown = (keyEvent: KeyboardEvent) => {
@@ -5532,12 +6200,13 @@ function CominsTableInner<TData, TGroup>(
       }
     };
 
+    if (!registerActivePointerGesture(cleanup)) return;
+
     setActiveGroupMoveState({
       position: "before",
       sourceGroupId,
       targetGroupId: sourceGroupId,
     });
-    registerActivePointerGesture(cleanup);
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerCancel);
@@ -5573,519 +6242,7 @@ function CominsTableInner<TData, TGroup>(
     onChangeModel(nextModel);
   };
 
-  const renderHeaderCell = (cell: CominsHeaderCell<TData>, fallbackIndex: number) => {
-    if (cell.kind === "group") {
-      const isDropTarget = columnMoveTarget?.kind === "group" && columnMoveTarget.id === cell.groupId;
-      const isGroupPlaceholder = movingGroupId === cell.groupId;
-      const groupPositionLocked =
-        cell.group.lockPosition === true ||
-        state.columnGroupState[cell.groupId]?.pinned !== undefined;
-      const groupColumnIds = visibleColumns
-        .map((column) => column.id)
-        .filter((columnId) => cell.group.children.includes(columnId));
-      const firstGroupPin = groupColumnIds[0]
-        ? getPinnedColumnAttributes(groupColumnIds[0])
-        : undefined;
-      const lastGroupPin = groupColumnIds.at(-1)
-        ? getPinnedColumnAttributes(groupColumnIds.at(-1)!)
-        : undefined;
-      const groupPinned = firstGroupPin?.pinned && groupColumnIds.every(
-        (columnId) => getPinnedColumnAttributes(columnId).pinned === firstGroupPin.pinned,
-      )
-        ? firstGroupPin.pinned
-        : undefined;
-      const groupPinStyle = groupPinned === "left"
-        ? firstGroupPin?.style
-        : groupPinned === "right"
-          ? lastGroupPin?.style
-          : undefined;
-      const groupPinBoundary = groupPinned === "left"
-        ? lastGroupPin?.boundary
-        : groupPinned === "right"
-          ? firstGroupPin?.boundary
-          : undefined;
-      const groupPlaceholderLabel = getCominsColumnPlaceholderText(cell.group.label, cell.groupId);
-      return (
-        <th
-          aria-label={isGroupPlaceholder ? groupPlaceholderLabel : undefined}
-          className={[
-            "comins-table__th comins-table__group-th px-3 py-2 text-left font-semibold",
-            isGroupPlaceholder ? "comins-column-moving" : undefined,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          colSpan={cell.colSpan}
-          data-column-drop-target={isDropTarget ? "true" : undefined}
-          data-column-drop-valid={
-            isDropTarget && columnMoveTarget.status !== "neutral"
-              ? columnMoveTarget.status === "valid"
-                ? "true"
-                : "false"
-              : undefined
-          }
-          data-column-moving={isGroupPlaceholder ? "true" : undefined}
-          data-column-placeholder={isGroupPlaceholder ? "true" : undefined}
-          data-column-position-locked={groupPositionLocked ? "true" : undefined}
-          data-comins-column-depth="0"
-          data-comins-column-group-id={cell.groupId}
-          data-comins-column-end={groupColumnIds.at(-1) === visibleColumns.at(-1)?.id ? "true" : undefined}
-          data-comins-pin-boundary={groupPinBoundary ? "true" : undefined}
-          data-comins-pinned={groupPinned}
-          data-testid={`header-group-${cell.groupId}`}
-          key={`group-${cell.groupId}`}
-          onPointerDown={(event) => beginGroupPointerInteraction(event, cell.group)}
-          rowSpan={cell.rowSpan}
-          scope="colgroup"
-          style={groupPinStyle}
-        >
-          <span aria-hidden="true" className="comins-column-drop-marker" />
-          <span
-            {...(isGroupPlaceholder ? COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS : {})}
-            aria-hidden={isGroupPlaceholder ? "true" : undefined}
-            className="comins-table__header-content"
-            data-comins-header-body="true"
-            inert={isGroupPlaceholder ? true : undefined}
-            ref={bindCominsColumnPlaceholderNativeBoundary}
-          >
-            {showColumnMoveHandle && !groupPositionLocked ? (
-              <span
-                aria-hidden="true"
-                className="comins-column-move-handle"
-                data-comins-column-move-handle="true"
-                data-testid={`column-group-move-handle-${cell.groupId}`}
-                draggable={false}
-                onClick={(event) => event.stopPropagation()}
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  beginGroupPointerInteraction(event, cell.group, true);
-                }}
-              >
-                <CominsTableIcon name="columnMove" />
-              </span>
-            ) : null}
-            <span className="comins-table__header-label">{isGroupPlaceholder ? null : cell.group.label}</span>
-          </span>
-          {isGroupPlaceholder ? (
-            <span aria-hidden="true" className="comins-column-placeholder-label">
-              {groupPlaceholderLabel}
-            </span>
-          ) : null}
-          <span
-            aria-hidden="true"
-            className="comins-table__resize"
-            data-resizing={resizingColumnId === cell.groupId ? "true" : undefined}
-            data-testid={`resize-group-${cell.groupId}`}
-            onClick={(event) => event.stopPropagation()}
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              const startX = event.clientX;
-              const measuredWidth = getCominsElementRect(event.currentTarget.closest<HTMLTableCellElement>("th"))?.width;
-              const visibleWidthSnapshot = new Map<string, number>();
 
-              for (const childId of cell.group.children) {
-                const visibleColumn = visibleColumns.find((column) => column.id === childId);
-
-                if (!visibleColumn) {
-                  continue;
-                }
-
-                const headerCell = Array.from(
-                  headerRef.current?.querySelectorAll<HTMLTableCellElement>("[data-comins-column-id]") ?? [],
-                ).find((element) => element.dataset.cominsColumnId === visibleColumn.id);
-                const measuredColumnWidth = getCominsElementRect(headerCell)?.width;
-                const fallbackWidth = stateRef.current.columnState[visibleColumn.id]?.width ?? visibleColumn.width ?? 160;
-
-                visibleWidthSnapshot.set(
-                  visibleColumn.id,
-                  measuredColumnWidth && Number.isFinite(measuredColumnWidth) ? measuredColumnWidth : fallbackWidth,
-                );
-              }
-
-              const fallbackGroupWidth = [...visibleWidthSnapshot.values()].reduce((sum, width) => sum + width, 0);
-              const startWidth =
-                measuredWidth && Number.isFinite(measuredWidth) ? measuredWidth : Math.max(1, fallbackGroupWidth);
-              const resizeMaxWidth = getCominsPinnedBlockResizeMaxWidth(
-                columnPinningBlocks,
-                columnPinning,
-                `group:${cell.groupId}`,
-                containerWidth,
-              );
-              setResizingColumnId(cell.groupId);
-              const handlePointerMove = (moveEvent: PointerEvent) => {
-                commitState(
-                  (current) => {
-                    let next = current;
-
-                    for (const [visibleColumnId, visibleColumnWidth] of visibleWidthSnapshot) {
-                      next = setCominsColumnWidth(next, visibleColumnId, visibleColumnWidth);
-                    }
-
-                    return setCominsColumnGroupWidth(
-                      next,
-                      cell.groupId,
-                      Math.min(resizeMaxWidth ?? Number.POSITIVE_INFINITY, startWidth + moveEvent.clientX - startX),
-                    );
-                  },
-                  { columnLayoutChanged: true },
-                );
-              };
-              const cleanup = () => {
-                window.removeEventListener("pointermove", handlePointerMove);
-                window.removeEventListener("pointerup", handlePointerUp);
-                window.removeEventListener("pointercancel", handlePointerCancel);
-                window.removeEventListener("blur", handlePointerCancel);
-
-                if (activePointerGestureCleanupRef.current === cleanup) {
-                  activePointerGestureCleanupRef.current = null;
-                }
-              };
-              const handlePointerUp = () => {
-                cleanup();
-                setResizingColumnId(null);
-              };
-              const handlePointerCancel = () => {
-                cleanup();
-                setResizingColumnId(null);
-              };
-              registerActivePointerGesture(cleanup);
-              window.addEventListener("pointermove", handlePointerMove);
-              window.addEventListener("pointerup", handlePointerUp);
-              window.addEventListener("pointercancel", handlePointerCancel);
-              window.addEventListener("blur", handlePointerCancel);
-            }}
-          >
-            <span className="comins-table__resize-line" />
-          </span>
-        </th>
-      );
-    }
-
-    const column = cell.column;
-    const index = visibleColumns.findIndex((visibleColumn) => visibleColumn.id === column.id);
-    const safeIndex = index >= 0 ? index : fallbackIndex;
-    const columnState = state.columnState[column.id];
-    const pinnedColumn = getPinnedColumnAttributes(column.id);
-    const headerProps = column.header?.props ?? {};
-    const sortRule = getSortRule(state.sortModel, column.id);
-    const sortIndicatorState = getSortIndicatorState(state.sortModel, column.id);
-    const sortIndicatorVisible = sortIndicatorState === "asc" || sortIndicatorState === "desc";
-    const showSortPriority = sortRule !== null && state.sortModel.length > 1;
-    const isMovingGroupChild = Boolean(movingGroup?.children.includes(column.id));
-    const isColumnPlaceholder = movingColumnId === column.id || isMovingGroupChild;
-    const columnPlaceholderLabel = getCominsColumnPlaceholderText(column.label, column.id);
-    const headerClassName = [
-      "comins-table__th px-3 py-2 text-left font-semibold",
-      movingColumnId === column.id ? "comins-column-moving" : undefined,
-      headerProps.className,
-    ]
-      .filter(Boolean)
-      .join(" ");
-    const headerPayload = createHeaderComponentPayload(state, column, safeIndex);
-    const headerRenderer = column.header?.render ?? column.header?.renderer;
-    const headerRendererKind = column.header?.render ? "render" : "legacy";
-    const cachedHeaderRendererBody = headerRenderer ? headerRendererBodyRef.current.get(column.id) : undefined;
-
-    const shouldRefreshHeaderRendererBody =
-      Boolean(headerRenderer) && (!isColumnPlaceholder || cachedHeaderRendererBody?.renderer !== headerRenderer || cachedHeaderRendererBody?.kind !== headerRendererKind);
-    const headerRendererBody = headerRenderer
-      ? shouldRefreshHeaderRendererBody
-        ? headerRenderer(headerPayload)
-        : cachedHeaderRendererBody?.body
-      : null;
-
-    if (headerRenderer && shouldRefreshHeaderRendererBody) {
-      renderedHeaderRendererBodies.set(column.id, { body: headerRendererBody, renderer: headerRenderer, kind: headerRendererKind });
-    } else if (headerRenderer && cachedHeaderRendererBody) {
-      renderedHeaderRendererBodies.set(column.id, cachedHeaderRendererBody);
-    }
-    const useDefaultHeader = !headerRenderer || (headerRendererKind === "render" && headerRendererBody === undefined);
-    const headerLeftSlots = useDefaultHeader
-      ? renderCominsComponentSlots(column.header?.components, headerPayload, "left")
-      : [];
-    const headerRightSlots = useDefaultHeader
-      ? renderCominsComponentSlots(column.header?.components, headerPayload, "right")
-      : [];
-    const hasHeaderComponents = headerLeftSlots.length > 0 || headerRightSlots.length > 0;
-    const isDropTarget = columnMoveTarget?.kind === "column" && columnMoveTarget.id === column.id;
-    const columnPositionLocked =
-      column.lockPosition === true ||
-      (!cell.groupId && columnState?.pinned !== undefined);
-    const columnFilterKind = column.filter?.kind;
-    const columnFilterable =
-      filteringRequested &&
-      (columnFilterKind === "boolean" ||
-        columnFilterKind === "date" ||
-        columnFilterKind === "number" ||
-        columnFilterKind === "text");
-
-    return (
-      <th
-        {...headerProps}
-        aria-label={isColumnPlaceholder ? columnPlaceholderLabel : headerProps["aria-label"] ?? (column.sort ? columnPlaceholderLabel : undefined)}
-        aria-labelledby={isColumnPlaceholder ? undefined : headerProps["aria-labelledby"]}
-        className={headerClassName}
-        colSpan={cell.colSpan}
-        data-column-drop-target={isDropTarget ? "true" : undefined}
-        data-column-drop-valid={
-          isDropTarget && columnMoveTarget.status !== "neutral"
-            ? columnMoveTarget.status === "valid"
-              ? "true"
-              : "false"
-            : undefined
-        }
-        data-column-moving={movingColumnId === column.id ? "true" : undefined}
-        data-column-placeholder={isColumnPlaceholder ? "true" : undefined}
-        data-column-position-locked={columnPositionLocked ? "true" : undefined}
-        data-comins-column-depth={cell.groupId ? "1" : "0"}
-        data-comins-column-id={column.id}
-        data-comins-column-end={column.id === visibleColumns.at(-1)?.id ? "true" : undefined}
-        data-comins-column-index={safeIndex}
-        data-comins-column-parent-group-id={cell.groupId}
-        data-comins-pin-boundary={pinnedColumn.boundary ? "true" : undefined}
-        data-comins-pinned={pinnedColumn.pinned}
-        data-sort-count={sortRule ? state.sortModel.length : undefined}
-        data-sort-direction={sortRule?.rule.direction}
-        data-sort-priority={sortRule?.priority}
-        data-sortable={column.sort ? "true" : "false"}
-        data-filter-active={normalizedColumnFilterById.has(column.id) ? "true" : undefined}
-        data-testid={`header-${column.id}`}
-        aria-sort={column.sort ? getAriaSortState(state.sortModel, column.id) : undefined}
-        key={`column-${column.id}`}
-        onClick={(event) => {
-          if (isColumnPlaceholder) {
-            event.preventDefault();
-            return;
-          }
-
-          headerProps.onClick?.(event);
-
-          if (event.defaultPrevented || !column.sort) {
-            return;
-          }
-
-          if (consumeSuppressedSortClick(column.id)) {
-            return;
-          }
-
-          activateHeaderSort(column, event.shiftKey);
-        }}
-        onKeyDown={(event) => {
-          if (isColumnPlaceholder) {
-            event.preventDefault();
-            return;
-          }
-
-          headerProps.onKeyDown?.(event);
-
-          if (event.defaultPrevented || !column.sort) {
-            return;
-          }
-
-          if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
-            event.preventDefault();
-            activateHeaderSort(column, event.shiftKey);
-          }
-        }}
-        onPointerDown={(event) => beginHeaderPointerInteraction(event, cell)}
-        rowSpan={cell.rowSpan}
-        scope="col"
-        style={{ width: columnState?.width ?? column.width, ...headerProps.style, ...pinnedColumn.style }}
-        tabIndex={column.sort && !isColumnPlaceholder ? 0 : undefined}
-      >
-        <span aria-hidden="true" className="comins-column-drop-marker" />
-        <span
-          {...(isColumnPlaceholder ? COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS : {})}
-          aria-hidden={isColumnPlaceholder ? "true" : undefined}
-          className="comins-table__header-content"
-          data-comins-header-body="true"
-          data-comins-header-components={hasHeaderComponents ? "true" : undefined}
-          data-comins-sort-indicator-visible={sortIndicatorVisible ? "true" : undefined}
-          inert={isColumnPlaceholder ? true : undefined}
-          ref={bindCominsColumnPlaceholderNativeBoundary}
-        >
-          <span className="comins-table__header-slot" data-comins-header-slot="left">
-            {showColumnMoveHandle && !columnPositionLocked ? (
-              <span
-                aria-hidden="true"
-                className="comins-column-move-handle"
-                data-comins-column-move-handle="true"
-                data-testid={`column-move-handle-${column.id}`}
-                draggable={false}
-                onClick={(event) => event.stopPropagation()}
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  beginHeaderPointerInteraction(event, cell, true);
-                }}
-              >
-                <CominsTableIcon name="columnMove" />
-              </span>
-            ) : null}
-            {headerLeftSlots}
-          </span>
-          <span className="comins-table__header-label">
-            {!useDefaultHeader ? headerRendererBody : isColumnPlaceholder ? null : column.label}
-          </span>
-          <span className="comins-sort-meta" data-sort-visible={sortIndicatorVisible ? "true" : undefined}>
-            {column.sort ? <CominsTableIconButton
-              aria-label={`Sort ${columnPlaceholderLabel}`}
-              className="comins-sort-indicator"
-              data-sort-state={sortIndicatorState}
-              data-sort-visible={sortIndicatorVisible ? "true" : undefined}
-              data-testid={`sort-indicator-${column.id}`}
-              onPointerDown={event => event.stopPropagation()}
-              onKeyDown={event => event.stopPropagation()}
-              icon={sortIndicatorState === "asc" ? "sortAscending" : sortIndicatorState === "desc" ? "sortDescending" : "sortUnsorted"}
-            /> : null}
-            {showSortPriority ? (
-              <span
-                aria-hidden="true"
-                className="comins-sort-priority"
-                data-testid={`sort-priority-${column.id}`}
-              >
-                {sortRule.priority}
-              </span>
-            ) : null}
-          </span>
-          {showSortPriority ? (
-            <span className="comins-table__sort-status">
-              {`Sorted ${sortRule.rule.direction === "asc" ? "ascending" : "descending"}, priority ${sortRule.priority} of ${state.sortModel.length}`}
-            </span>
-          ) : null}
-          <span className="comins-table__header-slot" data-comins-header-slot="right">
-            {columnFilterable && !isColumnPlaceholder ? (
-              <CominsColumnFilterControl
-                column={column}
-                valueSource={{ columns: state.columns, rows: filterSourceRows, model: columnFiltering?.model ?? [], columnId: column.id }}
-                onChangeModel={columnFiltering?.onChangeModel}
-                getPortalContainer={() => tableRootRef.current}
-                columnId={column.id}
-                columnLabel={columnPlaceholderLabel}
-                kind={columnFilterKind as CominsColumnFilterKind}
-                onChangeRule={typeof columnFiltering?.onChangeModel === "function"
-                  ? (nextRule) => changeColumnFilterRule(column.id, nextRule)
-                  : undefined}
-                onOpenChange={typeof columnFiltering?.onChangeOpenColumnId === "function"
-                  ? columnFiltering.onChangeOpenColumnId
-                  : undefined}
-                open={columnFiltering?.openColumnId === column.id}
-                rule={normalizedColumnFilterById.get(column.id)}
-              />
-            ) : null}
-            {headerRightSlots}
-          </span>
-        </span>
-        {isColumnPlaceholder ? (
-          <span aria-hidden="true" className="comins-column-placeholder-label">
-            {columnPlaceholderLabel}
-          </span>
-        ) : null}
-        <span
-          aria-hidden="true"
-          className="comins-table__resize"
-          data-resizing={resizingColumnId === column.id ? "true" : undefined}
-          data-testid={`resize-${column.id}`}
-          onClick={(event) => event.stopPropagation()}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const startX = event.clientX;
-            const measuredWidth = getCominsElementRect(event.currentTarget.closest<HTMLTableCellElement>("th"))?.width;
-            const visibleWidthSnapshot = new Map<string, number>();
-
-            for (const visibleColumn of visibleColumns) {
-              const headerCell = Array.from(
-                headerRef.current?.querySelectorAll<HTMLTableCellElement>("[data-comins-column-id]") ?? [],
-              ).find((element) => element.dataset.cominsColumnId === visibleColumn.id);
-              const measuredColumnWidth = getCominsElementRect(headerCell)?.width;
-              const fallbackWidth = stateRef.current.columnState[visibleColumn.id]?.width ?? visibleColumn.width ?? 160;
-
-              visibleWidthSnapshot.set(
-                visibleColumn.id,
-                measuredColumnWidth && Number.isFinite(measuredColumnWidth) ? measuredColumnWidth : fallbackWidth,
-              );
-            }
-
-            const startWidth =
-              visibleWidthSnapshot.get(column.id) ??
-              (measuredWidth && Number.isFinite(measuredWidth) ? measuredWidth : (columnState?.width ?? column.width ?? 160));
-            const resizeMaxWidth = cell.groupId
-              ? undefined
-              : getCominsPinnedBlockResizeMaxWidth(
-                  columnPinningBlocks,
-                  columnPinning,
-                  `column:${column.id}`,
-                  containerWidth,
-                );
-            setResizingColumnId(column.id);
-            const handlePointerMove = (moveEvent: PointerEvent) => {
-              commitState(
-                (current) => {
-                  let next = current;
-
-                  for (const [visibleColumnId, visibleColumnWidth] of visibleWidthSnapshot) {
-                    next = setCominsColumnWidth(next, visibleColumnId, visibleColumnWidth);
-                  }
-
-                  return setColumnWidthInsideParentGroup(
-                    next,
-                    column.id,
-                    Math.min(
-                      resizeMaxWidth ?? Number.POSITIVE_INFINITY,
-                      Math.max(getEffectiveColumnMinWidth(column), startWidth + moveEvent.clientX - startX),
-                    ),
-                  );
-                },
-                { columnLayoutChanged: true },
-              );
-            };
-            const cleanup = () => {
-              window.removeEventListener("pointermove", handlePointerMove);
-              window.removeEventListener("pointerup", handlePointerUp);
-              window.removeEventListener("pointercancel", handlePointerCancel);
-              window.removeEventListener("blur", handlePointerCancel);
-
-              if (activePointerGestureCleanupRef.current === cleanup) {
-                activePointerGestureCleanupRef.current = null;
-              }
-            };
-            const handlePointerUp = () => {
-              cleanup();
-              setResizingColumnId(null);
-            };
-            const handlePointerCancel = () => {
-              cleanup();
-              setResizingColumnId(null);
-            };
-            registerActivePointerGesture(cleanup);
-            window.addEventListener("pointermove", handlePointerMove);
-            window.addEventListener("pointerup", handlePointerUp);
-            window.addEventListener("pointercancel", handlePointerCancel);
-            window.addEventListener("blur", handlePointerCancel);
-          }}
-        >
-          <span className="comins-table__resize-line" />
-        </span>
-      </th>
-    );
-  };
-
-  const renderColumnSizing = () => (
-    <colgroup>
-      {visibleColumns.map((column, index) => (
-        <col key={column.id} style={{ width: columnWidths[index] }} />
-      ))}
-    </colgroup>
-  );
-  const commitPendingScrollTop = () => {
-    setScrollTop((current) => {
-      const next = pendingScrollTopRef.current;
-
-      return Math.abs(current - next) > 0.5 ? next : current;
-    });
-  };
   const requestInfiniteLoadIfNeeded = (bodyViewport: HTMLDivElement) => {
     if (groupingRequested || filteringRequested) {
       return;
@@ -6159,7 +6316,6 @@ function CominsTableInner<TData, TGroup>(
 
     const overlay = resolvedLoading ? bodyViewport.querySelector<HTMLElement>(".comins-table__loading-overlay") : null;
     if (overlay) overlay.style.transform = `translate(${bodyViewport.scrollLeft}px, ${bodyViewport.scrollTop}px)`;
-    pendingScrollTopRef.current = bodyViewport.scrollTop;
     if (
       pendingDetailAnchor?.status === "pending" &&
       Math.abs(
@@ -6189,10 +6345,13 @@ function CominsTableInner<TData, TGroup>(
       scrollCommitTimeoutRef.current = null;
     }
 
-    if (scrollFrameRef.current === null) {
+    if (virtualized && scrollFrameRef.current === null) {
       scrollFrameRef.current = window.requestAnimationFrame(() => {
         scrollFrameRef.current = null;
-        commitPendingScrollTop();
+        const nextScrollTop = containerRef.current?.scrollTop;
+        if (nextScrollTop !== undefined && Math.abs(requestedScrollTopRef.current - nextScrollTop) > 0.5) {
+          requestScrollTop(nextScrollTop);
+        }
       });
     }
 
@@ -6282,6 +6441,187 @@ function CominsTableInner<TData, TGroup>(
     } catch (error) { reportClipboardError(error); }
   };
 
+  // Header render callbacks precede body callbacks in the public render pass.
+  const renderedHeaderRows = renderedHeaderVisible ? renderCominsHeaderRows({
+    columnMoveTarget,
+    movingGroupId,
+    state: { columns: state.columns, columnState: state.columnState, columnGroupState: state.columnGroupState, sortModel: state.sortModel },
+    visibleColumns,
+    getPinnedColumnAttributes,
+    getCominsColumnPlaceholderText,
+    showColumnMoveHandle,
+    COMINS_COLUMN_PLACEHOLDER_INTERACTION_PROPS,
+    beginGroupPointerInteraction,
+    resizingColumnId,
+    headerRef,
+    stateRef,
+    columnPinningBlocks,
+    columnPinning,
+    containerWidth,
+    setResizingColumnId,
+    commitState,
+    activePointerGestureCleanupRef,
+    registerActivePointerGesture,
+    movingGroup,
+    movingColumnId,
+    createHeaderComponentPayload,
+    headerRendererBodyRef,
+    renderedHeaderRendererBodies: null,
+    renderCominsComponentSlots,
+    filteringRequested,
+    normalizedColumnFilterById,
+    consumeSuppressedSortClick,
+    suppressSortClickAfterResize,
+    activateHeaderSort,
+    beginHeaderPointerInteraction,
+    filterSourceRows,
+    columnFiltering,
+    tableRootRef,
+    changeColumnFilterRule,
+  }, headerRows) : null;
+
+  let renderedBodyRows: React.ReactNode[];
+  {
+    const skeletonRows: React.ReactNode[] | null = shouldRenderSkeleton
+      ? Array.from({ length: resolvedSkeletonRowCount }).map((_, skeletonIndex) => (
+          <tr
+            aria-hidden="true"
+            className="comins-table__tr comins-table__skeleton-row"
+            data-comins-row-parity={skeletonIndex % 2 === 0 ? "even" : "odd"}
+            data-testid="loading-skeleton-row"
+            key={`loading-skeleton-${skeletonIndex}`}
+            style={{ height: rowHeight }}
+          >
+            {visibleColumns.length > 0 ? (
+              visibleColumns.map((column) => {
+                const pinnedColumn = getPinnedColumnAttributes(column.id);
+
+                return (
+                  <td
+                    className="comins-table__td comins-table__skeleton-cell px-3 py-2"
+                    data-comins-pin-boundary={pinnedColumn.boundary ? "true" : undefined}
+                    data-comins-pinned={pinnedColumn.pinned}
+                    data-testid={`loading-skeleton-cell-${skeletonIndex}-${column.id}`}
+                    key={column.id}
+                    style={{ height: rowHeight, ...pinnedColumn.style }}
+                  >
+                    <span className="comins-table__skeleton-block" />
+                  </td>
+                );
+              })
+            ) : (
+              <td className="comins-table__td comins-table__skeleton-cell px-3 py-2">
+                <span className="comins-table__skeleton-block" />
+              </td>
+            )}
+          </tr>
+        ))
+      : null;
+    const emptyRow = shouldRenderEmpty ? (
+      <tr key="empty-state" className="comins-table__tr comins-table__empty-state-row" style={{ height: rowHeight }}>
+        <td className="comins-table__td comins-table__empty-state-cell" colSpan={Math.max(1, visibleColumns.length)}>
+          <div data-testid="data-table-empty-state" className="comins-table__empty-state">
+            {emptyContent?.render ? resolveDefaultRender(emptyContent.render(), "표시할 데이터가 없습니다.") : emptyComponent ?? "표시할 데이터가 없습니다."}
+          </div>
+        </td>
+      </tr>
+    ) : null;
+    const dataRows = renderCominsBodyRows<TData, TGroup>({
+      helpers: bodyRenderHelpers,
+      state,
+      rowWindow,
+      orderedGroupModel,
+      expandedGroupIdSet,
+      lastProjectionSlotKey: fixedVirtualRows
+        ? currentVirtualProjection?.keys.at(-1)
+        : fullProjectionSlots.at(-1)?.key,
+      rangeMembership,
+      containerHeight,
+      virtualized,
+      emptyFillerHeight,
+      rowGrouping,
+      normalizedTableTransfer,
+      rowGroupMoveState,
+      rowMoveState,
+      rowHeight,
+      visibleColumns,
+      beginRowGroupHandlePointerDrag,
+      toggleRowGroup,
+      groupDisclosureElementsRef,
+      viewportContext,
+      getPinnedColumnAttributes,
+      retryViewport,
+      effectiveRowProps,
+      selectedRowIdSet,
+      rowDetailEnabled,
+      isRowExpandable,
+      effectiveExpandedRowIdSet,
+      rowDetailIdPrefix: tableInstanceId,
+      registerDetailElement,
+      treeContext,
+      rowSelectionOnClick,
+      selectRowFromInteraction,
+      onClickRow,
+      commitState,
+      lastRowAnchorRef,
+      onContextMenuRow,
+      onDoubleClickRow,
+      handleRowKeyDown,
+      getRowHeight,
+      cellSelection,
+      getSelectionRowOrder,
+      cellTooltip,
+      cellFill,
+      onClickCell,
+      rangeDragMovedRef,
+      lastCellAnchorRef,
+      isLoadedCellRange,
+      getVisibleRowIdsBetween,
+      onContextMenuCell,
+      onDoubleClickCell,
+      handleCellKeyDown,
+      beginCellRangeDrag,
+      activePointerGestureCleanupRef,
+      updateCellRangeDrag,
+      endCellRangeDrag,
+      beginCellRangePointerDrag,
+      onChangeExpandedRowIds,
+      rowDetailToggleElementsRef,
+      rowDetailToggleOwner,
+      beginRowHandlePointerDrag,
+      detailFocusRestorer,
+      resolvedRowDetailRender,
+    }, bodyRenderOutput);
+    const rows = skeletonRows ? skeletonRows.concat(dataRows) : dataRows;
+    if (emptyRow) rows.unshift(emptyRow);
+    if (shouldRenderInfiniteLoadingRow) {
+      rows.push(
+        <tr key="infinite-loading" className="comins-table__tr comins-table__infinite-loading-row" style={{ height: rowHeight }}>
+          <td
+            className="comins-table__td comins-table__infinite-loading-cell"
+            colSpan={Math.max(1, visibleColumns.length)}
+            data-testid="data-table-infinite-loading-row"
+          >
+            <span className="comins-table__loading-spinner" data-testid="data-table-infinite-loading-spinner" />
+            <span>데이터를 불러오는 중입니다.</span>
+          </td>
+        </tr>
+      );
+    }
+    if (emptyFillerHeight > 0) {
+      rows.push(
+        <tr key="empty-filler" aria-hidden="true" className="comins-table-empty-filler">
+          <td
+            colSpan={Math.max(1, visibleColumns.length)}
+            data-testid="table-empty-filler"
+            style={{ height: emptyFillerHeight }}
+          />
+        </tr>
+      );
+    }
+    renderedBodyRows = rows;
+  }
+
   return (
     <div
       className={["comins-table comins-typography-base h-full w-full overflow-hidden", densityClass, currentTheme.className, className]
@@ -6300,7 +6640,12 @@ function CominsTableInner<TData, TGroup>(
       data-show-header={renderedHeaderVisible ? "true" : undefined}
       onPaste={handleExternalPaste}
       onCopy={(event) => {
-        if (!clipboard || isNativeEditor(event.target)) return;
+        if (!clipboard || event.defaultPrevented) return;
+        const { currentTarget, target } = event;
+        const ElementClass = currentTarget.ownerDocument.defaultView?.Element ?? Element;
+        if (!(target instanceof ElementClass) ||
+            target.closest("[data-comins-table-instance-id]") !== currentTarget ||
+            isNativeEditor(target, ElementClass)) return;
         event.preventDefault();
         event.stopPropagation();
         const result = prepareSelectionCopy();
@@ -6315,19 +6660,21 @@ function CominsTableInner<TData, TGroup>(
         <div
           className="comins-table__header"
           ref={headerRef}
-          style={{ width: synchronizedHorizontalViewportWidth }}
+          style={{ width: mayUseNativeViewport ? "100%" : synchronizedHorizontalViewportWidth }}
         >
           <table
             className="comins-table__table comins-table__header-table min-w-full table-fixed"
-            style={{ width: tableWidth }}
+            style={{ width: nativeViewportTableWidth }}
           >
-            {renderColumnSizing()}
-            <thead className="comins-table__thead">
-              {headerRows.map((headerRow, rowIndex) => (
-                <tr key={`header-row-${rowIndex}`}>
-                  {headerRow.map((cell, cellIndex) => renderHeaderCell(cell, cellIndex))}
-                </tr>
-              ))}
+            {renderCominsColumnSizing(visibleColumns, columnWidths)}
+            <thead
+              className="comins-table__thead"
+              ref={visibleColumns.some(column => column.header != null || typeof column.label !== "string") ||
+                state.columnGroups.some(group => group.label != null && typeof group.label !== "string")
+                ? bindCominsColumnPlaceholderNativeBoundary
+                : undefined}
+            >
+              {renderedHeaderRows}
             </thead>
           </table>
           {hasHorizontalOverflow ? (
@@ -6367,699 +6714,12 @@ function CominsTableInner<TData, TGroup>(
                   transform: `translate3d(0, ${rowWindow.renderOffset}px, 0)`,
                   width: tableWidth,
                 }
-              : { width: tableWidth }
+              : { width: nativeViewportTableWidth }
           }
         >
-          {renderColumnSizing()}
+          {renderCominsColumnSizing(visibleColumns, columnWidths)}
         <tbody>
-          {shouldRenderSkeleton
-            ? Array.from({ length: resolvedSkeletonRowCount }).map((_, skeletonIndex) => (
-                <tr
-                  aria-hidden="true"
-                  className="comins-table__tr comins-table__skeleton-row"
-                  data-comins-row-parity={skeletonIndex % 2 === 0 ? "even" : "odd"}
-                  data-testid="loading-skeleton-row"
-                  key={`loading-skeleton-${skeletonIndex}`}
-                  style={{ height: rowHeight }}
-                >
-                  {visibleColumns.length > 0 ? (
-                    visibleColumns.map((column) => {
-                      const pinnedColumn = getPinnedColumnAttributes(column.id);
-
-                      return (
-                        <td
-                          className="comins-table__td comins-table__skeleton-cell px-3 py-2"
-                          data-comins-pin-boundary={pinnedColumn.boundary ? "true" : undefined}
-                          data-comins-pinned={pinnedColumn.pinned}
-                          data-testid={`loading-skeleton-cell-${skeletonIndex}-${column.id}`}
-                          key={column.id}
-                          style={{ height: rowHeight, ...pinnedColumn.style }}
-                        >
-                          <span className="comins-table__skeleton-block" />
-                        </td>
-                      );
-                    })
-                  ) : (
-                    <td className="comins-table__td comins-table__skeleton-cell px-3 py-2">
-                      <span className="comins-table__skeleton-block" />
-                    </td>
-                  )}
-                </tr>
-              ))
-            : null}
-          {shouldRenderEmpty ? (
-            <tr className="comins-table__tr comins-table__empty-state-row" style={{ height: rowHeight }}>
-              <td className="comins-table__td comins-table__empty-state-cell" colSpan={Math.max(1, visibleColumns.length)}>
-                <div data-testid="data-table-empty-state" className="comins-table__empty-state">
-                  {emptyContent?.render ? resolveDefaultRender(emptyContent.render(), "표시할 데이터가 없습니다.") : emptyComponent ?? "표시할 데이터가 없습니다."}
-                </div>
-              </td>
-            </tr>
-          ) : null}
-          {rowWindow.slots.map((slot, entryIndex) => {
-            if (slot.kind === "group") {
-              const node = orderedGroupModel?.groupsById.get(slot.groupId);
-
-              if (!node) {
-                return null;
-              }
-
-              const expanded = expandedGroupIdSet.has(slot.groupId);
-              const isLastRenderedSlot = entryIndex === rowWindow.slots.length - 1;
-              const isLastLogicalSlot = fullProjectionSlots.at(-1)?.key === slot.key;
-              const virtualContentFillsViewport = rowWindow.scrollHeight >= containerHeight - 1;
-              const isViewportEndRow =
-                isLastRenderedSlot &&
-                (virtualized
-                  ? isLastLogicalSlot && virtualContentFillsViewport
-                  : emptyFillerHeight === 0);
-              const aggregateValues = Object.fromEntries(
-                [...node.aggregationState].map(([columnId, aggregateState]) => [
-                  columnId,
-                  getCominsAggregateValue(aggregateState),
-                ]),
-              );
-              const groupRenderParams = {
-                aggregateValues,
-                expanded,
-                group: node.group,
-                groupId: node.groupId,
-                groupIndex: node.groupIndex,
-                isEmpty: node.leafSourceIndexes.length === 0,
-                rowCount: node.leafSourceIndexes.length,
-              };
-              const groupRowProps = rowGrouping?.getGroupRowProps?.(groupRenderParams);
-              const groupRender = rowGrouping?.content?.render ?? rowGrouping?.renderGroupContent;
-              const customContent = groupRender?.(groupRenderParams);
-              const useDefaultGroupContent = !groupRender || (Boolean(rowGrouping?.content?.render) && customContent === undefined);
-              const aggregateContent = Object.entries(aggregateValues).flatMap(([columnId, value]) => {
-                if (value === null) {
-                  return [];
-                }
-
-                const column = state.columns.find((candidate) => candidate.id === columnId);
-
-                return [
-                  <span className="comins-row-group-aggregate" key={columnId}>
-                    {String(column?.label ?? columnId)}: {String(value)}
-                  </span>,
-                ];
-              });
-              const groupDraggable =
-                rowGrouping?.groupDraggable === true &&
-                (typeof rowGrouping.onChangeGroups === "function" || Boolean(normalizedTableTransfer));
-              const groupDropPosition =
-                rowGroupMoveState?.targetTableId === undefined &&
-                rowGroupMoveState?.targetGroupId === slot.groupId &&
-                rowGroupMoveState.sourceGroupId !== slot.groupId
-                  ? rowGroupMoveState.position
-                  : undefined;
-              const isRowDropTarget =
-                rowMoveState?.targetTableId === undefined &&
-                rowMoveState?.targetGroupId === slot.groupId;
-
-              return (
-                <tr
-                  className={[
-                    "comins-table__tr comins-table__group-row",
-                    groupRowProps?.className,
-                    isViewportEndRow ? "comins-table__tr--viewport-end" : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  data-comins-group-id={String(slot.groupId)}
-                  data-comins-group-index={node.groupIndex}
-                  data-comins-group-row="true"
-                  data-comins-transfer-group-id={getCominsTransferIdentity(slot.groupId)}
-                  data-comins-group-drag-source={
-                    rowGroupMoveState?.sourceGroupId === slot.groupId ? "true" : undefined
-                  }
-                  data-comins-group-drop-position={groupDropPosition}
-                  data-comins-row-drop-valid={
-                    isRowDropTarget ? (rowMoveState.valid ? "true" : "false") : undefined
-                  }
-                  data-testid={`group-row-${encodeURIComponent(String(slot.groupId))}`}
-                  key={slot.key}
-                  style={{ ...groupRowProps?.style, height: rowHeight }}
-                >
-                  <th
-                    className="comins-table__td comins-table__group-cell px-3 py-2"
-                    colSpan={Math.max(1, visibleColumns.length)}
-                    scope="rowgroup"
-                    style={{ height: rowHeight }}
-                  >
-                    <span className="comins-row-group-cell-content">
-                      {groupDraggable ? (
-                        <CominsTableIconButton
-                          aria-label={`Move ${String(node.label)} group`}
-                          className="comins-row-group-drag-handle"
-                          data-testid={`group-drag-handle-${encodeURIComponent(String(slot.groupId))}`}
-                          icon="columnMove"
-                          onPointerDown={(event) => beginRowGroupHandlePointerDrag(event, slot.groupId)}
-                        />
-                      ) : null}
-                      <CominsTableIconButton
-                        aria-expanded={expanded}
-                        aria-label={`${expanded ? "Collapse" : "Expand"} ${String(node.label)} group`}
-                        className="comins-row-group-expander"
-                        data-testid={`group-toggle-${encodeURIComponent(String(slot.groupId))}`}
-                        disabled={typeof rowGrouping?.onChangeExpandedGroupIds !== "function"}
-                        icon={expanded ? "disclosureExpanded" : "disclosureCollapsed"}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          toggleRowGroup(slot.groupId);
-                        }}
-                        ref={createDisclosureElementRef(groupDisclosureElementsRef, slot.groupId)}
-                      />
-                      <span className="comins-row-group-content">
-                        {!useDefaultGroupContent ? customContent : (
-                          <>
-                            <span className="comins-row-group-label">{node.label}</span>
-                            <span className="comins-row-group-count">
-                              {node.leafSourceIndexes.length} Rows
-                            </span>
-                            {aggregateContent}
-                          </>
-                        )}
-                      </span>
-                    </span>
-                  </th>
-                </tr>
-              );
-            }
-
-            if (slot.kind === "placeholder") {
-              const request = viewportContext?.data.requests.find(request => request.startIndex <= slot.absoluteIndex && request.endIndex > slot.absoluteIndex);
-              return (
-              <tr className="comins-table__tr comins-table__skeleton-row" data-testid="viewport-placeholder" data-comins-absolute-index={slot.absoluteIndex} key={slot.key} style={{ height: slot.height }}>
-                {visibleColumns.map((column, columnIndex) => <td className="comins-table__td comins-table__skeleton-cell" key={column.id} style={{ height: slot.height, ...getPinnedColumnAttributes(column.id).style }}>{request?.status === "error" && columnIndex === 0 ? <button type="button" data-testid="viewport-retry" onClick={() => retryViewport(slot.absoluteIndex)}>Retry loading rows</button> : <span className="comins-table__skeleton-block" />}</td>)}
-              </tr>
-            ); }
-            const entry = slot;
-            const actualRowStyleHeight = entry.autoHeight ? "auto" : entry.rowHeight ?? rowHeight;
-            const rowRuntimeProps = resolveRowProps(effectiveRowProps, entry.row, entry.visibleIndex);
-            const isRowSelected = selectedRowIdSet.has(entry.rowId);
-            const isLastRenderedSlot = entryIndex === rowWindow.slots.length - 1;
-            const isLastLogicalRow = fullProjectionSlots.at(-1)?.key === entry.key;
-            const virtualContentFillsViewport = rowWindow.scrollHeight >= containerHeight - 1;
-            const isViewportEndRow =
-              isLastRenderedSlot &&
-              (virtualized
-                ? isLastLogicalRow && virtualContentFillsViewport
-                : emptyFillerHeight === 0);
-            const rowCustomBackground = getRowCustomBackground(rowRuntimeProps.style);
-            const rowRenderKey =
-              virtualized && (rowWindow.mixed || rowDetailEnabled)
-                ? entry.key
-                : virtualized
-                  ? `virtual-row-slot-${entryIndex}`
-                  : String(entry.rowId);
-            const rowDetailParams: CominsRowDetailParams<TData> = { row: createEventRow(entry) };
-            const rowDetailExpandable = rowDetailEnabled && (isRowExpandable?.(rowDetailParams) ?? true);
-            const rowDetailExpanded = rowDetailExpandable && effectiveExpandedRowIdSet.has(entry.rowId);
-            const rowDetailFixedHeight =
-              rowDetailExpanded && entry.detail?.mode === "fixed"
-                ? entry.detail.height
-                : undefined;
-            const rowDetailMode = entry.detail?.mode ?? "fixed";
-            const rowDetailIdToken = `${typeof entry.rowId}-${encodeURIComponent(String(entry.rowId))}`;
-            const rowDetailId = `comins-row-detail-${encodeURIComponent(rowDetailIdPrefix)}-${rowDetailIdToken}`;
-            const rowDetailContentId = `${rowDetailId}-content`;
-            const rowDetailToggleId = `${rowDetailId}-toggle`;
-
-            return (
-              <Fragment key={rowRenderKey}>
-                {
-                  rowMoveState?.targetTableId === undefined &&
-                  rowMoveState?.targetDataIndex === entry.dataIndex &&
-                  rowMoveState.sourceRowId !== entry.rowId ? (
-                  <tr
-                    aria-hidden="true"
-                    className="comins-row-move-placeholder"
-                    data-comins-row-drop-valid={rowMoveState.valid ? "true" : "false"}
-                  >
-                    <td colSpan={Math.max(1, visibleColumns.length)}>
-                      <div data-testid="row-move-placeholder">이 위치로 이동</div>
-                    </td>
-                  </tr>
-                ) : null}
-              <tr
-                aria-disabled={rowRuntimeProps.disabled ? "true" : undefined}
-                ref={entry.autoHeight ? element => registerDetailElement(entry.rowId, "auto", element, "row") : undefined}
-                data-comins-row-auto-height={entry.autoHeight ? "true" : undefined}
-                aria-selected={isRowSelected}
-                className={[
-                  "comins-table__tr",
-                  isViewportEndRow && !rowDetailExpanded ? "comins-table__tr--viewport-end" : undefined,
-                  isRowSelected ? "comins-row-selected" : undefined,
-                  rowRuntimeProps.className,
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                data-disabled={rowRuntimeProps.disabled ? "true" : undefined}
-                data-comins-row-custom-background={rowCustomBackground === undefined ? undefined : "true"}
-                data-comins-row-data-index={entry.dataIndex}
-                data-comins-absolute-index={entry.absoluteIndex}
-                data-comins-tree-drop={treeContext?.drag.preview?.context.target.rowId === entry.rowId ? treeContext.drag.preview.context.position : undefined}
-                data-comins-tree-drop-valid={treeContext?.drag.preview?.context.target.rowId === entry.rowId ? String(treeContext.drag.preview.valid) : undefined}
-                data-comins-row-parity={entry.visibleIndex % 2 === 0 ? "even" : "odd"}
-                data-comins-transfer-row-id={getCominsTransferIdentity(entry.rowId)}
-                data-row-draggable={rowRuntimeProps.draggable ? "true" : "false"}
-                data-selected-row={isRowSelected ? "true" : undefined}
-                data-testid={`row-${String(entry.rowId)}`}
-                draggable={false}
-                key={rowRenderKey}
-                onClick={(event) => {
-                  if (rowRuntimeProps.disabled) {
-                    event.preventDefault();
-                    return;
-                  }
-
-                  if (rowSelectionOnClick && !(event as React.MouseEvent<HTMLTableRowElement> & { __cominsCellSelectionHandled?: boolean })
-                    .__cominsCellSelectionHandled) {
-                    selectRowFromInteraction(event, entry);
-                  }
-                  onClickRow?.(createRowPayload(event, entry));
-                }}
-                onContextMenu={(event) => {
-                  if (rowRuntimeProps.disabled) {
-                    event.preventDefault();
-                    return;
-                  }
-
-                  if (rowSelectionOnClick) commitState((current) => selectRowForContextMenu(current, entry.rowId));
-                  lastRowAnchorRef.current = entry.rowId;
-                  onContextMenuRow?.(createRowPayload(event, entry));
-                }}
-                onDoubleClick={(event) => {
-                  if (rowRuntimeProps.disabled) {
-                    event.preventDefault();
-                    return;
-                  }
-
-                  onDoubleClickRow?.(createRowPayload(event, entry));
-                }}
-                onKeyDown={(event) => handleRowKeyDown(event, entry, rowRuntimeProps.disabled)}
-                style={{ ...getResolvedRowStyle(rowHeight, rowRuntimeProps.style, rowCustomBackground), ...(getRowHeight ? { height: actualRowStyleHeight } : {}) }}
-                tabIndex={rowRuntimeProps.disabled ? -1 : 0}
-              >
-                {visibleColumns.map((column, columnIndex) => {
-                  const pinnedColumn = getPinnedColumnAttributes(column.id);
-                  const rawValue = getCominsCellValue(state, entry.row, column.id);
-                  const address = { columnId: column.id, rowId: entry.rowId };
-                  const isCellInRange = cellSelection && isCominsCellInSelectedRange(
-                    state,
-                    address,
-                    getSelectionRowOrder(),
-                  );
-                  const isCellSelected = cellSelection && isCominsCellSelected(state, address);
-                  // 기본 셀은 콜백용 payload를 사용하지 않으므로 설정이 있을 때만 생성한다.
-                  const cellPayload = column.cell ? createCellComponentPayload(
-                    entry,
-                    rowRuntimeProps.disabled,
-                    isRowSelected,
-                    state.selection.rowIds.length,
-                    column,
-                    columnIndex,
-                    rawValue,
-                  ) : undefined;
-                  const cellProps = cellPayload ? resolveRenderableCellProps(column, cellPayload) : undefined;
-                  const cellDisabled = rowRuntimeProps.disabled || (cellPayload !== undefined && isRenderableCellDisabled(cellProps, cellPayload));
-                  const componentInteraction: CominsBuiltInComponentInteraction = {
-                    requestRowSelection: ({ event, mode }) => {
-                      if (cellDisabled) {
-                        return false;
-                      }
-
-                      if (mode === "exclusive") {
-                        commitState((current) => selectRow(current, entry.rowId));
-                        lastRowAnchorRef.current = entry.rowId;
-                        return true;
-                      }
-
-                      selectRowFromInteraction(event, entry);
-                      return true;
-                    },
-                  };
-                  const cellClassName = cellPayload ? toClassName(getRenderableCellClassName(cellProps, cellPayload)) : undefined;
-                  const cellStyle = cellPayload ? getRenderableCellStyle(cellProps, cellPayload) : undefined;
-                  const hasCellComponents = Boolean(column.cell?.components?.length);
-                  const configuredCellValue = cellPayload ? formatRenderableCellValue(column, cellPayload) : deferredDefaultCellValue;
-                  const cellComponents = column.cell?.components?.map((component) => {
-                    if (component.type !== "input") {
-                      return component;
-                    }
-
-                    const onValueChange = component.onValueChange;
-
-                    return {
-                      ...component,
-                      onValueChange: (payload) => {
-                        commitState((current) =>
-                          updateCominsRows(current, [
-                            {
-                              id: payload.row.id,
-                              patch: (currentRow) =>
-                                setCominsNestedInputValue(currentRow, payload.column.field, payload.value),
-                            },
-                          ]),
-                        );
-                        onValueChange?.(payload);
-                      },
-                    } satisfies CominsCellComponent<TData>;
-                  });
-                  const visibleCellComponents = cellPayload ? getRenderableCominsComponents(cellComponents, cellPayload) : [];
-                  const cellRender = column.cell?.render ?? column.cell?.renderer;
-                  const customCellContent = cellRender?.(cellPayload!);
-                  const useDefaultCellContent = !cellRender || (Boolean(column.cell?.render) && customCellContent === undefined);
-                  const formattedCellValue = configuredCellValue === deferredDefaultCellValue
-                    ? useDefaultCellContent && visibleCellComponents.length === 0
-                      ? rawValue == null ? "" : String(rawValue)
-                      : undefined
-                    : configuredCellValue;
-                  const cellContent = !useDefaultCellContent ? customCellContent : hasCellComponents ? (
-                    renderCominsContentWithComponents(formattedCellValue, cellComponents, cellPayload!, {
-                      interaction: componentInteraction,
-                      showContent: false,
-                    })
-                  ) : (
-                    <span className="comins-table__cell-value">{formattedCellValue}</span>
-                  );
-                  const tooltip =
-                    typeof column.cell?.tooltip === "function" ? column.cell.tooltip(cellPayload!) : column.cell?.tooltip;
-                  const tooltipConfig = column.cell?.tooltip;
-                  const customTooltip = typeof tooltipConfig === "object" && tooltipConfig !== null ? tooltipConfig : undefined;
-                  const tooltipKey = JSON.stringify([typeof entry.rowId, entry.rowId, column.id]);
-                  if (cellTooltip.active?.ready && cellTooltip.active.key === tooltipKey && customTooltip?.render) {
-                    activeCellTooltipContent = customTooltip.render(cellPayload!);
-                  }
-                  const treeEntry =
-                    column.id === treeContext?.treeColumnId
-                      ? treeContext.entriesByRowId.get(entry.rowId)
-                      : undefined;
-                  const treeSlots = treeContext?.slots;
-                  const treeSlotParams = treeEntry ? { ...treeEntry, defaultContent: cellContent } : null;
-                  const hasTreeSlots = Boolean(treeSlots?.leading || treeSlots?.content || treeSlots?.trailing);
-                  const renderedCellContent = treeEntry ? (
-                    <span
-                      className={`comins-tree-cell-content${hasTreeSlots ? " comins-tree-cell-content--slots" : ""}`}
-                      style={{ "--comins-tree-depth": treeEntry.depth } as React.CSSProperties}
-                    >
-                      {treeEntry.hasChildren ? (
-                        <CominsTableIconButton
-                          aria-expanded={treeEntry.expanded}
-                          aria-label={`${treeEntry.expanded ? "Collapse" : "Expand"} ${String(entry.rowId)}`}
-                          className="comins-tree-expander"
-                          data-testid={`tree-expander-${String(entry.rowId)}`}
-                          icon={treeEntry.expanded ? "disclosureExpanded" : "disclosureCollapsed"}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            treeContext?.onToggle(entry.rowId);
-                          }}
-                          onMouseDown={(event) => event.stopPropagation()}
-                          onPointerDown={(event) => event.stopPropagation()}
-                        />
-                      ) : (
-                        <span aria-hidden="true" className="comins-tree-expander-spacer" />
-                      )}
-                      {treeSlotParams && treeSlots?.leading ? renderTreeSlot("leading", resolveTreeSlotContent(treeSlots.leading, treeSlotParams)) : null}
-                      <span className="comins-tree-cell-value">
-                        {treeSlotParams && treeSlots?.content ? renderTreeSlot("content", resolveTreeSlotContent(treeSlots.content, treeSlotParams, cellContent)) : cellContent}
-                      </span>
-                      {treeSlotParams && treeSlots?.trailing ? renderTreeSlot("trailing", resolveTreeSlotContent(treeSlots.trailing, treeSlotParams)) : null}
-                    </span>
-                  ) : (
-                    cellContent
-                  );
-
-                  return (
-                    <td
-                      aria-disabled={cellDisabled ? "true" : undefined}
-                      className={[
-                        "comins-table__td px-3 py-2",
-                        isCellInRange ? "comins-cell-range-selected" : undefined,
-                        cellFill.isPreview(address) ? "comins-cell-fill-preview" : undefined,
-                        cellClassName,
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-	                      data-disabled={cellDisabled ? "true" : undefined}
-	                      data-comins-cell-column-id={column.id}
-	                      data-comins-component-cell={visibleCellComponents.length > 0 ? "true" : undefined}
-                      data-comins-data-index={entry.dataIndex}
-                      data-comins-pin-boundary={pinnedColumn.boundary ? "true" : undefined}
-                      data-comins-pinned={pinnedColumn.pinned}
-                      data-range-selected={isCellInRange ? "true" : undefined}
-                      data-selected={isCellSelected ? "true" : undefined}
-                      data-testid={`cell-${String(entry.rowId)}-${column.id}`}
-                      draggable={false}
-                      key={column.id}
-                      onClick={(event) => {
-                        if (onClickCell) {
-                          event.stopPropagation();
-                        }
-
-                        if (cellDisabled) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          return;
-                        }
-
-                        if (rangeDragMovedRef.current) {
-                          rangeDragMovedRef.current = false;
-                          (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
-                            .__cominsCellSelectionHandled = true;
-                          return;
-                        }
-
-                        const anchor = cellSelection ? (state.selection.cell ?? lastCellAnchorRef.current) : null;
-
-                        if (event.shiftKey && anchor) {
-                          if (!isLoadedCellRange(anchor.rowId, address.rowId)) { event.preventDefault(); event.stopPropagation(); return; }
-                          (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
-                            .__cominsCellSelectionHandled = true;
-                          lastCellAnchorRef.current = anchor;
-                          commitState((current) => {
-                            const nextRows = !rowSelectionOnClick ? current :
-                              lastRowAnchorRef.current !== null
-                                ? selectRows(
-                                    current,
-                                    getVisibleRowIdsBetween(current, lastRowAnchorRef.current, entry.rowId),
-                                  )
-                                : selectRow(current, entry.rowId);
-
-                            return selectCellRange(nextRows, { anchor, focus: address });
-                          });
-                          lastRowAnchorRef.current = entry.rowId;
-                          return;
-                        }
-
-                        if (cellSelection) {
-                          lastCellAnchorRef.current = address;
-                        }
-
-                        commitState((current) => {
-                          const nextRows = !rowSelectionOnClick ? current : selectRow(current, entry.rowId, {
-                            multi: event.ctrlKey || event.metaKey,
-                            toggle: event.ctrlKey || event.metaKey,
-                          });
-
-                          return cellSelection
-                            ? selectCell(nextRows, address, {
-                                multi: event.ctrlKey || event.metaKey,
-                                toggle: event.ctrlKey || event.metaKey,
-                              })
-                            : nextRows;
-                        });
-                        (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
-                          .__cominsCellSelectionHandled = true;
-                        lastRowAnchorRef.current = entry.rowId;
-                        onClickCell?.(createCellPayload(event, entry, column, columnIndex, rawValue));
-                      }}
-                      onContextMenu={(event) => {
-                        if ((event.target as Element).closest(".comins-row-detail-expander")) {
-                          event.stopPropagation();
-                          return;
-                        }
-
-                        if (cellDisabled) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          return;
-                        }
-
-                        commitState((current) => {
-                          const nextRows = rowSelectionOnClick ? selectRowForContextMenu(current, entry.rowId) : current;
-                          const alreadySelected = isCominsCellSelected(current, address)
-                            || isCominsCellInSelectedRange(current, address, getSelectionRowOrder());
-                          return cellSelection && !alreadySelected ? selectCell(nextRows, address) : nextRows;
-                        });
-                        lastRowAnchorRef.current = entry.rowId;
-
-                        if (cellSelection) {
-                          lastCellAnchorRef.current = address;
-                        }
-
-                        if (onContextMenuCell) {
-                          event.stopPropagation();
-                          onContextMenuCell(createCellPayload(event, entry, column, columnIndex, rawValue));
-                        }
-                      }}
-                      onDoubleClick={(event) => {
-                        if ((event.target as Element).closest(".comins-row-detail-expander")) {
-                          event.stopPropagation();
-                          return;
-                        }
-
-                        if (onDoubleClickCell) {
-                          event.stopPropagation();
-                        }
-
-                        if (cellDisabled) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          return;
-                        }
-
-                        onDoubleClickCell?.(createCellPayload(event, entry, column, columnIndex, rawValue));
-                      }}
-                      data-comins-tooltip-key={customTooltip?.render ? tooltipKey : undefined}
-                      onFocusCapture={(event) => { if (customTooltip?.render) cellTooltip.enter(tooltipKey, event.currentTarget, "focus"); }}
-                      onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) cellTooltip.leave(tooltipKey, "focus"); }}
-                      onKeyDown={(event) => handleCellKeyDown(event, entry, column, columnIndex, address, cellDisabled)}
-                      onMouseDown={(event) => beginCellRangeDrag(event, address, cellDisabled)}
-                      onMouseOver={(event) => {
-                        if (event.buttons === 1 && !activePointerGestureCleanupRef.current) {
-                          updateCellRangeDrag(address);
-                        }
-                      }}
-                      onMouseUp={endCellRangeDrag}
-                      onPointerDown={(event) => beginCellRangePointerDrag(event, address, cellDisabled)}
-                      onPointerEnter={(event) => {
-                        if (customTooltip?.render && event.buttons === 0) cellTooltip.enter(tooltipKey, event.currentTarget, "hover");
-                        if (event.buttons === 1) {
-                          updateCellRangeDrag(address);
-                        }
-                      }}
-                      onPointerLeave={() => cellTooltip.leave(tooltipKey, "hover")}
-                      onPointerMove={(event) => {
-                        if (event.buttons === 1) {
-                          updateCellRangeDrag(address);
-                        }
-                      }}
-                      onPointerUp={endCellRangeDrag}
-                      style={{ height: rowHeight, ...cellStyle, ...pinnedColumn.style, ...(getRowHeight ? { height: actualRowStyleHeight } : {}) }}
-                      title={typeof tooltip === "string" ? tooltip : undefined}
-                      tabIndex={cellDisabled ? -1 : 0}
-                    >
-                      {columnIndex === 0 && (rowDetailEnabled || rowRuntimeProps.draggable) ? (
-                        <div className="comins-row-cell-content">
-                          <span className="comins-row-leading-controls">
-                            {rowDetailEnabled ? (
-                              rowDetailExpandable ? (
-                                <CominsRowDetailToggle
-                                  controlsId={rowDetailContentId}
-                                  disabled={!onChangeExpandedRowIds}
-                                  expanded={rowDetailExpanded}
-                                  id={rowDetailToggleId}
-                                  label={`${rowDetailExpanded ? "Collapse" : "Expand"} ${String(entry.rowId)} details`}
-                                  onElement={createDisclosureElementRef(rowDetailToggleElementsRef, entry.rowId)}
-                                  onToggle={() => toggleRowDetail(entry.rowId, rowDetailExpandable)}
-                                  testId={`row-detail-toggle-${String(entry.rowId)}`}
-                                />
-                              ) : (
-                                <span
-                                  aria-hidden="true"
-                                  className="comins-row-detail-expander-spacer"
-                                  data-comins-row-leading-control="disclosure"
-                                />
-                              )
-                            ) : null}
-                            {rowRuntimeProps.draggable && treeContext ? (
-                              <button
-                                type="button"
-                                aria-label={`Move ${String(entry.rowId)}`}
-                                className="comins-row-drag-handle"
-                                data-comins-tree-drag-handle="true"
-                                data-testid={`row-drag-handle-${String(entry.rowId)}`}
-                                disabled={rowRuntimeProps.disabled}
-                                onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                                onPointerDown={(event) => { if (!rowRuntimeProps.disabled) treeContext.drag.onPointerDown(event, createEventRow(entry)); }}
-                                onKeyDown={(event) => treeContext.drag.onKeyDown(event, createEventRow(entry))}
-                              />
-                            ) : rowRuntimeProps.draggable ? (
-                              <span
-                                aria-hidden="true"
-                                className="comins-row-drag-handle"
-                                data-comins-row-leading-control="drag"
-                                data-testid={`row-drag-handle-${String(entry.rowId)}`}
-                                draggable={false}
-                                onClick={(event) => event.stopPropagation()}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onPointerDown={(event) =>
-                                  beginRowHandlePointerDrag(
-                                    event,
-                                    entry,
-                                    rowRuntimeProps.disabled,
-                                    rowRuntimeProps.draggable,
-                                  )
-                                }
-                              />
-                            ) : null}
-                          </span>
-                          <div className="comins-row-cell-content__value">{renderedCellContent}</div>
-                        </div>
-                      ) : (
-                        renderedCellContent
-                      )}
-                      {!cellDisabled && cellFill.handleAddress?.rowId === address.rowId && cellFill.handleAddress.columnId === address.columnId ? cellFill.handle : null}
-                    </td>
-                  );
-                })}
-              </tr>
-              {rowDetailExpanded ? (
-                <CominsRowDetailRow
-                  colSpan={visibleColumns.length}
-                  contentId={rowDetailContentId}
-                  fixedHeight={rowDetailFixedHeight}
-                  labelId={rowDetailToggleId}
-                  onContentElement={(element) =>
-                    registerDetailElement(entry.rowId, rowDetailMode, element)
-                  }
-                  ownerId={String(entry.rowId)}
-                  testId={`row-detail-content-${String(entry.rowId)}`}
-                  getToggleElement={() => rowDetailToggleElementsRef.current.get(entry.rowId) ?? null}
-                  restoreFocus={detailFocusRestorer.restore}
-                >
-                  {resolvedRowDetailRender?.(rowDetailParams)}
-                </CominsRowDetailRow>
-              ) : null}
-              </Fragment>
-            );
-          })}
-          {shouldRenderInfiniteLoadingRow ? (
-            <tr className="comins-table__tr comins-table__infinite-loading-row" style={{ height: rowHeight }}>
-              <td
-                className="comins-table__td comins-table__infinite-loading-cell"
-                colSpan={Math.max(1, visibleColumns.length)}
-                data-testid="data-table-infinite-loading-row"
-              >
-                <span className="comins-table__loading-spinner" data-testid="data-table-infinite-loading-spinner" />
-                <span>데이터를 불러오는 중입니다.</span>
-              </td>
-            </tr>
-          ) : null}
-          {emptyFillerHeight > 0 ? (
-            <tr aria-hidden="true" className="comins-table-empty-filler">
-              <td
-                colSpan={Math.max(1, visibleColumns.length)}
-                data-testid="table-empty-filler"
-                style={{ height: emptyFillerHeight }}
-              />
-            </tr>
-          ) : null}
+          {renderedBodyRows}
         </tbody>
       </table>
         {virtualized ? (
@@ -7074,7 +6734,7 @@ function CominsTableInner<TData, TGroup>(
             className="comins-table__loading-overlay"
             data-testid="data-table-loading-overlay"
             role="status"
-            style={{ transform: `translate(${containerRef.current?.scrollLeft ?? 0}px, ${scrollTop}px)`, width: containerRef.current?.clientWidth }}
+            style={{ transform: `translate(${containerRef.current?.scrollLeft ?? 0}px, ${containerRef.current?.scrollTop ?? scrollTop}px)`, width: containerRef.current?.clientWidth }}
           >
             <span className="comins-table__loading-spinner" data-testid="data-table-loading-spinner" />
             <span>{loadingContent?.render ? resolveDefaultRender(loadingContent.render(), "불러오는 중입니다.") : loadingComponent ?? "불러오는 중입니다."}</span>
@@ -7089,7 +6749,7 @@ function CominsTableInner<TData, TGroup>(
           style={{ width: synchronizedHorizontalViewportWidth }}
         >
           <table className="comins-table__table comins-table__summary-table min-w-full table-fixed" style={{ width: tableWidth }}>
-            {renderColumnSizing()}
+            {renderCominsColumnSizing(visibleColumns, columnWidths)}
             <tfoot>
               <tr
                 className={["comins-table__summary-row", summary.className].filter(Boolean).join(" ")}
@@ -7158,7 +6818,7 @@ function CominsTableInner<TData, TGroup>(
           />
         </div>
       ) : null}
-      {cellTooltip.active ? <CominsCellTooltip controller={cellTooltip} content={activeCellTooltipContent} /> : null}
+      {cellTooltip.active ? <CominsCellTooltip controller={cellTooltip} content={bodyRenderOutput.activeCellTooltipContent} /> : null}
       {movingHeaderLabel && columnMovePointer ? (
         <div
           aria-hidden="true"
@@ -7181,6 +6841,15 @@ function CominsTableInner<TData, TGroup>(
         </CominsPointerTooltip>
       ) : null}
       {treeContext ? <span className="comins-table__sr-only" role="status" aria-live="polite">{treeContext.drag.announcement}</span> : null}
+      {normalizedTableTransfer && transferEndpoint ? (
+        <CominsTableTransferRegistrationEffects
+          config={normalizedTableTransfer}
+          endpoint={transferEndpoint}
+          instanceId={tableInstanceId}
+          root={tableRootRef}
+          viewport={containerRef}
+        />
+      ) : null}
     </div>
   );
 }
@@ -7251,6 +6920,16 @@ function CominsTreeTableInner<TData>(
     [visibleTreeRows],
   );
   const treeDrag = useCominsTreeDrag({ data, entries: visibleTreeRows, getRowId, config: treeRowDrag, rowProps, sorted: treeSortModel.length > 0, onChangeData, onBeforeRowDrag, onRowDrag, onAfterDragRow });
+  const toggleOwner = useRef<CominsTreeToggleOwner["current"]>(null);
+
+  // Descendant refs and layout effects can activate a newly committed disclosure.
+  useInsertionEffect(() => {
+    if (!onChangeData) return;
+    toggleOwner.current = (rowId) =>
+      onChangeData(toggleCominsTreeNode(data, rowId, getRowId, { defaultExpandAll: initialDefaultExpandAll }));
+    return () => { toggleOwner.current = null; };
+  }, [data, getRowId, initialDefaultExpandAll, onChangeData]);
+
   const treeContext = useMemo<CominsTreeRenderContext<TData>>(
     () => ({
       drag: treeDrag,
@@ -7269,13 +6948,12 @@ function CominsTreeTableInner<TData>(
           onChangeData?.([...nextData]);
         }
       },
-      onToggle: (rowId) =>
-        onChangeData?.(toggleCominsTreeNode(data, rowId, getRowId, { defaultExpandAll: initialDefaultExpandAll })),
-      summaryRows: getCominsTreeLeafItems(data),
+      toggleOwner,
+      summaryRows: props.summary ? getCominsTreeLeafItems(data) : undefined,
       treeColumnId,
       slots: treeSlots,
     }),
-    [data, entriesByRowId, getRowId, initialDefaultExpandAll, onChangeData, treeColumnId, treeDrag, treeSlots],
+    [data, entriesByRowId, getRowId, initialDefaultExpandAll, onChangeData, props.summary, treeColumnId, treeDrag, treeSlots],
   );
   const handleFlatDataChange = (nextRows: TData[]) => {
     let nextTree: readonly CominsTreeNode<TData>[] = data;
@@ -7318,12 +6996,8 @@ function CominsTreeTableInner<TData>(
     tree: false,
   };
 
-  return <ForwardedCominsTableInner {...flatProps} ref={ref} treeContext={treeContext} />;
+  return <CominsTableInner {...flatProps} tableRef={ref} treeContext={treeContext} />;
 }
-
-const ForwardedCominsTableInner = forwardRef(CominsTableInner) as <TData, TGroup = unknown>(
-  props: CominsTableInnerProps<TData, TGroup> & React.RefAttributes<CominsTableRef<TData>>,
-) => React.ReactElement | null;
 
 const ForwardedCominsTreeTableInner = forwardRef(CominsTreeTableInner) as <TData>(
   props: CominsTreeTableProps<TData> & React.RefAttributes<CominsTableRef<TData>>,
@@ -7373,9 +7047,9 @@ function CominsViewportTableInner<TData>(props: CominsViewportTableProps<TData>,
   }, [snapshot.blocks, snapshot.blockSize, snapshot.cacheSize, snapshot.rowCount, props.getRowId]);
   const rowId = useMemo(() => (row: TData, index: number) => props.getRowId(row, loaded.indices[index]!), [props.getRowId, loaded.indices]);
   const columns = useMemo(() => props.columns.map(column => ({ ...column, sort: false, filter: undefined })), [props.columns]);
-  return <ForwardedCominsTableInner
+  return <CominsTableInner
     {...props}
-    ref={ref}
+    tableRef={ref}
     data={loaded.rows}
     columns={columns}
     getRowId={rowId}
@@ -7409,7 +7083,7 @@ function CominsTableAdapter<TData, TGroup = unknown>(
   ref: React.ForwardedRef<CominsTableRef<TData>>,
 ) {
   if (props.viewportDatasource) return <ForwardedCominsViewportTableInner {...props} ref={ref} key={`${typeof props.viewportDatasource.revision}:${props.viewportDatasource.revision}:${props.data.rowCount}:${props.data.blockSize}`} />;
-  return props.tree ? <ForwardedCominsTreeTableInner {...props} ref={ref} /> : <ForwardedCominsTableInner {...props} ref={ref} />;
+  return props.tree ? <ForwardedCominsTreeTableInner {...props} ref={ref} /> : <CominsTableInner {...props} tableRef={ref} />;
 }
 
 export const CominsTable = forwardRef(CominsTableAdapter) as <TData, TGroup = unknown>(

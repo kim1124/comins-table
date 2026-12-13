@@ -1,13 +1,18 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CominsTable, type CominsTableColumn } from "../../../src";
-import { exportCominsRowsToCsv, importCominsRowsFromCsv } from "../../../src/core";
+import { exportCominsRowsToCsv } from "../../../src/core";
+import { useCominsLayoutEffect } from "../../../src/react/layout-effect";
 import { FeatureSampleSection } from "../components/FeatureSampleSection";
 import { Button } from "../components/ui/button";
 import { ExportFormatIcon } from "../components/ExportFormatIcon";
 import { FileImportControl } from "../components/FileImportControl";
 import { defineLocalizedText, usePlaygroundLocale } from "../i18n/playground-locale";
+import { usePlaygroundDownload } from "./use-playground-download";
 
-type Row = { id: string; name: string; score: number };
+import type { CsvFileReply, CsvFileRow as Row } from "./csv-file-import";
+
+type ImportJob = { worker?: Worker; reader?: FileReader };
+
 function createRows(count: number): Row[] {
   return Array.from({ length: count }, (_, index) => ({
     id: String(index + 1).padStart(5, "0"), name: `Row ${index + 1}`, score: index % 101,
@@ -30,59 +35,116 @@ function spreadsheetText(value: string) {
   return /^[\t\r\n]|^\s*[=+\-@]/u.test(value) ? `'${value}` : value;
 }
 
+function stopCsvWorker(job: ImportJob) {
+  const worker = job.worker;
+  if (!worker) return;
+  job.worker = undefined;
+  worker.onmessage = null;
+  worker.onerror = null;
+  worker.onmessageerror = null;
+  worker.terminate();
+}
+
+function stopCsvImport(job: ImportJob) {
+  stopCsvWorker(job);
+  const reader = job.reader;
+  if (!reader) return;
+  job.reader = undefined;
+  reader.onload = null;
+  reader.onerror = null;
+  if (reader.readyState === FileReader.LOADING) reader.abort();
+}
+
 export function CsvFileSample() {
   const { text } = usePlaygroundLocale();
+  const downloadFile = usePlaygroundDownload();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [imported, setImported] = useState(false);
+  const pendingImport = useRef<ImportJob | null>(null);
   const output = useMemo(() => exportCominsRowsToCsv({ rows, columns: exportColumns }), [rows]);
+  useCominsLayoutEffect(() => () => {
+    const job = pendingImport.current;
+    if (!job) return;
+    pendingImport.current = null;
+    stopCsvImport(job);
+  }, []);
   function loadExample(count: number) {
     setRows(createRows(count));
     setFailed(false); setImported(false);
   }
 
-  async function importFile(file: File) {
-    setBusy(true);
+  function importFile(file: File) {
+    if (pendingImport.current) return;
     setFailed(false);
     setImported(false);
-    try {
-      // The demo limits file bytes before allocation; Core separately limits decoded text and cells.
-      if (file.size > 1_000_000) throw new Error("File too large");
-      const csv = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-      const ids = new Set<string>();
-      const nextRows = importCominsRowsFromCsv<Row>({ text: csv, mapRow: ({ cells, headers }) => {
-        if (headers?.length !== 3 || headers.join(",") !== "id,name,score") throw new Error("Unexpected columns");
-        const [id, name, rawScore] = cells;
-        const score = Number(rawScore);
-        if (!id?.trim() || !name?.trim() || !rawScore?.trim() || !Number.isFinite(score) || ids.has(id)) {
-          throw new Error("Invalid row");
-        }
-        ids.add(id);
-        return { id, name, score };
-      } });
-      if (!nextRows.length) throw new Error("No data rows");
-      setRows(nextRows);
-      setImported(true);
-    } catch {
+    // The demo limits file bytes before allocation; Core separately limits decoded text and cells.
+    if (file.size > 1_000_000) {
       setFailed(true);
-    } finally {
+      return;
+    }
+
+    const job: ImportJob = {};
+    pendingImport.current = job;
+    setBusy(true);
+
+    function finish(reply: CsvFileReply) {
+      if (pendingImport.current !== job) return;
+      pendingImport.current = null;
+      stopCsvImport(job);
+      if (reply.ok) {
+        setRows(reply.rows);
+        setImported(true);
+      } else {
+        setFailed(true);
+      }
       setBusy(false);
+    }
+
+    function readOnMainThread() {
+      if (pendingImport.current !== job || job.reader) return;
+      stopCsvWorker(job);
+      try {
+        const reader = new FileReader();
+        job.reader = reader;
+        reader.onload = async () => {
+          const bytes = reader.result;
+          try {
+            if (!(bytes instanceof ArrayBuffer)) throw new Error("CSV read failed");
+            const { readCsvFileRows } = await import("./csv-file-import");
+            if (pendingImport.current === job) finish({ ok: true, rows: readCsvFileRows(bytes) });
+          } catch {
+            finish({ ok: false });
+          }
+        };
+        reader.onerror = () => finish({ ok: false });
+        reader.readAsArrayBuffer(file);
+      } catch {
+        finish({ ok: false });
+      }
+    }
+
+    try {
+      const worker = new Worker(new URL("./csv-file.worker.ts", import.meta.url), { type: "module" });
+      job.worker = worker;
+      worker.onmessage = (event: MessageEvent<CsvFileReply>) => finish(event.data);
+      worker.onerror = event => { event.preventDefault(); readOnMainThread(); };
+      worker.onmessageerror = readOnMainThread;
+      worker.postMessage(file);
+    } catch {
+      readOnMainThread();
     }
   }
 
   function download() {
-    const url = URL.createObjectURL(new Blob([output], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "comins-rows.csv";
-    document.body.append(link);
-    link.click();
-    link.remove();
-    // Keep the URL alive until the browser has accepted the download.
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadFile(new Blob([output], { type: "text/csv;charset=utf-8" }), "comins-rows.csv");
   }
 
+  const preview = useMemo(() => (
+    <CominsTable data-testid="csv-file-preview" className="example-table" columns={columns} data={rows} getRowId={row => row.id}
+      pagination={{ pageIndex: 0, pageSize: Math.max(1, rows.length) }} virtualized theme={{ density: "compact" }} />
+  ), [rows]);
   return <FeatureSampleSection id="csv-files" className="file-example"
     title={text(defineLocalizedText("CSV 파일 가져오기·내보내기", "CSV file import and export"))}
     description={text(defineLocalizedText(
@@ -92,7 +154,7 @@ export function CsvFileSample() {
     <div className="file-example__controls">
       <div className="file-example__actions">
         <FileImportControl format="csv" accept=".csv,text/csv" disabled={busy}
-          label={text(defineLocalizedText("CSV 파일 가져오기", "Import CSV file"))} onFile={file => void importFile(file)} />
+          label={text(defineLocalizedText("CSV 파일 가져오기", "Import CSV file"))} onFile={importFile} />
         <Button variant="primary" onClick={download} disabled={busy}>
           <ExportFormatIcon format="csv" /><span>{text(defineLocalizedText("CSV 다운로드", "Download CSV"))}</span>
         </Button>
@@ -116,8 +178,7 @@ export function CsvFileSample() {
       "가져오지 못했습니다. UTF-8 인코딩, 1 MB 제한, CSV 구문과 열·행 값을 확인하십시오. 기존 데이터는 유지됩니다.",
       "Import failed. Check UTF-8 encoding, the 1 MB limit, CSV syntax, columns and row values. Existing data is unchanged.",
     ))}</p>}
-    <CominsTable data-testid="csv-file-preview" className="example-table" columns={columns} data={rows} getRowId={row => row.id}
-      pagination={{ pageIndex: 0, pageSize: Math.max(1, rows.length) }} virtualized theme={{ density: "compact" }} />
+    {preview}
     <pre className="state-output" data-testid="csv-file-output">{output}</pre>
     <p>{text(defineLocalizedText(
       "다운로드할 ID·이름이 수식 접두사(=, +, -, @) 또는 탭·줄바꿈으로 시작하면 작은따옴표를 앞에 추가합니다. 다시 가져오면 이 문자도 값에 포함됩니다.",

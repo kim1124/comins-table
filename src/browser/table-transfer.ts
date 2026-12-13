@@ -9,26 +9,47 @@ export type BrowserTransferSnapshot = {
 type Registration<TSnapshot> = { getSnapshot: () => TSnapshot | null };
 
 export function createTableTransferRegistry<TSnapshot extends BrowserTransferSnapshot>() {
-  const scopes = new Map<string, Map<string, Set<Registration<TSnapshot>>>>();
+  type Entry = {
+    registrations: Set<Registration<TSnapshot>>;
+    invalidations: Set<() => void>;
+  };
+  const scopes = new Map<string, Map<string, Entry>>();
+  const invalidate = (entry: Entry) => {
+    const listeners = [...entry.invalidations];
+    entry.invalidations.clear();
+    for (const listener of listeners) listener();
+  };
+
   return {
     register(scope: string, tableId: string, registration: Registration<TSnapshot>) {
       let tables = scopes.get(scope);
       if (!tables) { tables = new Map(); scopes.set(scope, tables); }
-      let registrations = tables.get(tableId);
-      if (!registrations) { registrations = new Set(); tables.set(tableId, registrations); }
-      registrations.add(registration);
+      let entry = tables.get(tableId);
+      if (!entry) {
+        entry = { registrations: new Set(), invalidations: new Set() };
+        tables.set(tableId, entry);
+      }
+      entry.registrations.add(registration);
+      if (entry.registrations.size > 1) invalidate(entry);
       let released = false;
       return () => {
         if (released) return;
         released = true;
-        registrations.delete(registration);
-        if (registrations.size === 0) tables.delete(tableId);
+        entry.registrations.delete(registration);
+        if (entry.registrations.size === 0) tables.delete(tableId);
         if (tables.size === 0) scopes.delete(scope);
+        invalidate(entry);
       };
     },
     get(scope: string, tableId: string) {
-      const registrations = scopes.get(scope)?.get(tableId);
+      const registrations = scopes.get(scope)?.get(tableId)?.registrations;
       return registrations?.size === 1 ? [...registrations][0] ?? null : null;
+    },
+    watch(scope: string, tableId: string, onInvalidate: () => void) {
+      const entry = scopes.get(scope)?.get(tableId);
+      if (entry?.registrations.size !== 1) return null;
+      entry.invalidations.add(onInvalidate);
+      return () => { entry.invalidations.delete(onInvalidate); };
     },
   };
 }

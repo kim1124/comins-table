@@ -1,9 +1,62 @@
 import { describe, expect, it } from "vitest";
+import { resizeCominsViewportCache } from "../src/core/viewport/data";
 import { createCominsViewportData, reduceCominsViewportData, type CominsViewportRequest } from "../src/viewport-data";
 import { CominsViewportHeightIndex } from "../src/viewport-layout";
 
 const request = (startIndex: number, requestId = String(startIndex), revision = "a"): CominsViewportRequest => ({ startIndex, endIndex: startIndex + 2, requestId, revision, signal: new AbortController().signal, retainRange: { startIndex, endIndex: startIndex + 2 } });
 const rows = (start: number) => [{ id: start }, { id: start + 1 }];
+
+function loadTwoBlocks() {
+  let data = createCominsViewportData<{ id: number }>({ rowCount: 4, revision: "a", blockSize: 2, cacheSize: 2 });
+  for (const startIndex of [2, 0]) {
+    const req = request(startIndex);
+    data = reduceCominsViewportData(data, { type: "request", request: req });
+    data = reduceCominsViewportData(data, { type: "success", request: req, rows: rows(startIndex) });
+  }
+  return data;
+}
+
+describe("viewport cache resizing", () => {
+  it.each([
+    { editedIndexes: [3, 2], originalIndexes: [2, 3], retainedIndexes: [] },
+    { editedIndexes: [3, 1, 2, 0], originalIndexes: [0, 1, 2, 3], retainedIndexes: [0, 1] },
+  ])("releases evicted edits from a snapshot patched at $editedIndexes", ({ editedIndexes, originalIndexes, retainedIndexes }) => {
+    const data = reduceCominsViewportData(loadTwoBlocks(), {
+      type: "patch",
+      changes: editedIndexes.map(index => ({ index, row: { id: index + 100 } })),
+    });
+
+    const resized = resizeCominsViewportCache(data, 1);
+
+    expect(resized.blocks.map(block => block.startIndex)).toEqual([0]);
+    expect(resized.changes.map(change => change.index)).toEqual(retainedIndexes);
+    expect(resized.blocks[0]).toBe(data.blocks[0]);
+    for (const [index, change] of resized.changes.entries()) {
+      expect(change).toBe(data.changes[index]);
+      expect(change.row).toBe(resized.blocks[0]?.rows[change.index]);
+    }
+    expect(resized.version).toBe(data.version);
+    expect(resized.clock).toBe(data.clock);
+    expect(resized.retainRange).toBe(data.retainRange);
+    expect(data.blocks.map(block => block.startIndex)).toEqual([0, 2]);
+    expect(data.changes.map(change => change.index)).toEqual(originalIndexes);
+  });
+
+  it("preserves edits when resizing keeps all blocks", () => {
+    const data = loadTwoBlocks();
+    const refresh = { ...request(2, "refresh"), retainRange: data.retainRange };
+    const pending = reduceCominsViewportData(data, { type: "request", request: refresh });
+    const patched = reduceCominsViewportData(pending, { type: "patch", changes: [{ index: 2, row: { id: 102 } }] });
+
+    expect(resizeCominsViewportCache(patched, 2)).toBe(patched);
+    expect(resizeCominsViewportCache(patched, 3).changes).toBe(patched.changes);
+    const shrunk = resizeCominsViewportCache(patched, 1);
+    expect(shrunk.blocks.map(block => block.startIndex)).toEqual([0, 2]);
+    expect(shrunk.changes).toBe(patched.changes);
+    expect(shrunk.requests[0]).toBe(patched.requests[0]);
+  });
+});
+
 describe("viewport controlled data", () => {
   it("accepts only the current request, rejects incomplete responses, and retains independent blocks", () => {
     let data = createCominsViewportData<{ id: number }>({ rowCount: 100, revision: "a", blockSize: 2, cacheSize: 2 });

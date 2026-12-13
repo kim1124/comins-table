@@ -127,6 +127,33 @@ test("cell pointer drag creates a range without reordering controlled rows", asy
   expect(diagnostics).toEqual([]);
 });
 
+test("dragging back to the starting cell copies only that cell", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/examples/selection-clipboard");
+
+  const anchor = page.getByTestId("cell-a-name");
+  const end = page.getByTestId("cell-c-name");
+  await anchor.scrollIntoViewIfNeeded();
+  const startBox = await anchor.boundingBox();
+  const endBox = await end.boundingBox();
+  expect(startBox).not.toBeNull();
+  expect(endBox).not.toBeNull();
+
+  const x = startBox!.x + startBox!.width / 2;
+  const y = startBox!.y + startBox!.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(endBox!.x + endBox!.width / 2, endBox!.y + endBox!.height / 2, { steps: 4 });
+  await expect(end).toHaveAttribute("data-range-selected", "true");
+  await page.mouse.move(x, y, { steps: 4 });
+  await page.mouse.up();
+
+  await expect(anchor).toHaveAttribute("data-range-selected", "true");
+  await expect(end).not.toHaveAttribute("data-range-selected", "true");
+  await page.keyboard.press(`${primaryModifier}+C`);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Data 1");
+});
+
 test("mouse-selected cells receive keyboard paste and preserve guarded columns", async ({ page }) => {
   const diagnostics = collectBrowserDiagnostics(page);
   await page.goto("/examples/selection-clipboard");
@@ -166,4 +193,25 @@ test("ordinary cell clicks preserve native renderer button focus", async ({ page
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("cell-a-locked")).toBeFocused();
   expect(diagnostics).toEqual([]);
+});
+
+test("regression: pastes text into an editable selection sample cell", async ({ page }) => {
+  await page.goto("/examples/selection-clipboard");
+  const cell = page.getByTestId("cell-a-name");
+  await cell.click();
+  await cell.evaluate(node => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Replaced");
+    node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  });
+  await expect(cell).toHaveText("Replaced", { timeout: 3000 });
+});
+
+test("regression: outside clicks dismiss the selection context menu", async ({ page }) => {
+  await page.goto("/examples/selection-clipboard");
+  await page.getByTestId("cell-a-name").click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu).toHaveCount(1);
+  await page.locator("h1").click();
+  await expect(menu).toHaveCount(0, { timeout: 3000 });
 });

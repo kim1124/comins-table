@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCominsLayoutEffect } from "./react/layout-effect";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type React from "react";
 
 import type {
@@ -84,9 +85,11 @@ function toComponentInputValue(value: unknown) {
 function CominsInputComponent<TData, TValue>({
   component,
   payload,
+  cellDisabled,
 }: {
   component: Extract<CominsAnyComponentConfig<TData, TValue>, { type: "input" }>;
   payload: CominsAnyComponentPayload<TData, TValue>;
+  cellDisabled?: boolean;
 }) {
   const props = resolveComponentProps<React.InputHTMLAttributes<HTMLInputElement>>(component.props, payload);
   const {
@@ -102,6 +105,7 @@ function CominsInputComponent<TData, TValue>({
     value,
     ...inputProps
   } = props;
+  const disabled = Boolean(cellDisabled || props.disabled);
   const propValue = toComponentInputValue(value ?? defaultValue);
   const [draftValue, setDraftValue] = useState(propValue);
   const lastCommittedValueRef = useRef(propValue);
@@ -110,10 +114,10 @@ function CominsInputComponent<TData, TValue>({
   useEffect(() => {
     setDraftValue(propValue);
     lastCommittedValueRef.current = propValue;
-  }, [propValue]);
+  }, [propValue, disabled]);
 
   const commitValue = (event: React.FocusEvent<HTMLInputElement> | React.KeyboardEvent<HTMLInputElement>) => {
-    if (draftValue === lastCommittedValueRef.current) {
+    if (disabled || event.currentTarget.disabled || draftValue === lastCommittedValueRef.current) {
       return;
     }
 
@@ -125,6 +129,7 @@ function CominsInputComponent<TData, TValue>({
   return (
     <input
       {...inputProps}
+      disabled={disabled}
       className={mergeClassName("comins-table__component", "comins-table__component-input", props.className)}
       onBlur={(event) => {
         onBlur?.(event);
@@ -379,7 +384,7 @@ function CominsHeaderMenuComponent<TData, TValue>({
   };
 
   const requestOpenRef = useRef<HeaderMenuOpenRequest>(requestOpen);
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     // 완료되지 않은 render의 설정이 native event에 노출되지 않도록 commit된 콜백만 갱신한다.
     requestOpenRef.current = requestOpen;
   });
@@ -391,7 +396,7 @@ function CominsHeaderMenuComponent<TData, TValue>({
     return installHeaderMenuDismissListeners(document, triggerRef, menuRef, requestOpenRef);
   }, [open]);
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (!open || typeof window === "undefined") {
       return undefined;
     }
@@ -548,7 +553,7 @@ function CominsCellVirtualListComponent<TData, TValue>({
     setScrollTop(0);
   }, [items.length, limit]);
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     const viewport = itemsViewportRef.current;
 
     if (!viewport) {
@@ -589,6 +594,12 @@ function CominsCellVirtualListComponent<TData, TValue>({
 
   const filteredEntries = useMemo(() => {
     const normalizedQuery = activeQuery.trim().toLowerCase();
+    if (!normalizedQuery) {
+      // Dense lists can use original indices and materialize only the visible entries.
+      let index = 0;
+      while (index < items.length && index in items) index++;
+      if (index === items.length) return null;
+    }
 
     return items
       .map((item, itemIndex) => ({ item, itemIndex }))
@@ -604,7 +615,8 @@ function CominsCellVirtualListComponent<TData, TValue>({
         return toSearchableText(item.label).toLowerCase().includes(normalizedQuery);
       });
   }, [activeQuery, component, items]);
-  const hasOverflow = filteredEntries.length > limit;
+  const entryCount = filteredEntries?.length ?? items.length;
+  const hasOverflow = entryCount > limit;
   const virtualized = Boolean(
     isSingleRowSelected && (expanded || activeQuery.trim().length > 0 || (!more && hasOverflow)),
   );
@@ -616,14 +628,16 @@ function CominsCellVirtualListComponent<TData, TValue>({
   );
   const visibleStart = Math.max(0, Math.floor(Math.max(0, scrollTop) / itemHeight) - overscan);
   const visibleEnd = Math.min(
-    filteredEntries.length,
+    entryCount,
     Math.ceil((Math.max(0, scrollTop) + safeViewportHeight) / itemHeight) + overscan,
   );
-  const renderedEntries = virtualized
-    ? filteredEntries.slice(visibleStart, visibleEnd)
-    : filteredEntries.slice(0, hasOverflow ? limit : filteredEntries.length);
+  const renderStart = virtualized ? visibleStart : 0;
+  const renderEnd = virtualized ? visibleEnd : hasOverflow ? limit : entryCount;
+  const renderedEntries = filteredEntries
+    ? filteredEntries.slice(renderStart, renderEnd)
+    : items.slice(renderStart, renderEnd).map((item, index) => ({ item, itemIndex: renderStart + index }));
   const topSpacerHeight = virtualized ? visibleStart * itemHeight : 0;
-  const bottomSpacerHeight = virtualized ? Math.max(0, filteredEntries.length - visibleEnd) * itemHeight : 0;
+  const bottomSpacerHeight = virtualized ? Math.max(0, entryCount - visibleEnd) * itemHeight : 0;
   const listId = `${String(payload.row.id)}-${payload.column.id}`;
   const rootStyle = {
     ...style,
@@ -806,7 +820,74 @@ function CominsCellVirtualListComponent<TData, TValue>({
   );
 }
 
+function CominsRadioComponent<TData, TValue>({
+  component,
+  payload,
+}: {
+  component: Extract<CominsAnyComponentConfig<TData, TValue>, { type: "radio" }>;
+  payload: CominsAnyComponentPayload<TData, TValue>;
+}) {
+  const props = resolveComponentProps<
+    React.HTMLAttributes<HTMLDivElement> & { value?: string | number | boolean }
+  >(component.props, payload);
+  const options = resolveComponentOptions(component.options, payload);
+  const selectedValue =
+    props.value ?? ("value" in payload ? (payload as CominsCellComponentPayload<TData, TValue>).value : undefined);
+  const groupName = useId();
+  const { value: _value, ...divProps } = props;
+
+  return (
+    <div
+      {...divProps}
+      className={mergeClassName("comins-table__component", "comins-table__component-radio", divProps.className)}
+      onClick={(event) => {
+        divProps.onClick?.(event);
+        stopComponentEvent(event);
+      }}
+      onKeyDown={(event) => {
+        divProps.onKeyDown?.(event);
+        stopComponentEvent(event);
+      }}
+      onMouseDown={(event) => {
+        divProps.onMouseDown?.(event);
+        stopComponentEvent(event);
+      }}
+      onPointerDown={(event) => {
+        divProps.onPointerDown?.(event);
+        stopComponentEvent(event);
+      }}
+      role="radiogroup"
+    >
+      {options.map((option) => (
+        <label key={String(option.value)} onClick={stopComponentEvent} onMouseDown={stopComponentEvent}>
+          <input
+            checked={selectedValue === undefined ? undefined : String(selectedValue) === String(option.value)}
+            disabled={option.disabled}
+            name={groupName}
+            onClick={stopComponentEvent}
+            onChange={(event) => {
+              stopComponentEvent(event);
+
+              if (event.currentTarget.checked) {
+                component.onValueChange?.({ ...payload, value: String(option.value) } as never);
+              }
+            }}
+            onKeyDown={stopComponentEvent}
+            onMouseDown={stopComponentEvent}
+            onPointerDown={stopComponentEvent}
+            style={{ height: 20, width: 20 }}
+            type="radio"
+            value={String(option.value)}
+          />
+          {option.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export type CominsBuiltInComponentInteraction = {
+  cellDisabled?: boolean;
   requestRowSelection?: (request: {
     event: React.KeyboardEvent<HTMLButtonElement> | React.MouseEvent<HTMLButtonElement>;
     mode: "exclusive" | "row-click";
@@ -877,7 +958,7 @@ export function renderCominsBuiltInComponent<TData, TValue>(
   }
 
   if (component.type === "input") {
-    return <CominsInputComponent component={component} payload={payload} />;
+    return <CominsInputComponent component={component} payload={payload} cellDisabled={interaction?.cellDisabled} />;
   }
 
   if (component.type === "checkbox") {
@@ -929,66 +1010,7 @@ export function renderCominsBuiltInComponent<TData, TValue>(
   }
 
   if (component.type === "radio") {
-    const props = resolveComponentProps<
-      React.HTMLAttributes<HTMLDivElement> & { value?: string | number | boolean }
-    >(component.props, payload);
-    const options = resolveComponentOptions(component.options, payload);
-    const selectedValue =
-      props.value ?? ("value" in payload ? (payload as CominsCellComponentPayload<TData, TValue>).value : undefined);
-    const groupName =
-      "row" in payload
-        ? `${payload.column.id}-${String((payload as CominsCellComponentPayload<TData, TValue>).row.id)}-radio`
-        : `${payload.column.id}-header-radio`;
-    const { value: _value, ...divProps } = props;
-
-    return (
-      <div
-        {...divProps}
-        className={mergeClassName("comins-table__component", "comins-table__component-radio", divProps.className)}
-        onClick={(event) => {
-          divProps.onClick?.(event);
-          stopComponentEvent(event);
-        }}
-        onKeyDown={(event) => {
-          divProps.onKeyDown?.(event);
-          stopComponentEvent(event);
-        }}
-        onMouseDown={(event) => {
-          divProps.onMouseDown?.(event);
-          stopComponentEvent(event);
-        }}
-        onPointerDown={(event) => {
-          divProps.onPointerDown?.(event);
-          stopComponentEvent(event);
-        }}
-        role="radiogroup"
-      >
-        {options.map((option) => (
-          <label key={String(option.value)} onClick={stopComponentEvent} onMouseDown={stopComponentEvent}>
-            <input
-              checked={selectedValue === undefined ? undefined : String(selectedValue) === String(option.value)}
-              disabled={option.disabled}
-              name={groupName}
-              onClick={stopComponentEvent}
-              onChange={(event) => {
-                stopComponentEvent(event);
-
-                if (event.currentTarget.checked) {
-                  component.onValueChange?.({ ...payload, value: String(option.value) } as never);
-                }
-              }}
-              onKeyDown={stopComponentEvent}
-              onMouseDown={stopComponentEvent}
-              onPointerDown={stopComponentEvent}
-              style={{ height: 20, width: 20 }}
-              type="radio"
-              value={String(option.value)}
-            />
-            {option.label}
-          </label>
-        ))}
-      </div>
-    );
+    return <CominsRadioComponent component={component} payload={payload} />;
   }
 
   if (component.type === "toggle") {

@@ -25,6 +25,8 @@ import {
 
 `copyCominsRow` and `pasteCominsRow` work with whole rows. `copyCominsCell` and `pasteCominsCell` work with one cell. `copyCominsCellRange` and `pasteCominsCellRange` work with the current selected range.
 
+For custom row IDs, overwriting preserves the target ID. A plain data row whose `getRowId` reads a uniquely identifiable own field such as `code` supports assigning a pasted ID to that field. When inserting a copy without an explicit ID, numeric IDs receive an unused number. Index-based IDs follow the inserted position, and business fields keep their values. When the row shape or identity cannot be preserved, or the paste would leave duplicate IDs, the operation returns the original state.
+
 `fillCominsCellRange` repeats a single value or rectangular source pattern. Version 0.1.11 also provides opt-in Visual Fill Handle UI.
 
 ## React Table Keyboard Flow
@@ -39,7 +41,9 @@ Click a Cell to focus it, copy with Ctrl/Cmd+C, then click the destination Cell 
 
 Set `clipboard` on `CominsTable` to enable the native copy event. The default is `false` for compatibility with the internal buffer flow. With `clipboard`, keyboard copy and `ref.current.copySelection()` use the same priority: multiple selected Cells, then selected Rows, then one selected Cell. Five selected Rows plus three selected Cells copy the three Cells without changing the five selected Rows. Five Rows plus one Cell copy the Rows.
 
-`copySelection(target?: CominsCopyTarget)` accepts `"auto"`, `"cells"`, or `"rows"`. Call it from a user-initiated button or context menu and handle rejected clipboard access. This Ref method writes to the OS clipboard even when the `clipboard` prop is false; the prop controls keyboard copy. It returns `Promise<string | null>` with the written text, returns `null` for no copyable selection, and rejects if browser clipboard writing is unavailable or denied. Keyboard copy uses the native `copy` event; editable inputs keep native text copying.
+`copySelection(target?: CominsCopyTarget)` accepts `"auto"`, `"cells"`, or `"rows"`. Call it from a user-initiated button or context menu and handle rejected clipboard access. This Ref method writes to the OS clipboard even when the `clipboard` prop is false; the prop controls keyboard copy. It returns `Promise<string | null>` with the written text, returns `null` for no copyable selection, and rejects if browser clipboard writing is unavailable or denied. Keyboard copy uses the native `copy` event; editable inputs keep native text copying. A pending `copySelection()` write keeps only the prepared text in its completion work, so it can finish or reject after unmount without retaining the retired Table. Unmount does not cancel the browser clipboard operation.
+
+In nested Tables, keyboard copy follows the innermost Table that contains the event target. If that Table has native copy disabled, the outer Table leaves the event alone.
 
 | Target | Copied data |
 | --- | --- |

@@ -1,18 +1,20 @@
 # Comins Table Documentation
 
-These guides describe **0.2.1**. The [0.2.0 Core migration](user/26-migration-0.2.0.md) remains the entry-point and state-contract migration reference; see the [changelog](../CHANGELOG.md) for version history.
+These guides target **0.2.4**. The [0.2.0 Core migration](user/26-migration-0.2.0.md) remains the entry-point and state-contract migration reference; see the [changelog](../CHANGELOG.md) for version history.
 
-Upcoming 0.2.2 rendering changes: [English migration](user/27-migration-0.2.2.md) · [한국어 전환](ko/27-migration-0.2.2.md). Development examples may require 0.2.2; the published package remains 0.2.1.
+Version 0.2.4 adds initial SSR HTML and hydration ([English](user/01-quick-start.md) · [한국어](ko/01-quick-start.md)), an Excel theme ([English](user/04-styling.md) · [한국어](ko/04-styling.md)), and `releaseFocus()` ([English](user/03-core-state.md) · [한국어](ko/03-core-state.md)).
 
-Version 0.2.1 adds framework-neutral CSV import, Tree/Group export metadata, and React Tree slots. [English migration](user/26-migration-0.2.0.md) · [한국어 마이그레이션](ko/26-migration-0.2.0.md).
+Version 0.2.2 introduced the standard `render` API: [English migration](user/27-migration-0.2.2.md) · [한국어 전환](ko/27-migration-0.2.2.md).
+
+Version 0.2.1 added framework-neutral CSV import, Tree/Group export metadata, and React Tree slots. [English migration](user/26-migration-0.2.0.md) · [한국어 마이그레이션](ko/26-migration-0.2.0.md).
 
 [Design contract](../DESIGN.md) · [Componentization guide](design/componentization.md) · [Canonical Feature Manifest](feature-manifest.json)
 
 Comins Table documentation is organized by feature and language. Every guide links a runnable local Playground route and the matching guide in the other language.
 
-## Version 0.2.1
+## Version 0.2.4
 
-The 0.2.1 guides cover CSV import, structured export, Tree slots, typed external TSV paste, atomic Fill Handle editing, Tree and cross-table drag, automatic heights, bounded Viewport loading, and separate Row/Cell selection.
+The 0.2.4 guides cover CSV import, structured export, Tree slots, typed external TSV paste, atomic Fill Handle editing, Tree and cross-table drag, automatic heights, bounded Viewport loading, and separate Row/Cell selection.
 
 | Topic | English | 한국어 |
 | --- | --- | --- |

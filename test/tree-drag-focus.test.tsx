@@ -15,6 +15,9 @@ let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 const originalElementFromPoint = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
 let drag: ReturnType<typeof useCominsTreeDrag<Row>>;
+const flatRows = data.map(node => node.item);
+const rowIds = flatRows.map(getRowId);
+const restoreCommittedFocus = () => drag.restoreFocus(rowIds, flatRows, flatRows);
 
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; drag = undefined!; if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", originalElementFromPoint); else Reflect.deleteProperty(document, "elementFromPoint"); vi.restoreAllMocks(); });
 function mount() {
@@ -41,21 +44,21 @@ function keyboardDrop(source: HTMLElement) { key(source, " "); key(window, "Arro
 
 it("exposes a mounted keyboard source before restoring its focus, only once", () => {
   const f = mount(); keyboardDrop(f.source); expect(f.change).toHaveBeenCalledOnce();
-  act(() => drag.restoreFocus());
+  act(restoreCommittedFocus);
   expect(f.sourceScroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
-  expect(document.activeElement).toBe(f.source); act(() => drag.restoreFocus()); expect(f.sourceScroll).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(f.source); act(restoreCommittedFocus); expect(f.sourceScroll).toHaveBeenCalledOnce();
 });
 it("keeps pending restoration while a virtual handle is absent and restores the same ID when mounted", () => {
   const f = mount(); keyboardDrop(f.source); const navigate = vi.fn(); drag.navigateRef.current = navigate;
-  const parent = f.source.parentElement!; f.source.remove(); act(() => drag.restoreFocus()); expect(navigate).toHaveBeenCalledWith("a"); expect(f.sourceScroll).not.toHaveBeenCalled();
-  parent.append(f.source); act(() => drag.restoreFocus()); expect(f.sourceScroll).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(f.source);
+  const parent = f.source.parentElement!; f.source.remove(); act(restoreCommittedFocus); expect(navigate).toHaveBeenCalledWith("a"); expect(f.sourceScroll).not.toHaveBeenCalled();
+  parent.append(f.source); act(restoreCommittedFocus); expect(f.sourceScroll).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(f.source);
 });
 it("restores cancelled keyboard focus without committing data", () => {
-  const f = mount(); key(f.source, " "); key(window, "ArrowDown"); key(window, "Escape"); act(() => drag.restoreFocus());
+  const f = mount(); key(f.source, " "); key(window, "ArrowDown"); key(window, "Escape"); act(restoreCommittedFocus);
   expect(f.change).not.toHaveBeenCalled(); expect(f.after.mock.calls[0][0].result).toBe("cancelled"); expect(f.sourceScroll).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(f.source);
 });
 it("restores the inside-drop parent handle for keyboard moves", () => {
-  const f = mount(); key(f.source, " "); key(window, "ArrowDown"); key(window, "ArrowRight"); key(window, "Enter"); act(() => drag.restoreFocus());
+  const f = mount(); key(f.source, " "); key(window, "ArrowDown"); key(window, "ArrowRight"); key(window, "Enter"); act(restoreCommittedFocus);
   expect(f.change).toHaveBeenCalledOnce(); expect(f.sourceScroll).not.toHaveBeenCalled(); expect(f.targetScroll).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(f.target);
 });
 it("preserves pointer scroll instead of applying keyboard exposure", () => {
@@ -63,6 +66,6 @@ it("preserves pointer scroll instead of applying keyboard exposure", () => {
   const targetRow = f.target.parentElement!; Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => targetRow });
   act(() => f.source.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true })));
   act(() => window.dispatchEvent(new MouseEvent("pointerup", { button: 0, clientY: 1, bubbles: true })));
-  expect(f.change).toHaveBeenCalledOnce(); expect(drag.pendingScrollTop.current).toBe(137); act(() => drag.restoreFocus());
+  expect(f.change).toHaveBeenCalledOnce(); expect(drag.pendingScrollTop.current).toBe(137); act(restoreCommittedFocus);
   expect(f.sourceScroll).not.toHaveBeenCalled(); expect(f.targetScroll).not.toHaveBeenCalled(); expect(viewport.scrollTop).toBe(137); expect(document.activeElement).toBe(f.source);
 });

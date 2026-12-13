@@ -106,7 +106,7 @@ void [treeCsv, groupedCsv, groupedJson];
 
 Both functions return `CominsExportRowsOptions<TData>` for the same CSV and JSON helpers. They retain the original row objects and capture the corresponding metadata when prepared. Use the returned options together without replacing/reordering `rows`, and rebuild them after data or structure changes. Sorting, filtering, pagination and selection are application decisions: pass the intended source rows/tree/groups explicitly. Import still returns ordinary rows through your mapper and does not reconstruct Tree/Group structures. No React or DOM is required.
 
-## XLSX (0.2.2 candidate)
+## XLSX (0.2.2)
 
 `comins-table/xlsx` provides `inspectCominsXlsx`, `importCominsRowsFromXlsx` and `exportCominsRowsToXlsx`. The engines are included in installation but imported only through this entry. These APIs are available from 0.2.2 and are not part of the 0.2.1 API. Import preserves string, number, boolean and null values including cached formula results. Dates use file formats; default date format 14 becomes `yyyy-mm-dd`. No formula recalculation or Tree/Group hierarchy support is provided.
 

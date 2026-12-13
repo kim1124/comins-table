@@ -61,4 +61,4 @@ hover·셀 포커스·Escape·툴팁 표면으로의 포인터 이동을 지원�
 
 ## XLSX files
 
-0.2.2는 일반 행 타입을 유지하는 `comins-table/xlsx`를 추가합니다. 엔진은 기본 설치에 포함되고 기존 root/Core API는 독립성을 유지합니다. 수식 캐시·날짜·시트·한도·Worker 계약은 [파일 API](14-export.md#xlsx-022-candidate)를 참고하십시오.
+0.2.2는 일반 행 타입을 유지하는 `comins-table/xlsx`를 추가합니다. 엔진은 기본 설치에 포함되고 기존 root/Core API는 독립성을 유지합니다. 수식 캐시·날짜·시트·한도·Worker 계약은 [파일 API](14-export.md#xlsx-022)를 참고하십시오.
