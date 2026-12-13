@@ -110,7 +110,7 @@ test('pins shared Gitleaks, hooks, scripts, and workflows', () => {
 
   for (const workflow of [verify, publish]) {
     assert.match(workflow, /actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
-    assert.match(workflow, /actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1/);
+    assert.match(workflow, /actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/);
     assert.match(workflow, /persist-credentials: false/);
   }
   assert.match(verify, /fetch-depth: 0/);
