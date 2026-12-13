@@ -15,7 +15,8 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 
 - `comins-table/xlsx` reads cell values, shared strings, and date formats with its own code and no longer installs SheetJS (`xlsx`). The public API and error codes are unchanged. If your application imports `xlsx` directly, add it to your own dependencies.
 - XLSX import: built-in locale date formats (IDs 27–36, 50–58, 71–81) without a format code now produce date text for every cell. Previously the first cell that used such an ID returned a number.
-- XLSX import: a date format that mixes date and number placeholders in one section, uses fraction or exponent placeholders in a section of a date format, or selects the Hijri calendar (`B2`) fails with `UNSUPPORTED_VALUE`. Ordinary number formats are not affected.
+- XLSX import: a date format that mixes date and number placeholders in one section, splits one number over several placeholders or uses fraction or exponent placeholders in a section of a date format, or selects the Hijri calendar (`B2`) fails with `UNSUPPORTED_VALUE`. Format codes over 255 characters, the spreadsheet limit, also fail. Ordinary number formats are not affected.
+- XLSX import: a worksheet whose rows or cells are wrapped in `mc:AlternateContent` fails with `INVALID_WORKBOOK`.
 
 ## 0.2.4 - 2026-12-13
 

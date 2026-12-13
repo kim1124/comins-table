@@ -104,7 +104,11 @@ function chooseSection(format: string, value: number): string {
   if (parts.length > 4) throw new Error("Invalid number format");
   if (parts.length < 4 && parts.at(-1)!.includes("@")) parts.pop();
   const [first = "General", second = first, third = first] = parts;
-  const condition = (section: string) => /\[(=|>=?|<[>=]?)(-?\d+(?:\.\d*)?)\]/.exec(section);
+  const condition = (section: string) => {
+    const match = /\[(=|>=?|<[>=]?)(-?\d+(?:\.\d*)?(?:E[+-]?\d+)?)\]/i.exec(section);
+    if (!match && /\[[<>=]/.test(section)) throw new Error("Invalid number format condition");
+    return match;
+  };
   const a = condition(first); const b = condition(second);
   if (!a && !b) return value > 0 ? first : value < 0 ? second : third;
   const matches = (match: RegExpExecArray | null) => {
@@ -123,11 +127,13 @@ function chooseSection(format: string, value: number): string {
 }
 /** Numeric sections beside date sections, such as `yyyy-mm-dd;;0`, support plain digit placeholders. */
 function formatNumber(pattern: string, value: number): string {
-  const match = /^([0#?,]*)(?:\.([0#?]*))?(%*)$/.exec(pattern);
-  if (!match || /,$/.test(match[1]!) || pattern.includes("?")) throw new Error("Unsupported number format");
-  const [, integer = "", decimals = "", percent = ""] = match;
+  const match = /^([0#,]*?)(,*)(?:\.([0#]*)(,*))?(%*)$/.exec(pattern);
+  if (!match) throw new Error("Unsupported number format");
+  // Each comma after the last digit divides by one thousand.
+  const [, integer = "", before = "", decimals = "", after = "", percent = ""] = match;
+  const thousands = before.length + after.length;
   const scale = 10 ** decimals.length;
-  const fixed = (Math.round(significant(value * 100 ** percent.length * scale)) / scale).toFixed(decimals.length).split(".");
+  const fixed = (Math.round(significant(value * 100 ** percent.length / 1000 ** thousands * scale)) / scale).toFixed(decimals.length).split(".");
   let digits = fixed[0] === "0" ? "" : fixed[0]!;
   digits = digits.padStart(integer.replace(/[^0]/g, "").length, "0");
   if (integer.includes(",")) digits = digits.replace(/\B(?=(?:\d{3})+$)/g, ",");
@@ -137,7 +143,14 @@ function formatNumber(pattern: string, value: number): string {
   return digits + (pattern.includes(".") ? `.${fraction}` : "") + percent;
 }
 /** General shows at most 11 characters, including the decimal point. */
-const generalNumber = (value: number) => Number.isInteger(value) ? String(value) : String(Number(value >= 1 ? value.toPrecision(10) : value.toFixed(9)));
+function generalNumber(value: number): string {
+  if (Number.isInteger(value)) return String(value);
+  if (value < 1e-4) {
+    const [mantissa = "0", exponent = "0"] = value.toExponential(5).split("e-");
+    return `${Number(mantissa)}E-${exponent.padStart(2, "0")}`;
+  }
+  return String(Number(value >= 1 ? value.toPrecision(10) : value.toFixed(9)));
+}
 const pad = (value: number, width: number) => String(value).padStart(width, "0");
 function field(text: string, parts: DateParts, minutes: boolean, twelveHour: boolean): string {
   const unit = text[0]; const width = text.length;
@@ -162,6 +175,8 @@ export function formatXlsxDate(format: string, value: number, date1904: boolean)
   const section = chooseSection(format, value);
   const tokens = tokenize(section);
   if (!tokens.some(isDateToken)) {
+    // One value split over several placeholders (`000-00`, `0/0`) needs digit distribution; never repeat the value.
+    if (tokens.filter(token => token.kind === "number").length > 1) throw new Error("Unsupported number format");
     return tokens.map(token => token.kind === "number" ? formatNumber(token.text, value) : token.kind === "general" ? generalNumber(value) : token.kind === "value" ? String(value) : token.text).join("");
   }
   if (tokens.some(token => token.kind === "number" || token.kind === "general" || token.kind === "value")) throw new Error("Unsupported number format");

@@ -91,7 +91,10 @@ export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, re
   const bounded = (row: number, col: number) => { if (row * col > maxCells) throw new CominsXlsxError("LIMIT_EXCEEDED", { sheetName: selected.name }); };
   const declared = child(sheet, "dimension")?.attrs.ref; if (declared) { const area = range(declared); bounded(area.end.row, area.end.col); }
   const cells = new Map<string, XlsxCellMetadata>(); const formulaRanges: ReturnType<typeof range>[] = [];
-  for (const row of children(child(sheet, "sheetData") ?? invalid(), "row")) {
+  const data = child(sheet, "sheetData") ?? invalid();
+  // Cells behind markup-compatibility wrappers would otherwise read as blank.
+  if ([data, ...children(data, "row")].some(node => node.children.some(n => n.local === "AlternateContent"))) return invalid();
+  for (const row of children(data, "row")) {
     for (const cell of children(row, "c")) {
       const address = cell.attrs.r; if (!address || cells.has(address)) return invalid(); const position = coordinate(address);
       if (row.attrs.r !== undefined && Number(row.attrs.r) !== position.row) return invalid();

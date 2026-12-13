@@ -13,6 +13,7 @@ describe("XLSX date number formats", () => {
     ['yyyy"년" m"월" d"일"', 45200, "2023년 10월 1일"], ["[$-412]yyyy\\-mm\\-dd;@", 45200, "2023-10-01"], ["[Red]yyyy_)", 45200, "2023 "],
     ["bbbb", 45200, "2566"], ["e", 45200, "2023"], ["*-yyyy", 45200, "-2023"],
     ['yyyy;;"none"', 0, "none"], ["[<1]h:mm;yyyy", 0.25, "6:00"], ["[<1]h:mm;yyyy", 45200, "2023"], ["[<1]h:mm;#,##0.00", 12345.678, "12,345.68"], ["[<1]h:mm;0.00%", 1.23456, "123.46%"], ["[<1]h:mm;General", 45200.0123456789, "45200.01235"],
+    ["[<1]h:mm;#,##0,", 1234567, "1,235"], ["[<1]h:mm;0.0,,", 1234567, "1.2"], ["[>=1e9]yyyy;0", 5, "5"], ["[>=1]yyyy;General", 1e-10, "1E-10"], ["[>=1]yyyy;General", 0.123456789012, "0.123456789"],
     ["hh:mm", 0.99999999, "00:00"],
     // The previous engine rejected an unescaped dot and printed "46.60.60" for a single "s" with a fraction.
     ["dd.mm.yyyy", 45200, "01.10.2023"], ["s.00", 45200.123456, "46.60"],
@@ -40,7 +41,7 @@ describe("XLSX date number formats", () => {
     expect(isXlsxDateFormat(format)).toBe(false);
   });
   // `yyyy*"` once restarted the scan forever.
-  it.each(['yyyy"', 'yyyy*"x', "yyyy[", "hhh", "yyyy .0000", "B2yyyy", "yyyy 0", "[<1]h;# ?/?", "y;y;y;y;y", "yyyy년", "[hm]"])("rejects %s instead of guessing", format => {
+  it.each(['yyyy"', 'yyyy*"x', "yyyy[", "hhh", "yyyy .0000", "B2yyyy", "yyyy 0", "[<1]h;# ?/?", "[<1]h;0/0", "[<x]h;yyyy", "[<1]h;000\\-00", "y;y;y;y;y", "yyyy년", "[hm]"])("rejects %s instead of guessing", format => {
     let result = "";
     try { result = formatXlsxDate(format, 45200, false); } catch { result = "rejected"; }
     expect(result).toBe(format === 'yyyy*"x' ? "2023x" : "rejected");
@@ -71,6 +72,17 @@ describe("XLSX shared strings and styles", () => {
   it("rejects a missing shared string with its cell location", async () => {
     await expect(book({ cells: shared(1), strings: "<si><t>secret</t></si>" })).rejects.toMatchObject({ code: "INVALID_WORKBOOK", cellAddress: "A1" });
     await expect(book({ cells: shared(0) })).rejects.toMatchObject({ code: "INVALID_WORKBOOK", sheetName: "Sheet1" });
+  });
+  it("validates ISO offsets and applies the 1900 leap day to the UTC instant", async () => {
+    const styles = '<cellXfs><xf numFmtId="2"/></cellXfs>'; const iso = (value: string) => book({ cells: `<c r="A1" t="d" s="0"><v>${value}</v></c>`, styles });
+    expect(await iso("1900-02-28T22:00:00-02:00")).toEqual([[61]]);
+    expect(await iso("1900-02-28T12:00:00Z")).toEqual([[59.5]]);
+    await expect(iso("2023-10-01T12:00:00+24:00")).rejects.toMatchObject({ code: "INVALID_WORKBOOK", cellAddress: "A1" });
+  });
+  it("rejects cells hidden in alternate content and oversized format codes instead of losing values", async () => {
+    await expect(book({ cells: '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice><c r="A1"><v>42</v></c></mc:Choice></mc:AlternateContent>' })).rejects.toMatchObject({ code: "INVALID_WORKBOOK" });
+    const styles = `<numFmts><numFmt numFmtId="164" formatCode="${"y".repeat(256)}"/></numFmts><cellXfs><xf numFmtId="164"/></cellXfs>`;
+    await expect(book({ cells: '<c r="A1" s="0"><v>1</v></c>', styles })).rejects.toMatchObject({ code: "UNSUPPORTED_VALUE" });
   });
   it("applies implied date formats to every cell and keeps ISO dates numeric under number formats", async () => {
     const styles = '<cellXfs><xf numFmtId="0"/><xf numFmtId="27"/><xf numFmtId="2"/></cellXfs>';

@@ -32,7 +32,7 @@ function descriptor(meta: XlsxCellMetadata | undefined, sheet: XlsxSheetMetadata
     const fields = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] ?? 0), Number(match[5] ?? 0), Number(match[6] ?? 0), Number((match[7] ?? "").padEnd(3,"0"))] as const;
     const timestamp = Date.UTC(fields[0], fields[1]-1, fields[2], fields[3], fields[4], fields[5], fields[6]);
     const date = new Date(timestamp);
-    if (fields[0] < 1900 || fields[0] > 9999 || date.getUTCFullYear() !== fields[0] || date.getUTCMonth()+1 !== fields[1] || date.getUTCDate() !== fields[2] || fields[3] > 23 || fields[4] > 59 || fields[5] > 59) throw new CominsXlsxError("INVALID_WORKBOOK", base);
+    if (fields[0] < 1900 || fields[0] > 9999 || date.getUTCFullYear() !== fields[0] || date.getUTCMonth()+1 !== fields[1] || date.getUTCDate() !== fields[2] || fields[3] > 23 || fields[4] > 59 || fields[5] > 59 || Number(match[9] ?? 0) > 23 || Number(match[10] ?? 0) > 59) throw new CominsXlsxError("INVALID_WORKBOOK", base);
     // ISO dates already own their calendar fields. Use a representable serial for formatting.
     date1904 = date1904 && timestamp >= Date.UTC(1904, 0, 1);
     number = (timestamp - (date1904 ? Date.UTC(1904,0,1) : Date.UTC(1899,11,30))) / DAY;
@@ -40,12 +40,14 @@ function descriptor(meta: XlsxCellMetadata | undefined, sheet: XlsxSheetMetadata
     // Date text keeps the written calendar fields; a number format shows the UTC instant.
     const offset = match[8] ? (match[8] === "-" ? -1 : 1) * (Number(match[9]) * 60 + Number(match[10])) * 60_000 : 0;
     instant = (timestamp - offset - (sheet.date1904 ? Date.UTC(1904,0,1) : Date.UTC(1899,11,30))) / DAY;
-    if (!sheet.date1904 && timestamp < Date.UTC(1900,2,1)) instant--;
+    if (!sheet.date1904 && instant < 61) instant--;
     fallback = match[4] ? `yyyy-mm-dd hh:mm:ss${match[7] ? ".000" : ""}` : "yyyy-mm-dd";
   }
   const formatId = meta.style === undefined ? 0 : sheet.formatIds[meta.style] ?? 0;
   const code = xlsxFormatCode(formatId, sheet.formatCodes);
   const format = formatId === 14 ? "yyyy-mm-dd" : !code || /^general$/i.test(code) ? fallback : code;
+  // Spreadsheets allow at most 255 characters. Longer codes would be scanned again for every cell.
+  if (format.length > 255) throw new CominsXlsxError("UNSUPPORTED_VALUE", base);
   try {
     if (isXlsxDateFormat(format)) {
       if (!Number.isFinite(number) || number < 0) throw new CominsXlsxError("UNSUPPORTED_VALUE", base);
