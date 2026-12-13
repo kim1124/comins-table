@@ -150,7 +150,7 @@
         "Remain development-only tooling.",
         "Remain unmodified and absent from source, generated bundles, source maps, and npm artifacts."
       ],
-      "rationale": "Reviewed development dependency that Comins does not copy, modify, bundle, or distribute.",
+      "rationale": "Transitive development dependency whose license changed from ISC to BlueOak-1.0.0 in 4.2.12; same development-only conditions as the approved BlueOak-1.0.0 lru-cache entries.",
       "approvedBy": "maintainer",
       "reviewDate": "2026-12-13",
       "invalidatesOn": [
