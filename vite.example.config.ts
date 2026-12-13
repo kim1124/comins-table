@@ -18,7 +18,7 @@ export default defineConfig({
   }],
   worker: { plugins: () => [createXlsxWorkerCompressionPlugin()] },
   root: "example",
-  optimizeDeps: { include: ["xlsx", "@federicocarboni/saxe", "write-excel-file/universal", "write-excel-file/utility", "@zip.js/zip.js/index-native.js"] },
+  optimizeDeps: { include: ["@federicocarboni/saxe", "write-excel-file/universal", "write-excel-file/utility", "@zip.js/zip.js/index-native.js"] },
   server: {
     host: "127.0.0.1",
     port: 4002,

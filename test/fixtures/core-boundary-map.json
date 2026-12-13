@@ -190,6 +190,7 @@
         "src/core/editing/export-structure.ts",
         "src/xlsx.ts",
         "src/xlsx/engine.ts",
+        "src/xlsx/date-format.ts",
         "src/xlsx/export.ts",
         "src/xlsx/styles.ts",
         "src/xlsx/text.ts",
@@ -215,6 +216,7 @@
         "test/core-edit-policy.test.ts",
         "test/xlsx-data.test.ts",
         "test/xlsx-codec.test.ts",
+        "test/xlsx-date-format.test.ts",
         "test/xlsx-zip.test.ts",
         "test/xlsx-package.test.ts",
         "test/xlsx-resource.test.ts"

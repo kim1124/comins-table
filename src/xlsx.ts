@@ -20,7 +20,7 @@ export async function importCominsRowsFromXlsx<TData>(options: CominsXlsxImportO
   const container = await readBoundedXlsxContainer(options.bytes, budget);
   const metadata = readCominsXlsxSheetMetadata(container, options.sheetName, budget.maxCells);
   const { decodeCominsXlsxRows } = await import("./xlsx/engine");
-  const rows = await decodeCominsXlsxRows(container, metadata, options.hasHeader ?? true);
+  const rows = decodeCominsXlsxRows(container, metadata, options.hasHeader ?? true);
   return mapCominsXlsxImportRows(rows, options.mapRow);
 }
 export async function exportCominsRowsToXlsx<TData>(options: CominsXlsxExportOptions<TData>): Promise<Uint8Array> {
