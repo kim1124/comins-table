@@ -471,6 +471,7 @@ export const featureRegistry: FeatureDefinitionSource[] = [
       { apiKind: "method", description: defineLocalizedText("현재 Column 순서와 너비를 읽습니다.", "Reads the current Column order and width."), example: "tableRef.current?.getColumnLayout()", name: "getColumnLayout" },
       { apiKind: "method", description: defineLocalizedText("저장한 Column 순서와 너비를 복원합니다.", "Restores saved Column order and width."), example: "tableRef.current?.setColumnLayout(layout)", name: "setColumnLayout" },
       { apiKind: "method", description: defineLocalizedText("현재 visible index를 기준으로 controlled Row를 이동합니다.", "Moves a controlled Row by current visible indexes."), example: "tableRef.current?.setMoveTargetRow(2, 0)", name: "setMoveTargetRow" },
+      { apiKind: "method", description: defineLocalizedText("Table을 제거하기 전에 내부 포커스를 해제합니다.", "Releases focus inside the Table before it is removed."), example: "tableRef.current?.releaseFocus()", name: "releaseFocus" },
     ],
     summary: defineLocalizedText("Visible callback state를 표시하는 명령형 Flat Table 제어 예제입니다.", "Imperative Flat Table controls with visible callback state."),
   },

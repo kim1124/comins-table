@@ -46,7 +46,7 @@ Selecting a menu item shows its action in the Playground Alert. Create inserts a
 
 For ordinary array-backed Tables, `setSelectedRow`, `setSelectedRows`, and `setMoveTargetRow` use the visible row index after sorting and pagination. Viewport selection setters use absolute indexes and skip unloaded Rows; Row movement is unavailable. Set `rowSelectionOnClick={false}` to preserve Row selection during Cell interaction. Read Row data, Cell values, or the ID snapshot with `getSelectedRows`, `getSelectedCells`, or `getSelection`; see [Selection](10-selection.md).
 
-The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`.
+The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`. In a paginated, non-virtual Table, both indexes start at 0 on the current page, and Rows on other pages keep their order. A virtualized Table uses positions in all sorted Rows. Nothing happens when either index is outside these Rows.
 
 When `columnFiltering` is configured, Row Drag and `setMoveTargetRow` are disabled because movement through a potentially partial projection is ambiguous. Group Drag remains a separate Group-model operation in the supported Row Grouping combination.
 

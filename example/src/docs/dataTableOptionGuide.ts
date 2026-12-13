@@ -92,7 +92,8 @@ export const dataTableOptionGuide: DataTableOptionGuideSource = [
   {
     items: [
       { description: defineLocalizedText("현재 visible Row index를 기준으로 하나 이상의 Row를 선택합니다.", "Selects one or more rows by the current visible row indexes."), name: "setSelectedRow(index) / setSelectedRows(indexes)" },
-      { description: defineLocalizedText("현재 visible source Row를 target visible 위치로 이동합니다.", "Moves the current visible source row to the target visible position."), name: "setMoveTargetRow(targetIdx, sourceIdx)" },
+      { description: defineLocalizedText("현재 페이지의 source Row를 target 위치로 이동합니다. 가상화 Table은 정렬된 전체 Row의 위치를 사용하며, 범위를 벗어난 index는 무시합니다.", "Moves a source row on the current page to the target position. Virtualized tables use positions in all sorted rows. Out-of-range indexes are ignored."), name: "setMoveTargetRow(targetIdx, sourceIdx)" },
+      { description: defineLocalizedText("화면 이동이나 Table 제거 전에 Table 안에서 포커스된 요소의 포커스를 해제하고, 포커스가 그 요소를 떠났는지 반환합니다. 자동으로 호출되지 않습니다.", "Blurs the focused element inside the Table before navigation or removal and returns whether focus left that element. It is never called automatically."), name: "releaseFocus()" },
       { description: defineLocalizedText("Column의 visibility, 순서와 너비 상태를 반환합니다.", "Returns visibility, order, and width state for columns."), name: "getColumnLayout()" },
       { description: defineLocalizedText("Column의 visibility, 순서와 너비 상태를 복원합니다.", "Restores visibility, order, and width state for columns."), name: "setColumnLayout(layout)" },
       { description: defineLocalizedText("순서가 포함된 전체 다중 Column sort model을 반환하거나 복원합니다.", "Returns or restores the complete ordered multi-column sort model."), name: "getSortModel() / setSortModel(model)" },
@@ -113,7 +114,7 @@ export const dataTableOptionGuide: DataTableOptionGuideSource = [
   {
     items: [
       { description: defineLocalizedText("외부 useState 또는 store 배열을 data에 직접 연결합니다. Table에서 발생한 변경은 onChangeData를 통해 전달됩니다.", "Connect an external useState or store array directly to data. Table-originated changes flow through onChangeData."), name: "data + onChangeData" },
-      { description: defineLocalizedText("현재 Core는 CSR을 대상으로 합니다. Viewport Datasource는 별도 controlled 구간 조회를 지원합니다.", "The current core targets CSR. Viewport Datasource supports a separate controlled range-loading mode."), name: "CSR" },
+      { description: defineLocalizedText("데이터 조작은 CSR을 대상으로 하며, React 18/19의 초기 HTML 서버 렌더와 hydration을 지원합니다. Viewport Datasource는 별도 controlled 구간 조회를 지원합니다.", "Data operations target CSR, with initial server HTML and hydration in React 18/19. Viewport Datasource supports a separate controlled range-loading mode."), name: "CSR" },
       { description: defineLocalizedText("Pivot, Chart 연동과 AI Assistant는 로드맵 항목입니다.", "Pivoting, charts integration, and AI assistant are roadmap items."), name: "Advanced Feature Roadmap" },
     ],
     title: defineLocalizedText("로드맵", "Roadmap"),

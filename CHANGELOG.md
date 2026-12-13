@@ -11,8 +11,10 @@
 ### Changed
 
 - **Row paste and custom IDs:** pasted rows keep the identity rules of `getRowId`. Numeric keys receive an unused number, index-based keys follow the inserted position, and a paste that would create duplicate IDs is skipped. In 0.2.3 such a paste could create duplicate IDs.
-- **Plain text cells:** the Table writes text directly into the cell (`comins-table__td--plain-text`) without the inner `comins-table__cell-value` element. Update custom CSS or tests that select the inner element.
-- **`setMoveTargetRow`:** indexes refer to the rows visible on the current page, and rows outside that page keep their order.
+- **Plain text cells:** a cell whose column has no `cell` options can render its text directly in the `td` (`comins-table__td--plain-text`) without the inner `comins-table__cell-value` element. Other default text cells keep the inner element, and custom `cell.render` output is unchanged. Update custom CSS or tests that expect it in every cell; see [Styling](https://github.com/kim1124/comins-table/blob/main/docs/user/04-styling.md#default-cell-markup).
+- **`setMoveTargetRow`:** in a non-virtual Table, indexes start at the first row of the current page, and rows on other pages keep their order. A virtualized Table still uses positions in all sorted rows. Indexes outside these rows are ignored. 0.2.3 always used positions in all sorted rows and moved a target past the end to the last position.
+- **Value list filter:** the built-in panel shows up to 50 matching options per page. Search and Select all still cover every matching option.
+- **Column order:** when `columns` changes, a mounted Table remembers the positions of the 128 most recently removed column IDs. 0.2.3 kept them without a limit.
 - **TypeScript:** `CominsTableRef` has the new required member `releaseFocus`. Code that implements or mocks the interface must add it.
 
 ### Performance
@@ -41,6 +43,7 @@ Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 1
 - Cancel pending scroll frames, drag listeners, focus requests, feedback timers, and tooltip callbacks when the Table unmounts or an application callback removes it.
 - Release replaced rows and callbacks from `useCominsViewport`, Tree Grid, Row Detail, column move handles, header controls, row font handling, and cross-table drag.
 - Release edited rows from the Viewport change list when their cached blocks are evicted, without changing the `onEdit` notification.
+- Keep loaded Viewport rows when only `cacheSize` changes. A smaller limit removes excess blocks but keeps the ones in use.
 - Stop a retired Viewport query from calling the current query's `getRows`.
 
 #### Drag and selection
@@ -61,11 +64,19 @@ Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 1
 - Keep focus where the application moved it after a Row Detail collapses.
 - Keep disabled cells read-only, and apply copy and selection in the displayed row order.
 
+#### Rows, components, and data
+
+- Keep built-in radio groups independent when several Tables on a page use the same row and column IDs.
+- Render rows correctly in a non-virtual Table when a numeric ID and a string ID have the same text, such as `1` and `"1"`.
+- Calculate `min` and `max` summaries for very large columns without exceeding the JavaScript argument limit.
+- Import ISO dates before 1904 from XLSX workbooks that use the 1904 date system.
+
 #### Layout, filters, and tooltips
 
 - Prevent a non-virtual Table from growing while idle when its rows render taller than the configured height, and keep the scroll end when a horizontal scrollbar appears.
 - Discard automatic row heights measured for replaced content, and restore Row Detail measurement under React StrictMode.
 - Keep the filter popover aligned during layout changes.
+- Treat years 0001-0099 as written in date filters instead of as 1901-1999.
 - Close and reopen cell tooltips correctly after Escape, virtual scrolling, and cell replacement.
 
 #### Playground

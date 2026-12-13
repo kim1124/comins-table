@@ -51,6 +51,9 @@ navigate(nextPath);
 
 The application must coordinate cancelled or reentrant transitions. The return value reports focus change, not permission to navigate or a memory measurement. This method preserves ordinary input, focus, and text-selection events until explicitly called.
 
+`releaseFocus` is a required member of `CominsTableRef` since 0.2.4. Add it to code that implements or mocks the type.
+
+A Ref object or method kept after the Table unmounts no longer reaches the Table. Commands do nothing, `copySelection()` resolves to `null`, `fillSelection()` and `releaseFocus()` return `false`, and read methods return an empty result. Save the layout or sort model before unmounting if you need it later.
 
 See [Selection](10-selection.md), [Clipboard](09-clipboard.md), and [Tree Grid](17-tree-grid.md) for selection, copy, Fill, and expansion controls.
 

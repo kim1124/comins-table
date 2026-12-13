@@ -806,11 +806,19 @@ export const refApiSamples: DocsCodeSample[] = [
   {
     code: `type CominsTableRef<TData = unknown> = {
   clearSort: () => void;
+  copySelection: (target?: CominsCopyTarget) => Promise<string | null>;
   expand: (nodeIds?: readonly CominsRowId[]) => void;
+  expandGroups: (groupIds?: readonly CominsRowId[]) => void;
+  fillSelection: (direction: "down" | "right") => boolean;
   fold: (nodeIds?: readonly CominsRowId[]) => void;
+  foldGroups: (groupIds?: readonly CominsRowId[]) => void;
   getColumnLayout: () => CominsColumnLayout;
+  getSelectedCells: () => CominsSelectedCell[];
+  getSelectedRows: () => TData[];
+  getSelection: () => CominsSelectionState;
   getSortModel: () => CominsSortModel;
   getSortState: () => CominsSortState | null;
+  releaseFocus: () => boolean;
   setColumnLayout: (layout: CominsColumnLayout) => void;
   setMoveTargetRow: (targetIdx: number, sourceIdx: number) => void;
   setSelectedRow: (index: number) => void;
@@ -846,7 +854,12 @@ tableRef.current?.clearSort();
 const savedLayout = tableRef.current?.getColumnLayout();
 if (savedLayout) {
   tableRef.current?.setColumnLayout(savedLayout);
-}`,
+}
+
+const leavePage = () => {
+  tableRef.current?.releaseFocus();
+  navigate("/next");
+};`,
     language: "tsx",
     title: "Controlled Flat Table ref usage",
   },

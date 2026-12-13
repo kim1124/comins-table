@@ -66,6 +66,7 @@ When the `columns` prop changes, a mounted Table remembers the positions of its 
 - A committed move animates Header, rendered body cells, and Summary cells to their new horizontal positions. `prefers-reduced-motion: reduce` disables the transition.
 - The built-in Header control contract uses an 88px default minimum Column width. Labels may truncate; custom Header content that needs more room should set a larger `minWidth`.
 - A move commits when the pointer that started it is released over a valid target. Cancellation of that pointer, `Escape`, or window blur cancels the move without changing the layout.
+- Finishing a column resize does not sort the Column, even when the pointer is released over its Header.
 - For non-mouse pointer input, one-second long-press compatibility is retained.
 - Parent groups use the same interaction and move all child columns as one block.
 

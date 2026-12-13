@@ -3,7 +3,7 @@
 [문서 홈](../README.md) · [한글 가이드](README.md) · [English](../user/03-core-state.md) · [Props](http://127.0.0.1:4002/api/props) · [Ref API](http://127.0.0.1:4002/api/ref)
 
 `createCominsTableState`는 column, data, pagination, selection, layout, sort 계산의 중심 상태를 만든다.
-React 컴포넌트는 CSR 기준 controlled data 계약을 사용한다. 외부 `useState`, Zustand, Redux 같은 store의 배열 state를 `data` prop에 직접 연결하고, 테이블 내부 편집 결과는 `onChangeData`에서 외부 state에 반영한다.
+React 컴포넌트는 애플리케이션이 데이터를 소유하는 controlled data 계약을 사용한다. 외부 `useState`, Zustand, Redux 같은 store의 배열 state를 `data` prop에 직접 연결하고, 테이블 내부 편집 결과는 `onChangeData`에서 외부 state에 반영한다.
 
 <!-- comins-doc-example: fragment -->
 ```ts
@@ -58,6 +58,9 @@ navigate(nextPath);
 
 이동 취소·재진입은 애플리케이션이 조정합니다. 반환값은 포커스 변경 여부이며 이동 허용 또는 메모리 측정 결과가 아닙니다. 명시적으로 호출하기 전까지 기존 입력·포커스·텍스트 선택 이벤트를 변경하지 않습니다.
 
+`releaseFocus`는 0.2.4부터 `CominsTableRef`의 필수 멤버입니다. 이 타입을 구현하거나 mock으로 만드는 코드에는 추가해야 합니다.
+
+Table이 Unmount된 뒤에 보관한 Ref 객체나 메서드는 더 이상 Table에 접근하지 않습니다. 명령은 아무 동작도 하지 않고, `copySelection()`은 `null`로 완료되며, `fillSelection()`과 `releaseFocus()`는 `false`를, 조회 메서드는 빈 결과를 반환합니다. 레이아웃이나 정렬 모델이 나중에 필요하면 Unmount 전에 저장합니다.
 
 선택, 복사, Fill과 펼침 제어는 [Selection](10-selection.md), [Clipboard](09-clipboard.md), [Tree Grid](17-tree-grid.md)를 참고합니다.
 

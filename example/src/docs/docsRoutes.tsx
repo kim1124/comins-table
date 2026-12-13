@@ -340,6 +340,7 @@ const englishDocsPages: DocsPage[] = [
     body: paragraphs([
       "`CominsTableRef<TData>` exposes imperative controls for selection, sort, layout, row movement, and Tree Grid expansion.",
       "`setSelectedRow`, `setSelectedRows`, and `setMoveTargetRow` use the visible index after current sorting and pagination are applied.",
+      "Call `releaseFocus()` before navigation or conditional removal while the Table is still mounted. After unmount, retained ref methods do nothing or return empty results.",
       "Use the Tree Grid route for live `expand(nodeIds?)` and `fold(nodeIds?)` controls. Flat tables treat both hierarchy methods as no-ops.",
       "Data changes stay in the controlled `data` and `onChangeData` flow instead of being owned by the ref.",
     ]),
@@ -430,6 +431,7 @@ const koreanDocsCopy: Record<string, KoreanDocsCopy> = {
     body: [
       "`CominsTableRef<TData>`는 선택, 정렬, layout, Row 이동과 Tree Grid 펼침을 위한 명령형 제어를 제공합니다.",
       "`setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`는 현재 정렬과 pagination이 적용된 visible index를 사용합니다.",
+      "화면을 이동하거나 Table을 조건부로 제거하기 전, Mount된 상태에서 `releaseFocus()`를 호출합니다. Unmount 후 보관한 Ref 메서드는 아무 동작도 하지 않거나 빈 결과를 반환합니다.",
       "Tree Grid route에서 `expand(nodeIds?)`와 `fold(nodeIds?)`를 확인할 수 있으며 Flat Table에서는 no-op입니다.",
       "Data 변경은 ref가 아니라 controlled `data`와 `onChangeData` 흐름으로 유지합니다.",
     ],

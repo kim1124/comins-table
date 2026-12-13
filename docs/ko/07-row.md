@@ -62,6 +62,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 
 `setMoveTargetRow(targetIdx, sourceIdx)`는 현재 화면에 보이는 row index 기준으로 source row를 target 위치로 이동한다.
 sort가 적용된 상태에서는 sort를 해제한 뒤 이동 결과를 data 순서에 반영한다.
+pagination을 사용하는 비가상 테이블에서 두 index는 현재 페이지 기준으로 0부터 시작하며 다른 페이지의 Row 순서는 유지한다. 가상화 테이블은 정렬된 전체 Row의 위치를 사용한다. 어느 한쪽이라도 이 범위를 벗어나면 아무 동작도 하지 않는다.
 
 <!-- comins-doc-example: fragment -->
 ```tsx
@@ -79,7 +80,7 @@ tableRef.current?.setMoveTargetRow(2, 0);
 - `Ctrl` 또는 `Cmd` click은 row 선택을 toggle한다.
 - `Shift` click은 마지막 active row부터 클릭한 row까지 visible range를 선택한다.
 - Sort 이후에도 selection은 row id 기준으로 유지된다.
-- `data` 배열이 교체되면 selection은 초기화된다.
+- `data` 교체로 row ID의 순서가 바뀌면 selection은 초기화된다. ID와 순서가 같으면 유지된다.
 - 이미 선택된 row를 우클릭하면 현재 단일/다중 selection을 유지한다.
 - 선택되지 않은 row를 우클릭하면 해당 row를 단독 선택한다. Cell context menu도 같은 Row 정책을 적용한 뒤 Cell focus를 갱신한다.
 - 선택 row에는 `data-selected-row="true"`와 `comins-row-selected` class가 적용된다.

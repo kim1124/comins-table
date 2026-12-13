@@ -33,6 +33,11 @@ The shipped themes are `comins-table-theme--basic`, `comins-table-theme--dark`, 
 
 Header Sort uses 15px disclosure-family Chevrons inside 24px icon buttons. Header/Row Group sources use neutral dashed placeholders; valid destinations use accent tokens, invalid ones use danger tokens. Floating previews pair surface and foreground in both themes. Reduced-motion mode disables Sort and Group disclosure transitions. See the packaged `DESIGN.md` for states and token ownership.
 
+## Default Cell markup
+
+Since 0.2.4, a Cell can render its text directly in the `td`, which then has the `comins-table__td--plain-text` class. This applies when the Column has no `cell` options and the Table has no `getRowHeight` and no click, double-click, or context menu callback for Cells or Rows. All Cells of a Tree Grid, the first Cell of a draggable Row, the first Cell of every Row when Row Detail is enabled, and the Cell showing the Fill Handle are excluded. Those and all other default text Cells keep the inner `comins-table__cell-value` element. Output from a custom `cell.render` has no such wrapper. The markup of one Cell can change when these options change.
+
+To style every Cell, select `.comins-table__td` or set a class through `cell.props`. Do not rely on the inner element being present.
 
 ## Excel theme
 

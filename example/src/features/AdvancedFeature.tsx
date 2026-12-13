@@ -15,7 +15,7 @@ export function AdvancedFeature() {
     <section className="feature-panel">
       <section className="feature-doc" data-testid="feature-doc-advanced">
         <h2>고급 기능 예제 설명</h2>
-        <p>현재 core는 CSR 기준으로 동작하며, 외부 배열 또는 store state를 `data`에 직접 연결하는 방식을 사용합니다.</p>
+        <p>데이터 조작은 CSR 기준으로 동작하며 초기 HTML 서버 렌더와 hydration을 지원합니다. 외부 배열 또는 store state를 `data`에 직접 연결하는 방식을 사용합니다.</p>
         <p>후속 기능은 현재 core와 분리해서 검토합니다. 이미 구현된 range selection, multi-cell clipboard, 시각적 Fill Handle UI, Viewport Datasource는 미지원 목록에 포함하지 않습니다.</p>
       </section>
       <div className="roadmap-panel" data-testid="advanced-unavailable">

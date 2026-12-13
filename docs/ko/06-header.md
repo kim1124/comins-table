@@ -174,6 +174,7 @@ Phase 2 Header components는 `button`, `input`, `checkbox`, `radio`, `select`, `
 - 컬럼과 컬럼 경계는 resize 영역이며 cursor는 `col-resize`다.
 - Resize line은 평소에는 숨겨지고, 컬럼 경계에 hover하거나 resize 중일 때만 표시된다.
 - 최초 resize width는 현재 렌더링된 `TH`의 실제 너비를 기준으로 계산한다.
+- 너비 조절을 해당 Header 위에서 끝내도 정렬은 실행하지 않는다.
 - TH body 영역은 column move 후보 영역이며 cursor는 `grab`이다.
 - 마우스 왼쪽 버튼을 누른 상태에서 수평 이동이 수직 이동보다 크고 6픽셀에 도달하면 column move mode가 즉시 활성화되며 cursor는 `grabbing`이다.
 - 6픽셀 미만에서 Pointer Up하면 일반 click과 sort 동작을 유지한다. 수직 이동 의도가 확인되면 대기 중인 column move와 sort를 모두 취소한다.
