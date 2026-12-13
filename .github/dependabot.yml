@@ -8,6 +8,11 @@ updates:
       time: '09:00'
       timezone: Asia/Seoul
     open-pull-requests-limit: 8
+    ignore:
+      # 4.1.2부터 서버용 압축 라이브러리(archiver-node)와 하위 패키지를 런타임 의존성으로 설치합니다. 필요성이 확인되면 해제합니다.
+      - dependency-name: write-excel-file
+        versions:
+          - '>=4.1.2'
     groups:
       production-minor-and-patch:
         dependency-type: production
