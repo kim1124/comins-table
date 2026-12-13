@@ -104,7 +104,8 @@ function chooseSection(format: string, value: number): string {
   if (parts.length > 4) throw new Error("Invalid number format");
   if (parts.length < 4 && parts.at(-1)!.includes("@")) parts.pop();
   const [first = "General", second = first, third = first] = parts;
-  const condition = (section: string) => {
+  const condition = (source: string) => {
+    const section = source.replace(/"[^"]*"|\\./gs, "");
     const match = /\[(=|>=?|<[>=]?)(-?\d+(?:\.\d*)?(?:E[+-]?\d+)?)\]/i.exec(section);
     if (!match && /\[[<>=]/.test(section)) throw new Error("Invalid number format condition");
     return match;
@@ -145,6 +146,8 @@ function formatNumber(pattern: string, value: number): string {
 /** General shows at most 11 characters, including the decimal point. */
 function generalNumber(value: number): string {
   if (Number.isInteger(value)) return String(value);
+  const fixed = value.toFixed(12).replace(/0+$/, "");
+  if (value >= 1e-9 && fixed.length <= 11) return fixed;
   if (value < 1e-4) {
     const [mantissa = "0", exponent = "0"] = value.toExponential(5).split("e-");
     return `${Number(mantissa)}E-${exponent.padStart(2, "0")}`;

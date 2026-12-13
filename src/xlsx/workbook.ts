@@ -80,6 +80,7 @@ function range(ref: string) {
   const parts = ref.split(":"); if (parts.length > 2) return invalid(); const start = coordinate(parts[0]!); const end = coordinate(parts[1] ?? parts[0]!);
   if (end.row < start.row || end.col < start.col) return invalid(); return { start, end };
 }
+const holdsCells = (node: XmlNode): boolean => node.children.some(n => n.uri === MAIN && (n.local === "c" || n.local === "row") || holdsCells(n));
 export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, requested: string | undefined, maxCells: number): XlsxSheetMetadata {
   const book = workbook(container); const visible = book.sheets.filter(s => s.visibility === "visible");
   if (!requested && visible.length > 1) throw new CominsXlsxError("SHEET_SELECTION_REQUIRED", { sheetNames: visible.map(s => s.name) });
@@ -93,7 +94,7 @@ export function readCominsXlsxSheetMetadata(container: VerifiedXlsxContainer, re
   const cells = new Map<string, XlsxCellMetadata>(); const formulaRanges: ReturnType<typeof range>[] = [];
   const data = child(sheet, "sheetData") ?? invalid();
   // Cells behind markup-compatibility wrappers would otherwise read as blank.
-  if ([data, ...children(data, "row")].some(node => node.children.some(n => n.local === "AlternateContent"))) return invalid();
+  if ([data, ...children(data, "row")].some(node => node.children.some(n => n.local === "AlternateContent" && holdsCells(n)))) return invalid();
   for (const row of children(data, "row")) {
     for (const cell of children(row, "c")) {
       const address = cell.attrs.r; if (!address || cells.has(address)) return invalid(); const position = coordinate(address);
