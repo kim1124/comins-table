@@ -4,24 +4,82 @@
 
 Enable controlled append loading with `infiniteScroll`.
 
-<!-- comins-doc-example: fragment -->
+The application’s `fetchNextBatch` function returns `{ rows, total }` and accepts an `AbortSignal`.
+
+<!-- comins-doc-example: infinite-scroll -->
 ```tsx
-<CominsTable
-  columns={columns}
-  data={data}
-  hasMoreRows={hasMoreRows}
-  infiniteScroll
-  infiniteScrollThreshold={160}
-  loadingMore={loadingMore}
-  onLoadMore={loadNextPage}
-/>
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CominsTable, type CominsTableColumn } from "comins-table";
+
+type PersonRow = { id: string; name: string };
+const columns: CominsTableColumn<PersonRow>[] = [{ field: "name", label: "Name" }];
+
+function InfiniteUsersTable({ refreshKey = 0 }: { refreshKey?: number }) {
+  const [rows, setRows] = useState<PersonRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState("");
+  const pendingRequest = useRef<AbortController | null>(null);
+
+  const loadBatch = useCallback(async (offset: number) => {
+    if (pendingRequest.current) return;
+
+    const controller = new AbortController();
+    pendingRequest.current = controller;
+    setLoadingMore(true);
+    setError("");
+
+    try {
+      const result = await fetchNextBatch({ offset, limit: 40, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setRows((current) => offset === 0 ? result.rows : [...current, ...result.rows]);
+      setTotal(result.total);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(String(error));
+    } finally {
+      if (pendingRequest.current === controller) {
+        pendingRequest.current = null;
+        setLoadingMore(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    setRows([]);
+    setTotal(0);
+    void loadBatch(0);
+    return () => {
+      pendingRequest.current?.abort();
+      pendingRequest.current = null;
+    };
+  }, [loadBatch, refreshKey]);
+
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      <CominsTable
+        key={refreshKey}
+        columns={columns}
+        data={rows}
+        getRowId={(row) => row.id}
+        hasMoreRows={rows.length < total}
+        infiniteScroll
+        infiniteScrollThreshold={140}
+        loadingMore={loadingMore}
+        onLoadMore={() => { if (rows.length < total) void loadBatch(rows.length); }}
+        pagination={{ pageIndex: 0, pageSize: Math.max(rows.length, 40) }}
+        virtualized
+      />
+    </>
+  );
+}
 ```
 
 When the body viewport gets close to the bottom, Comins Table calls `onLoadMore`. The application fetches more rows, appends them to `data`, updates `hasMoreRows`, and clears `loadingMore`.
 
 `infiniteScrollThreshold` is measured in pixels from the bottom of the table body viewport.
 
-Set a synchronous request guard before starting the Promise. This prevents repeated scroll events from racing React state propagation before `loadingMore` is rendered. Abort an active application request when refreshing or unmounting.
+Set a synchronous request guard before starting the Promise. This prevents repeated scroll events from racing React state propagation before `loadingMore` is rendered. Change `refreshKey` to remount the Table and reload from offset 0. The effect aborts the active request on refresh or unmount.
 
 Infinite Scroll and Lazy Load have different ownership:
 

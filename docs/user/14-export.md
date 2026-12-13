@@ -8,15 +8,40 @@ The Playground's **CSV file import and export** sample (0.2.1) connects Core hel
 
 The sample prefixes spreadsheet-like ID/name values with an apostrophe when downloading (formula prefixes after optional whitespace, or an initial tab/newline). Reimporting preserves this extra character. This is an application policy for the sample; Core Export does not escape formulas automatically and spreadsheet applications may interpret CSV differently.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: flat-export -->
 ```ts
 import {
   exportCominsRowsToCsv,
   exportCominsRowsToJson,
+  type CominsExportColumn,
 } from "comins-table/core";
 
-const csv = exportCominsRowsToCsv({ columns: exportColumns, rows });
-const json = exportCominsRowsToJson({ columns: exportColumns, rows });
+type Row = { name: string; age: number; salary: number };
+const rows: Row[] = [{ name: "Alpha", age: 31, salary: 4200 }];
+
+const exportColumns: CominsExportColumn<Row>[] = [
+  { id: "name", label: "Column1", value: (row) => row.name },
+  { id: "age", label: "Column2", value: (_row, index) => `Data ${index + 1}` },
+  {
+    format: (row) => row.salary.toLocaleString("ko-KR"),
+    id: "salary",
+    label: "Column3",
+    value: (row) => row.salary,
+  },
+];
+
+const csv = exportCominsRowsToCsv({
+  columnOrder: ["name", "age", "salary"],
+  columns: exportColumns,
+  headerOverrides: { salary: "Salary" },
+  rows,
+  valueSource: "formatted",
+});
+
+const json = exportCominsRowsToJson({
+  columns: exportColumns,
+  rows,
+});
 ```
 
 Pass the exact rows and export columns you want to export. This keeps CSV and JSON output independent from pagination, filtering, or selection UI unless your application chooses to pass those rows.
@@ -25,7 +50,7 @@ Pass the exact rows and export columns you want to export. This keeps CSV and JS
 
 `importCominsRowsFromCsv<TData>` is available from `comins-table/core` and `comins-table`. It accepts CSV text and returns ordinary application rows. It does not update a Table, create IDs, rebuild Tree/Group structures, or read files. Read a file in the application and pass its decoded text to Core.
 
-<!-- comins-doc-example: compile=csv-import -->
+<!-- comins-doc-example: csv-import -->
 ```ts
 import { importCominsRowsFromCsv } from "comins-table/core";
 
@@ -58,7 +83,7 @@ Management columns use a double underscore prefix. `CominsExportMetadata<TData>`
 
 `columnOrder`, `headerOverrides`, and `valueSource` still apply to business columns. Management headers remain prefixed and fixed; formatting callbacks do not change metadata. CSV applies its usual escaping and renders null parents as empty cells. JSON preserves null and numeric/string IDs. CSV cannot preserve those type distinctions; applications that need typed IDs should use JSON or their own mapping. Passing no metadata preserves existing Export behavior.
 
-<!-- comins-doc-example: compile=structured-export -->
+<!-- comins-doc-example: structured-export -->
 ```ts
 import {
   createCominsTreeExportOptions,
@@ -110,7 +135,7 @@ Both functions return `CominsExportRowsOptions<TData>` for the same CSV and JSON
 
 `comins-table/xlsx` provides `inspectCominsXlsx`, `importCominsRowsFromXlsx` and `exportCominsRowsToXlsx`. The engines are included in installation but imported only through this entry. These APIs are available from 0.2.2 and are not part of the 0.2.1 API. Import preserves string, number, boolean and null values including cached formula results. Dates use file formats; default date format 14 becomes `yyyy-mm-dd`. No formula recalculation or Tree/Group hierarchy support is provided.
 
-<!-- comins-doc-example: compile=xlsx-files -->
+<!-- comins-doc-example: xlsx-files -->
 ```ts
 import { CominsXlsxError, inspectCominsXlsx, importCominsRowsFromXlsx, exportCominsRowsToXlsx } from "comins-table/xlsx";
 type Row = { id: string; score: number; active: boolean };

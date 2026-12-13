@@ -16,7 +16,7 @@ Explicit Group CRUD, Group/Row Drag, custom Group content/style, Row Detail, 집
 
 `CominsRowGroupingConfig<TData, TGroup>`은 application Row와 Group type을 유지합니다. Custom content는 `CominsRowGroupRenderParams<TData, TGroup>`를 받아 `group`, aggregate, expansion과 현재 `groupIndex`를 typed 상태로 사용합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: row-grouping -->
 ```tsx
 type Group = { id: string; label: string };
 type Row = { amount: number; groupId: string; id: string; name: string };
@@ -78,7 +78,7 @@ Group Drag는 `data`를 변경하지 않으며 Row Drag는 `groups` 순서를 �
 
 `expandedGroupIds`가 유일한 expansion source of truth입니다. `onChangeExpandedGroupIds`가 없으면 disclosure는 disabled read-only입니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: group-ref -->
 ```tsx
 const tableRef = useRef<CominsTableRef<Row>>(null);
 
@@ -96,10 +96,12 @@ ID를 생략하면 현재 Group 전체가 대상입니다. 빈 ID 배열은 no-o
 
 Table은 outer Row/Cell, ARIA, disclosure, Group Drag handle, drop feedback, focus와 virtualization height를 소유합니다. `getGroupRowProps`는 outer Group Row에 typed `className`과 `style`을 추가하고, `rowGrouping.content.render`는 내부의 기본 label/count/aggregate content만 교체합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: group-render -->
 ```tsx
 rowGrouping={{
-  // controlled Group fields omitted
+  groups,
+  getGroupId: (group) => group.id,
+  getRowGroupId: (row) => row.groupId,
   getGroupRowProps: ({ group, isEmpty }) => ({
     className: isEmpty ? "empty-group-row" : undefined,
     style: {

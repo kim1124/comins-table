@@ -6,7 +6,14 @@ Table 전체 스타일은 `className`, `style`, `theme`로 제어한다. Row 스
 
 기본 CSS는 Header·Cell에 컴포넌트 범위의 `border-box`를 적용하므로 전역 CSS reset 없이도 설정 높이에 padding과 테두리가 포함된다. 빈 공간을 채우는 Cell은 padding을 제거해 viewport 높이 측정이 반복해서 증가하지 않도록 한다.
 
-<!-- comins-doc-example: fragment -->
+기본 스타일을 불러옵니다.
+
+<!-- comins-doc-example: stylesheet -->
+```ts
+import "comins-table/styles.css";
+```
+
+<!-- comins-doc-example: styling-props -->
 ```tsx
 <CominsTable
   className="example-table"
@@ -39,7 +46,7 @@ Table 전체 스타일은 `className`, `style`, `theme`로 제어한다. Row 스
 스타일링 예제는 COMINS 기본 mint 톤과 구분되도록 보라색 배경, 노란색 텍스트, serif/monospace font, 두꺼운 border를 함께 사용한다.
 
 ```css
-.my-table .comins-table__td.cell-role-owner {
+.example-table .comins-table__td.cell-owner {
   background: #581c87;
   border-left: 4px solid #fbbf24;
   color: #fef3c7;
@@ -48,7 +55,7 @@ Table 전체 스타일은 `className`, `style`, `theme`로 제어한다. Row 스
   text-transform: uppercase;
 }
 
-.my-table .row-owner > .comins-table__td {
+.example-table .row-owner > .comins-table__td {
   border-left: 4px solid #f43f5e;
   color: #fef08a;
   font-family: Georgia, "Times New Roman", serif;
@@ -62,19 +69,17 @@ Table 전체 스타일은 `className`, `style`, `theme`로 제어한다. Row 스
 `comins-table/styles.css`는 기본 table shell과 theme override용 CSS custom properties를 포함한다.
 1차 Theme API는 새 preset prop을 추가하지 않고 기존 `theme.className`, `theme.style`, `theme.density`를 사용한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: theme-tokens -->
 ```tsx
 <CominsTable
   columns={columns}
-  data={rows}
-  rowHeight={32}
+  data={data}
   theme={{
-    className: "comins-table-theme--dark",
+    className: "comins-table-theme--mint",
     style: {
-      "--comins-table-row-height": "32px",
+      "--comins-table-row-height": "40px",
     } as React.CSSProperties,
   }}
-  virtualized
 />
 ```
 
@@ -130,7 +135,7 @@ Header Sort는 펼침/접힘과 같은 계열의 15px Chevron을 24px 아이콘 
 
 ## Excel theme
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: excel-theme -->
 ```tsx
 <CominsTable columns={columns} data={data} theme={{ className: "comins-table-theme--excel" }} />
 ```

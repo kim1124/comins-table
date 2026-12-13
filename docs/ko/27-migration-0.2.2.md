@@ -26,7 +26,7 @@
 
 ## React 예제
 
-<!-- comins-doc-example: compile=render-api -->
+<!-- comins-doc-example: render-api -->
 ```tsx
 import { CominsTable, type CominsTableColumn } from "comins-table";
 type Row = { id: string; score: number };

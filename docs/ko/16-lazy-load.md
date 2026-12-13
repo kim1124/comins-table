@@ -4,19 +4,22 @@
 
 `lazyLoad`는 request 시점을 Comins Table에 위임하고, application이 Row 배열과 원격 상태를 소유하는 controlled API다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: lazy-load -->
 ```tsx
+import { useCallback, useState } from "react";
+import { CominsTable, type CominsLazyLoadRequest } from "comins-table";
+
 const [rows, setRows] = useState<PersonRow[]>([]);
 const [total, setTotal] = useState(0);
 const [loading, setLoading] = useState(false);
 const [loadingMore, setLoadingMore] = useState(false);
 
-const loadRows = useCallback(async ({ offset, limit, reason, signal }) => {
+const loadRows = useCallback(async ({ offset, limit, reason, signal }: CominsLazyLoadRequest) => {
   reason === "scroll" ? setLoadingMore(true) : setLoading(true);
 
   try {
     const response = await fetch(`/api/rows?offset=${offset}&limit=${limit}`, { signal });
-    const result = await response.json();
+    const result: { rows: PersonRow[]; total: number } = await response.json();
     setRows((current) => reason === "scroll" ? [...current, ...result.rows] : result.rows);
     setTotal(result.total);
   } finally {

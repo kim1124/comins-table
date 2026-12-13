@@ -14,7 +14,7 @@ owner Row만 대상으로 유지된다.
 
 ## Public Types
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: detail-types -->
 ```ts
 export type CominsRowDetailParams<TData> = {
   row: CominsEventRow<TData>;
@@ -41,18 +41,25 @@ prop도 동작하지 않는다.
 
 ## Controlled State
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: detail-controlled -->
 ```tsx
-const [expandedRowIds, setExpandedRowIds] = useState<readonly string[]>([]);
+import { useState } from "react";
+import { CominsTable, type CominsRowId } from "comins-table";
 
-<CominsTable
-  columns={columns}
-  data={rows}
-  expandedRowIds={expandedRowIds}
-  getRowId={(row) => row.id}
-  onChangeExpandedRowIds={setExpandedRowIds}
-  rowDetail={{ render: ({ row }) => <Detail row={row.data} /> }}
-/>;
+function ExpandableTable() {
+  const [expandedRowIds, setExpandedRowIds] = useState<readonly CominsRowId[]>([]);
+
+  return (
+    <CominsTable
+      columns={columns}
+      data={rows}
+      expandedRowIds={expandedRowIds}
+      getRowId={(row) => row.id}
+      onChangeExpandedRowIds={setExpandedRowIds}
+      rowDetail={{ render: ({ row }) => <Detail row={row.data} /> }}
+    />
+  );
+}
 ```
 
 `expandedRowIds` 기본값은 빈 배열이다. disclosure를 조작하면
@@ -64,14 +71,25 @@ const [expandedRowIds, setExpandedRowIds] = useState<readonly string[]>([]);
 라이브러리는 여러 Detail을 동시에 열 수 있도록 복수 ID를 받는다. accordion처럼
 하나만 확장하려면 controlled state에 기록하기 전에 callback 값을 정규화한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: single-detail -->
 ```tsx
-const [expandedRowIds, setExpandedRowIds] = useState<readonly CominsRowId[]>([]);
+import { useState } from "react";
+import { CominsTable, type CominsRowId } from "comins-table";
 
-<CominsTable
-  expandedRowIds={expandedRowIds}
-  onChangeExpandedRowIds={(nextIds) => setExpandedRowIds(nextIds.slice(-1))}
-/>
+function AccordionTable() {
+  const [expandedRowIds, setExpandedRowIds] = useState<readonly CominsRowId[]>([]);
+
+  return (
+    <CominsTable
+      columns={columns}
+      data={rows}
+      getRowId={(row) => row.id}
+      expandedRowIds={expandedRowIds}
+      onChangeExpandedRowIds={(nextIds) => setExpandedRowIds(nextIds.slice(-1))}
+      rowDetail={{ render: ({ row }) => <div>{row.data.name}</div> }}
+    />
+  );
+}
 ```
 
 callback이 빈 배열을 전달하면 현재 Detail도 정상적으로 접힌다. Row Expand
@@ -91,9 +109,12 @@ positive 숫자만 fixed이며 해당 Detail은 그 inline height를 유지한�
 잘못된 숫자이거나, `"auto"`이면 automatic measurement를 사용하므로 렌더링된
 Detail에는 inline height가 없다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: detail-height -->
 ```tsx
 <CominsTable
+  columns={columns}
+  data={rows}
+  getRowId={(row) => row.id}
   estimatedRowDetailHeight={300}
   getRowDetailHeight={({ row }) => (row.id === "large" ? 480 : "auto")}
   rowDetail={{ render: ({ row }) => <Detail row={row.data} /> }}

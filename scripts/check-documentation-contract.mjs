@@ -1,8 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { API } from "typescript/unstable/sync";
+
+import { checkDocumentationExamples, extractDocumentationExamples } from "./check-documentation-examples.mjs";
 
 const allowedFeatureStatuses = new Set(["experimental", "planned", "shipped", "unsupported"]);
 const allowedApiClassifications = ["documented", "reference", "deprecated"];
@@ -25,16 +27,18 @@ export function collectDocumentationContractEvidence(root, manifest) {
     ...readMarkdownPaths(root, "docs/ko"),
   ];
 
+  const documents = publicDocumentPaths.map((path) => ({
+    path, markdown: readFileSync(resolve(root, path), "utf8"),
+  }));
+
   return {
     cssTokens: collectCssTokens(root),
     designDoc: readFileSync(resolve(root, "DESIGN.md"), "utf8"),
-    docExamples: collectDocumentExamples(root, publicDocumentPaths),
+    docExamples: documents.flatMap(({ path, markdown }) => extractDocumentationExamples(path, markdown)),
     entrypointExports: collectTypeScriptExports(root, entrypoints),
     playgroundRoutes,
     publicDocumentPaths,
-    publicDocs: publicDocumentPaths
-      .map((path) => readFileSync(resolve(root, path), "utf8"))
-      .join("\n"),
+    publicDocs: documents.map(({ markdown }) => markdown).join("\n"),
   };
 }
 
@@ -191,40 +195,11 @@ export function validateDocumentationContract(root, manifest, evidence) {
     }
   }
 
-  const compileExamples = [];
-  for (const example of arrayValue(evidence?.docExamples)) {
-    if (example.kind === "missing") {
-      violations.push(`TypeScript example is missing annotation: ${example.path}:${example.line}`);
-      continue;
-    }
-
-    if (example.kind !== "compile") continue;
-    compileExamples.push(example.id);
-    const fixtureBase = resolve(root, "test/typecheck/docs", example.id);
-    if (!existsSync(`${fixtureBase}.ts`) && !existsSync(`${fixtureBase}.tsx`)) {
-      violations.push(`compiled documentation example has no fixture: ${example.id}`);
-    }
+  if (Object.hasOwn(manifest ?? {}, "documentationExamples")) {
+    violations.push(`${defaultManifestPath}: DOC001 Remove legacy documentation fixture registrations. Markdown is the source for all examples.`);
   }
 
-  if (new Set(compileExamples).size < 6) {
-    violations.push("documentation contract requires at least 6 compiled TypeScript examples");
-  }
-
-  const documentedExamples = manifest?.documentationExamples ?? {};
-  compareSets("compiled documentation examples", Object.keys(documentedExamples), compileExamples, violations);
-  for (const [id, definition] of Object.entries(documentedExamples)) {
-    for (const key of ["guide", "fixture"]) {
-      const path = definition?.[key];
-      if (typeof path !== "string" || !existsSync(resolve(root, path))) {
-        violations.push(`missing ${key} for documentation example ${id}: ${String(path)}`);
-      }
-    }
-
-    if (!arrayValue(evidence?.docExamples).some((example) =>
-      example.kind === "compile" && example.id === id && example.path === definition?.guide)) {
-      violations.push(`compiled documentation example guide mismatch: ${id}`);
-    }
-  }
+  violations.push(...checkDocumentationExamples(root, arrayValue(evidence?.docExamples), entrypoints));
 
   return violations;
 }
@@ -268,38 +243,19 @@ function collectTypeScriptExports(root, entrypoints) {
 }
 
 function readMarkdownPaths(root, directory) {
-  return readdirSync(resolve(root, directory))
-    .filter((name) => name.endsWith(".md"))
-    .sort()
-    .map((name) => join(directory, name));
+  return readdirSync(resolve(root, directory), { withFileTypes: true })
+    .flatMap((entry) => {
+      const path = posix.join(directory, entry.name);
+      if (entry.isDirectory()) return readMarkdownPaths(root, path);
+      return entry.isFile() && entry.name.endsWith(".md") ? [path] : [];
+    })
+    .sort();
 }
 
 function collectCssTokens(root) {
   const source = readFileSync(resolve(root, "styles.css"), "utf8");
 
   return [...new Set(source.match(/--comins-table-[a-z0-9-]+/gu) ?? [])].sort();
-}
-
-function collectDocumentExamples(root, paths) {
-  return paths.flatMap((path) => {
-    const lines = readFileSync(resolve(root, path), "utf8").split(/\r?\n/u);
-
-    return lines.flatMap((line, index) => {
-      if (!/^```(?:ts|tsx|typescript)$/u.test(line.trim())) return [];
-
-      const annotation = lines[index - 1]?.trim() ?? "";
-      if (annotation === "<!-- comins-doc-example: fragment -->") {
-        return [{ kind: "fragment", line: index + 1, path }];
-      }
-
-      const compile = annotation.match(/^<!-- comins-doc-example: compile=([a-z0-9]+(?:-[a-z0-9]+)*) -->$/u);
-      if (compile) {
-        return [{ id: compile[1], kind: "compile", line: index + 1, path }];
-      }
-
-      return [{ kind: "missing", line: index + 1, path }];
-    });
-  });
 }
 
 function containsSymbol(content, symbol) {
@@ -337,10 +293,10 @@ function runCli() {
 
     const shippedCount = result.manifest.features.filter((feature) => feature.status === "shipped").length;
     const exportCount = result.evidence.entrypointExports["comins-table"]?.length ?? 0;
-    process.stdout.write(`documentation-contract: ok features=${shippedCount} exports=${exportCount}\n`);
+    const exampleCount = result.evidence.docExamples.length;
+    process.stdout.write(`documentation-contract: ok features=${shippedCount} exports=${exportCount} examples=${exampleCount}\n`);
   } catch (error) {
-    process.stderr.write("documentation-contract: failed\n");
-    if (process.env.COMINS_DOCS_DEBUG === "1") process.stderr.write(`${error?.stack ?? error}\n`);
+    process.stderr.write(`documentation-contract: failed: ${error?.message ?? error}\n`);
     process.exitCode = 1;
   }
 }

@@ -10,8 +10,15 @@ Starting with 0.2.2, `.render` is the standard UI customization entry point. Leg
 
 Cross-Table Drag extends the existing Row and Group Drag handles to another Comins Table. The application creates a Coordinator and passes the same object, `scope`, and a unique `tableId` to every participating Table.
 
-<!-- comins-doc-example: compile=cross-table-drag -->
+<!-- comins-doc-example: table-transfer -->
 ```tsx
+import {
+  CominsTable,
+  createCominsTableTransferCoordinator,
+  type CominsRowGroupingConfig,
+  type CominsTableTransferConfig,
+} from "comins-table";
+
 const coordinator = createCominsTableTransferCoordinator<Row, Group>({
   onTransfer: ({ source, target }) => {
     updateTable(source.tableId, source.data, source.groups);
@@ -22,11 +29,11 @@ const coordinator = createCominsTableTransferCoordinator<Row, Group>({
   },
 });
 
-const tableTransfer = (tableId: string) => ({
+const tableTransfer = (tableId: string): CominsTableTransferConfig<Row, Group> => ({
   coordinator,
   scope: "people",
   tableId,
-  resolveConflict: () => "reject" as const,
+  resolveConflict: () => "reject",
   rejectionFeedback: {
     duration: 2400,
     tooltip: { render: (rejection) => (
@@ -42,8 +49,31 @@ const tableTransfer = (tableId: string) => ({
   },
 });
 
-<CominsTable tableTransfer={tableTransfer("left")} rowProps={{ draggable: true }} />;
-<CominsTable tableTransfer={tableTransfer("right")} rowProps={{ draggable: true }} />;
+const rowGrouping = (groups: Group[]): CominsRowGroupingConfig<Row, Group> => ({
+  groups,
+  getGroupId: (group) => group.id,
+  getRowGroupId: (row) => row.groupId,
+  setRowGroupId: ({ row, toGroupId }) =>
+    ({ ...row, groupId: String(toGroupId) }),
+  groupDraggable: true,
+});
+
+<CominsTable<Row, Group>
+  columns={columns}
+  data={leftRows}
+  getRowId={(row) => row.id}
+  rowGrouping={rowGrouping(leftGroups)}
+  tableTransfer={tableTransfer("left")}
+  rowProps={{ draggable: true }}
+/>;
+<CominsTable<Row, Group>
+  columns={columns}
+  data={rightRows}
+  getRowId={(row) => row.id}
+  rowGrouping={rowGrouping(rightGroups)}
+  tableTransfer={tableTransfer("right")}
+  rowProps={{ draggable: true }}
+/>;
 ```
 
 The Coordinator does not own application data and does not create optimistic Table state. It emits one immutable result containing both next models. Apply `result.source` and `result.target` in the same application transaction. If the application applies only one side, the library cannot repair the partial controlled update.

@@ -4,14 +4,21 @@
 
 Set `virtualized` for large row sets.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: virtualization -->
 ```tsx
+const data: Row[] = Array.from({ length: 100000 }, (_value, index) => ({
+  id: `row-${index}`,
+  name: `Row ${index}`,
+}));
+
 <CominsTable
-  columns={columns}
-  data={rows100000}
-  virtualized
-  rowHeight={36}
+  columns={[{ field: "name", label: "Name" }]}
+  data={data}
+  getRowId={(row) => row.id}
   buffer-size={10}
+  pagination={{ pageIndex: 0, pageSize: data.length }}
+  rowHeight={32}
+  virtualized
 />
 ```
 

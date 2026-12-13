@@ -13,7 +13,7 @@ Core helper와 keyboard handler는 row copy/paste, cell copy/paste, multi-cell c
 
 사용자 정의 행 ID를 쓰는 표에서 행을 덮어쓸 때 대상 ID를 유지합니다. 일반 데이터 객체의 `getRowId`가 `code`처럼 명확히 식별할 수 있는 자체 필드를 읽으면 붙여넣기 ID를 그 필드에 지정할 수 있습니다. ID를 지정하지 않고 복사 행을 삽입할 때 숫자 ID에는 사용하지 않는 숫자를 부여합니다. 인덱스 기반 ID는 삽입 위치를 따르며 업무 데이터 필드의 값은 그대로 유지합니다. 행 구조나 ID를 안전하게 보존할 수 없거나 붙여넣기 후 ID가 중복되면 기존 상태를 반환합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: copy-paste -->
 ```ts
 import {
   copyCominsCell,
@@ -23,12 +23,7 @@ import {
   pasteCominsCell,
   pasteCominsCellRange,
   pasteCominsRow,
-} from "comins-table";
-
-const columns = [
-  { field: "name", label: "Name" },
-  { field: "locked", label: "Locked", cell: { props: { copyable: false, pasteable: false } } },
-];
+} from "comins-table/clipboard";
 
 const copiedRow = copyCominsRow(state, "a");
 const nextState = pasteCominsRow(state, copiedRow, { mode: "insert-after", targetRowId: "b" });
@@ -36,8 +31,9 @@ const nextState = pasteCominsRow(state, copiedRow, { mode: "insert-after", targe
 const copiedCell = copyCominsCell(nextState, { columnId: "name", rowId: "a" });
 const changed = pasteCominsCell(nextState, { columnId: "name", rowId: "b" }, copiedCell);
 
-const copiedRange = copyCominsCellRange(changed);
-const pastedRange = pasteCominsCellRange(changed, { columnId: "name", rowId: "b" }, copiedRange);
+// 행 삽입 전의 state에서 선택 범위를 복사합니다.
+const copiedRange = copyCominsCellRange(state);
+const pastedRange = pasteCominsCellRange(state, { columnId: "name", rowId: "b" }, copiedRange);
 const filled = fillCominsCellRange(pastedRange, {
   source: { columnId: "name", rowId: "a" },
   target: {
@@ -53,7 +49,7 @@ React에서는 `data={rows}`와 `onChangeData={setRows}`를 함께 전달하면 
 
 [`/examples/selection-clipboard`](http://127.0.0.1:4002/examples/selection-clipboard)에서 `cellSelection`, `onChangeSelection`, protected Column을 함께 확인할 수 있다.
 
-Cell을 클릭해 포커스를 둔 뒤 Ctrl/Cmd+C로 복사하고, 대상 Cell을 클릭한 뒤 Ctrl/Cmd+V로 붙여넣는다. `cellSelection`으로 범위를 드래그하면 시작 Cell에 키보드 포커스가 유지되므로 선택 범위를 바로 복사할 수 있다. `cell.renderer` 내부 입력 요소나 버튼을 클릭하면 해당 요소의 기본 포커스를 유지한다. 기본 키보드 흐름은 내부 복사 버퍼를 사용한다. `clipboard`를 활성화하면 선택 정책에 따라 OS Clipboard에도 복사한다.
+Cell을 클릭해 포커스를 둔 뒤 Ctrl/Cmd+C로 복사하고, 대상 Cell을 클릭한 뒤 Ctrl/Cmd+V로 붙여넣는다. `cellSelection`으로 범위를 드래그하면 시작 Cell에 키보드 포커스가 유지되므로 선택 범위를 바로 복사할 수 있다. `cell.render` 내부 입력 요소나 버튼을 클릭하면 해당 요소의 기본 포커스를 유지한다. 기본 키보드 흐름은 내부 복사 버퍼를 사용한다. `clipboard`를 활성화하면 선택 정책에 따라 OS Clipboard에도 복사한다.
 
 ## 선택 복사와 OS 클립보드
 
@@ -85,7 +81,7 @@ Viewport 복사는 미로딩 Row를 요청하지 않습니다. Cell 사각형이
 
 기본값은 문자열입니다. `column.cell.parseClipboard({ text, value, row, column, selection })`에서 원래 대상 Row를 기준으로 숫자 등의 타입으로 변환합니다. 변환 함수나 guard가 예외를 발생시키면 전체 변경을 취소합니다. `onClipboardError(error)`로 잘못된 TSV, 크기 제한, 미로딩 Viewport 범위, 변환/guard 실패를 전달하며 오류 표시는 애플리케이션이 담당합니다. 입력은 UTF-16 기준 1,000,000자, 파싱 결과 100,000 Cell까지 허용합니다. 붙여넣기 전체 사각형도 100,000 Cell 이하여야 합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: clipboard-validation -->
 ```tsx
 const columns: CominsTableColumn<Row>[] = [
   { field: "id", label: "id", cell: { props: { pasteable: false } } },
@@ -100,7 +96,7 @@ const columns: CominsTableColumn<Row>[] = [
   } },
 ];
 <CominsTable columns={columns} data={rows} getRowId={row => row.id}
-  onChangeData={setRows} clipboard clipboardPaste fillHandle
+  onChangeData={setRows} cellSelection clipboard clipboardPaste fillHandle
   onClipboardError={error => setError(error.message)} />;
 ```
 

@@ -8,7 +8,7 @@ Comins Table is designed around a controlled CSR data flow.
 - `onChangeData` receives the next row array after table-owned mutations such as paste or row movement.
 - Application actions can call `addCominsRows`, `updateCominsRows`, `deleteCominsRows`, and `queryCominsRows` from `comins-table/core` when a framework-independent state transition is useful.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: crud -->
 ```ts
 import {
   addCominsRows,
@@ -18,15 +18,17 @@ import {
   updateCominsRows,
 } from "comins-table/core";
 
-const state = createCominsTableState({
-  columns,
-  rows,
+type Row = { id: string; name: string };
+
+const state = createCominsTableState<Row>({
+  columns: [{ field: "name", label: "Name" }],
+  rows: [{ id: "a", name: "Alpha" }],
   getRowId: (row) => row.id,
 });
 
-const added = addCominsRows(state, [{ id: "p-2", name: "Beta" }]);
-const updated = updateCominsRows(added, [{ id: "p-2", patch: { name: "Beta updated" } }]);
-const deleted = deleteCominsRows(updated, ["p-1"]);
+const added = addCominsRows(state, [{ id: "b", name: "Beta" }]);
+const updated = updateCominsRows(added, [{ id: "b", patch: { name: "Beta updated" } }]);
+const deleted = deleteCominsRows(updated, ["a"]);
 const nextRows = queryCominsRows(deleted);
 ```
 

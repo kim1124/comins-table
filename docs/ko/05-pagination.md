@@ -4,7 +4,7 @@
 
 Pagination은 `pagination` prop 또는 `setCominsPagination` core helper로 제어한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: pagination -->
 ```tsx
 <CominsTable
   columns={[{ field: "name", label: "Name" }]}

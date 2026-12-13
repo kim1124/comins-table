@@ -6,45 +6,55 @@
 
 `CominsTable`의 React row 입력은 `data` 하나로 통일한다. 내부 copy/paste, row 이동, cell 편집성 동작으로 데이터 배열이 바뀌면 `onChangeData`로 다음 배열을 받는다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: quick-start -->
 ```tsx
-import { CominsTable } from "comins-table";
 import { useState } from "react";
+import { CominsTable, type CominsTableColumn } from "comins-table";
+import "comins-table/styles.css";
 
-type Row = { id: string; name: string; role: string };
+type PersonRow = {
+  age: number;
+  id: string;
+  name: string;
+  role: string;
+};
 
-export function QuickStart() {
-  const [data, setData] = useState<Row[]>([{ id: "a", name: "Alpha", role: "Owner" }]);
+const columns: Array<CominsTableColumn<PersonRow>> = [
+  { field: "name", label: "Name", sort: true },
+  { field: "age", label: "Age", sort: true },
+  { field: "role", label: "Role" },
+];
+
+export function PeopleTable() {
+  const [data, setData] = useState<PersonRow[]>([
+    { age: 31, id: "p-1", name: "Alpha", role: "Admin" },
+  ]);
 
   return (
-    <CominsTable<Row>
-      columns={[
-        { field: "name", label: "Name", sort: true },
-        { field: "role", label: "Role" },
-      ]}
+    <CominsTable
+      columns={columns}
       data={data}
       getRowId={(row) => row.id}
       onChangeData={setData}
-      onClickCell={({ row, column, value }) => console.log(row.index, column.id, value)}
     />
   );
 }
 ```
 
-기본 column schema는 `field`, `label`, `id`, `sort`, `props`, `format`, `header`다. `id`가 없으면 `field`가 column id가 된다.
+기본 column 설정은 `field`, `label`, `id`, `sort`를 사용합니다. 헤더와 셀은 각각 `header`와 `cell`로 설정합니다. `id`가 없으면 `field`가 column id가 됩니다.
 
 ## 서버 렌더링과 hydration
 
 React 18/19에서 `renderToString`으로 Table 초기 HTML을 만들고 `hydrateRoot`로 연결할 수 있습니다. 클라이언트에서 배포 CSS를 import합니다. 일반 React SSR 범위이며 Next.js App Router, React Server Components, streaming SSR 통합은 검증 대상에 포함하지 않습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: ssr-server -->
 ```tsx
 // 서버: App에는 Table과 애플리케이션의 초기 데이터가 포함됩니다.
 import { renderToString } from "react-dom/server";
 const html = renderToString(<App />, { identifierPrefix: "table-page-" });
 ```
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: ssr-client -->
 ```tsx
 // 클라이언트: 같은 App·초기 데이터·identifierPrefix를 사용합니다.
 import { hydrateRoot } from "react-dom/client";

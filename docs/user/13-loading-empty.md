@@ -6,7 +6,7 @@ Starting with 0.2.2, `.render` is the standard UI customization entry point. Leg
 
 Use `loading` for initial loading and refetch states. The application owns the fetch lifecycle and maps its response into controlled `data`.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: loading-empty -->
 ```tsx
 const [rows, setRows] = useState<PersonRow[]>([]);
 const [loadingMode, setLoadingMode] = useState<"initial" | "ready" | "refetch">("initial");
@@ -27,11 +27,12 @@ async function loadRows(mode: "initial" | "ready" | "refetch", empty = false) {
 <CominsTable
   columns={columns}
   data={rows}
+  emptyContent={{ render: () => (<span>No rows</span>) }}
+  getRowId={(row) => row.id}
   loading={loadingMode === "initial" || loadingMode === "refetch"}
   loadingContent={{ render: () => (<span>Refreshing...</span>) }}
-  emptyContent={{ render: () => (<span>No rows</span>) }}
-  skeletonRowCount={5}
   persistHeaderWhenEmpty
+  skeletonRowCount={5}
 />
 ```
 

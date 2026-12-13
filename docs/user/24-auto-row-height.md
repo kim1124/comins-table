@@ -13,7 +13,7 @@
 | `estimatedRowHeight` | Initial automatic-height estimate; defaults to the resolved `rowHeight` |
 | `virtualized` | Enables windowed rendering; automatic measurement also works without it |
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: auto-height -->
 ```tsx
 <CominsTable
   columns={columns}

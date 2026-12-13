@@ -10,8 +10,15 @@
 
 Cross-Table Drag는 기존 Row 및 Group Drag handle을 다른 Comins Table까지 확장합니다. Application이 Coordinator를 만들고 참여할 모든 Table에 같은 객체, `scope`, 고유한 `tableId`를 전달합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: table-transfer -->
 ```tsx
+import {
+  CominsTable,
+  createCominsTableTransferCoordinator,
+  type CominsRowGroupingConfig,
+  type CominsTableTransferConfig,
+} from "comins-table";
+
 const coordinator = createCominsTableTransferCoordinator<Row, Group>({
   onTransfer: ({ source, target }) => {
     updateTable(source.tableId, source.data, source.groups);
@@ -22,16 +29,16 @@ const coordinator = createCominsTableTransferCoordinator<Row, Group>({
   },
 });
 
-const tableTransfer = (tableId: string) => ({
+const tableTransfer = (tableId: string): CominsTableTransferConfig<Row, Group> => ({
   coordinator,
   scope: "people",
   tableId,
-  resolveConflict: () => "reject" as const,
+  resolveConflict: () => "reject",
   rejectionFeedback: {
     duration: 2400,
     tooltip: { render: (rejection) => (
       <>
-        <strong>Duplicate ID</strong>
+        <strong>중복 ID</strong>
         <span>{`"${String(
           rejection.conflict.kind === "group"
             ? rejection.conflict.groupId
@@ -42,8 +49,31 @@ const tableTransfer = (tableId: string) => ({
   },
 });
 
-<CominsTable tableTransfer={tableTransfer("left")} rowProps={{ draggable: true }} />;
-<CominsTable tableTransfer={tableTransfer("right")} rowProps={{ draggable: true }} />;
+const rowGrouping = (groups: Group[]): CominsRowGroupingConfig<Row, Group> => ({
+  groups,
+  getGroupId: (group) => group.id,
+  getRowGroupId: (row) => row.groupId,
+  setRowGroupId: ({ row, toGroupId }) =>
+    ({ ...row, groupId: String(toGroupId) }),
+  groupDraggable: true,
+});
+
+<CominsTable<Row, Group>
+  columns={columns}
+  data={leftRows}
+  getRowId={(row) => row.id}
+  rowGrouping={rowGrouping(leftGroups)}
+  tableTransfer={tableTransfer("left")}
+  rowProps={{ draggable: true }}
+/>;
+<CominsTable<Row, Group>
+  columns={columns}
+  data={rightRows}
+  getRowId={(row) => row.id}
+  rowGrouping={rowGrouping(rightGroups)}
+  tableTransfer={tableTransfer("right")}
+  rowProps={{ draggable: true }}
+/>;
 ```
 
 Coordinator는 application data를 소유하거나 optimistic Table state를 만들지 않습니다. Source와 target의 next model을 포함한 immutable result를 한 번 전달합니다. `result.source`와 `result.target`을 같은 application transaction에서 반영해야 합니다. 한쪽만 반영한 partial controlled update는 library가 대신 복구하지 않습니다.

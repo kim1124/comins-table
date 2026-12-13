@@ -8,20 +8,44 @@ Selection은 Row, 단일/비연속 Cell, 직사각형 Cell range를 지원한다
 
 일반·Tree 테이블에서 행 ID 순서가 바뀌면(Tree 접기·펼치기 포함) 선택이 초기화되고 `onChangeSelection`으로 전달된다. 동일한 ID와 순서를 유지하는 값 변경은 선택을 보존한다. 이미 빈 선택은 행이 바뀌어도 중복 변경 알림을 발생시키지 않는다.
 
-<!-- comins-doc-example: fragment -->
+아래 helper는 `comins-table/selection`에서 가져올 수 있습니다.
+
+<!-- comins-doc-example: selection-helpers -->
+```ts
+import {
+  getCominsSelectedCellRange,
+  isCominsCellSelected,
+  isCominsRowSelected,
+  selectCell,
+  selectCellRange,
+  selectRow,
+} from "comins-table/selection";
+```
+
+<!-- comins-doc-example: selection-control -->
 ```tsx
-const tableRef = useRef<CominsTableRef<Row>>(null);
+function SelectionTable() {
+  const tableRef = useRef<CominsTableRef<Row>>(null);
 
-<CominsTable
-  ref={tableRef}
-  columns={[{ field: "name", label: "Name" }]}
-  data={data}
-  getRowId={(row) => row.id}
-  onChangeSelection={(selection) => setSelection(selection)}
-/>
-
-tableRef.current?.setSelectedRow(1);
-tableRef.current?.setSelectedRows([0, 2]);
+  return (
+    <>
+      <button type="button" onClick={() => tableRef.current?.setSelectedRow(1)}>
+        두 번째 행 선택
+      </button>
+      <button type="button" onClick={() => tableRef.current?.setSelectedRows([0, 2])}>
+        첫 번째와 세 번째 행 선택
+      </button>
+      <CominsTable
+        ref={tableRef}
+        cellSelection
+        columns={[{ field: "name", label: "Name" }]}
+        data={data}
+        getRowId={(row) => row.id}
+        onChangeSelection={setSelection}
+      />
+    </>
+  );
+}
 ```
 
 Core helper는 `selectRow`, `selectRows`, `selectCell`, `selectCellRange`, `getCominsSelectedCellRange`, `clearCominsSelection`을 제공한다. `CominsCellSelectionOptions`의 `multi`와 `toggle`로 `selectCell` 비연속 선택을 제어한다. 이전 `selectCominsRow`, `selectCominsCell`, `selectCominsCellRange` 이름은 공개 API에서 제거했다.
@@ -46,27 +70,40 @@ Column Filtering은 숨겨진 Row의 selected business Row ID를 dormant 상태�
 
 조회는 로딩된 Row만 반환하고 Viewport 요청을 실행하지 않습니다. `getSelection().rowIds`의 선택 ID와 실제 조회 가능한 Row 데이터를 구분해야 합니다. 큰 범위는 조회 시 열거 비용이 있으므로 매 렌더링 대신 필요한 시점에 호출합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: independent-selection -->
 ```tsx
-const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+function IndependentSelectionTable() {
+  const tableRef = useRef<CominsTableRef<PersonRow>>(null);
 
-<CominsTable
-  ref={tableRef}
-  columns={columns}
-  data={rows}
-  getRowId={(row) => row.id}
-  onChangeData={setRows}
-  cellSelection
-  rowSelectionOnClick={false}
-  clipboard
-/>;
+  function inspectSelection() {
+    const table = tableRef.current;
+    if (!table) return;
+    console.log({
+      selectedRows: table.getSelectedRows(),
+      selectedCells: table.getSelectedCells(),
+      selection: table.getSelection(),
+    });
+  }
 
-// 애플리케이션 조작으로 Cell 선택과 별개로 Row 5개를 선택합니다.
-tableRef.current?.setSelectedRows([0, 1, 2, 3, 4]);
-// 사용자가 Cell 3개를 선택한 뒤에도 Row 5개와 Cell 3개를 각각 조회합니다.
-const selectedRows = tableRef.current?.getSelectedRows();
-const selectedCells = tableRef.current?.getSelectedCells();
-const selection = tableRef.current?.getSelection();
+  return (
+    <>
+      <button type="button" onClick={() => tableRef.current?.setSelectedRows([0, 1, 2, 3, 4])}>
+        행 다섯 개 선택
+      </button>
+      <button type="button" onClick={inspectSelection}>선택 확인</button>
+      <CominsTable
+        ref={tableRef}
+        columns={columns}
+        data={rows}
+        getRowId={(row) => row.id}
+        onChangeData={setRows}
+        cellSelection
+        rowSelectionOnClick={false}
+        clipboard
+      />
+    </>
+  );
+}
 ```
 
 전체 데이터를 보유한 위 예제에서 Cell 3개를 선택해도 Row 5개 선택은 유지됩니다. `copySelection()`은 Cell을, `copySelection("rows")`는 Row를 명시적으로 복사합니다. 사용자 조작 조건과 오류 처리는 [Clipboard](09-clipboard.md)를 참고합니다. Viewport에서 선택 setter는 절대 인덱스를 받고 미로딩 Row를 건너뛰며, getter는 현재 로딩된 선택 데이터만 반환합니다.

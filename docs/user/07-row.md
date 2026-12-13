@@ -4,16 +4,37 @@
 
 Rows support click, double click, keyboard payloads, context menus, selection, and drag movement.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: row-events -->
+```tsx
+<CominsTable
+  columns={[{ field: "name", label: "Name" }]}
+  data={data}
+  getRowId={(row) => row.id}
+  onClickRow={({ row }) => console.log("click", row.id, row.index)}
+  onContextMenuRow={({ event, row }) => {
+    event.preventDefault();
+    openMenu(row.id);
+  }}
+  onDoubleClickRow={({ row }) => console.log("double", row.id)}
+  onKeyDownRow={({ event, row }) => console.log(event.key, row.id)}
+  rowProps={{
+    className: (row) => (row.role === "Owner" ? "row-owner" : undefined),
+    disabled: (row) => row.locked === true,
+    draggable: (row) => row.locked !== true,
+    style: (row) => (row.active ? { background: "#2f0f5f" } : undefined),
+  }}
+/>
+```
+
+<!-- comins-doc-example: row-availability -->
 ```tsx
 <CominsTable
   columns={columns}
   data={data}
   getRowId={(row) => row.id}
-  onClickRow={({ row }) => openDetails(row.id)}
   rowProps={{
+    disabled: (row) => row.status === "archived",
     draggable: (row) => row.status !== "locked",
-    className: (row) => ({ "row-locked": row.status === "locked" }),
   }}
 />
 ```
@@ -45,6 +66,31 @@ The Playground context menu enables View and Create with zero selected Rows, ena
 Selecting a menu item shows its action in the Playground Alert. Create inserts a new Row; Delete removes selected Rows from the example data. View and Update report the selected action.
 
 For ordinary array-backed Tables, `setSelectedRow`, `setSelectedRows`, and `setMoveTargetRow` use the visible row index after sorting and pagination. Viewport selection setters use absolute indexes and skip unloaded Rows; Row movement is unavailable. Set `rowSelectionOnClick={false}` to preserve Row selection during Cell interaction. Read Row data, Cell values, or the ID snapshot with `getSelectedRows`, `getSelectedCells`, or `getSelection`; see [Selection](10-selection.md).
+
+## Move a Row by visible index
+
+<!-- comins-doc-example: move-row -->
+```tsx
+function MovableTable({ rows }: { rows: PersonRow[] }) {
+  const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+  const [data, setData] = useState(rows);
+
+  return (
+    <>
+      <button type="button" onClick={() => tableRef.current?.setMoveTargetRow(2, 0)}>
+        Move first row to third
+      </button>
+      <CominsTable
+        ref={tableRef}
+        columns={[{ field: "name", label: "Name" }]}
+        data={data}
+        getRowId={(row) => row.id}
+        onChangeData={setData}
+      />
+    </>
+  );
+}
+```
 
 The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`. In a paginated, non-virtual Table, both indexes start at 0 on the current page, and Rows on other pages keep their order. A virtualized Table uses positions in all sorted Rows. Nothing happens when either index is outside these Rows.
 

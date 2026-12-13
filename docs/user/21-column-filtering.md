@@ -12,7 +12,7 @@ Run the [`/examples/column-filtering`](http://127.0.0.1:4002/examples/column-fil
 
 ## Controlled model
 
-<!-- comins-doc-example: compile=column-filtering -->
+<!-- comins-doc-example: column-filter -->
 ```tsx
 type Row = {
   active: boolean;
@@ -68,7 +68,7 @@ Date filtering uses UTC calendar days. Model values should be exact `YYYY-MM-DD`
 
 Use `filter.getValue` when the comparison value differs from the normal nested `field` value:
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: custom-filter-value -->
 ```tsx
 {
   field: "owner",
@@ -121,7 +121,7 @@ Server-side filtering, custom Filter editor renderers, OR groups, multi-rule-per
 
 Version 0.2.2 adds `filter.mode: "values"`; the default remains `"condition"`. Keep `kind` for text/number/boolean/UTC date comparisons. Checked values use OR within one column and AND across columns. Every check immediately proposes the complete application-owned model through `onChangeModel`; update local state immediately and persist remotely separately. Without this callback, selection and Clear are readonly, while search remains available.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: value-filter -->
 ```tsx
 const model: CominsColumnFilterModel = [
   { columnId: "status", operator: "in", values: ["Ready", "Blocked"] },
@@ -129,6 +129,7 @@ const model: CominsColumnFilterModel = [
 const columns: CominsTableColumn<{ status: string }>[] = [{
   field: "status", label: "Status", filter: {
     kind: "text", mode: "values",
+    getOptionLabel: (value) => value === null ? "Empty" : String(value),
     option: { props: { className: "status-option" }, render: ({ option }) => <strong>{option.label}</strong> },
     panel: { render: p => <section>
       <input {...p.getSearchInputProps()} />

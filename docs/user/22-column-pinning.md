@@ -7,8 +7,10 @@
 Column Pinning keeps configured Columns visible while the Body, Header, and Summary scroll horizontally. Set `pinned: "left"` or `pinned: "right"` on a Column or two-level Header Group.
 The exported `CominsColumnPinned` type is the `"left" | "right"` union used by Column definitions, Group definitions, and persisted runtime layout state.
 
-<!-- comins-doc-example: compile=column-pinning -->
+<!-- comins-doc-example: column-pinning -->
 ```tsx
+import { CominsTable, type CominsTableColumn, type CominsTableColumnGroup } from "comins-table";
+
 const columns = [
   { field: "name", label: "Name", pinned: "left", width: 180 },
   { field: "amount", label: "Amount", width: 140 },
@@ -17,7 +19,7 @@ const columns = [
 
 const columnGroups = [
   { children: ["name"], id: "identity", label: "Identity", pinned: "left" },
-];
+] satisfies CominsTableColumnGroup[];
 
 <CominsTable columns={columns} columnGroups={columnGroups} data={rows} />;
 ```

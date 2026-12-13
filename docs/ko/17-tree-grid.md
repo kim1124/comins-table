@@ -10,10 +10,20 @@
 
 Tree Grid는 기존 컬럼 모델을 유지하면서 제어형 중첩 Row를 출력한다. 실제 업무 Row는 `item`에 넣으며, `{ field: "name" }` 같은 기존 컬럼과 cell formatter는 계속 `item` 객체를 대상으로 동작한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-grid -->
 ```tsx
-const tableRef = useRef<CominsTableRef<PersonRow>>(null);
-const [data, setData] = useState([
+import { useRef, useState } from "react";
+import { CominsTable, type CominsTableColumn, type CominsTableRef, type CominsTreeNode } from "comins-table";
+
+type PersonRow = { id: string; name: string; age: number; role: string };
+
+const columns: CominsTableColumn<PersonRow>[] = [
+  { field: "name", label: "Name", sort: true },
+  { field: "age", label: "Age", sort: true },
+  { field: "role", label: "Role" },
+];
+
+const initialData: CominsTreeNode<PersonRow>[] = [
   {
     item: { id: "engineering", name: "Engineering", age: 60, role: "Owner" },
     expand: false,
@@ -23,23 +33,30 @@ const [data, setData] = useState([
       },
     ],
   },
-]);
+];
 
-<>
-  <button onClick={() => tableRef.current?.expand(["engineering"])}>펼치기</button>
-  <button onClick={() => tableRef.current?.fold()}>전체 접기</button>
-  <CominsTable
-    ref={tableRef}
-    columns={columns}
-    data={data}
-    defaultExpandAll={false}
-    getRowId={(item) => item.id}
-    onChangeData={setData}
-    summary={{ columns: { age: "sum" } }}
-    tree
-    virtualized
-  />
-</>;
+export function DepartmentTable() {
+  const [data, setData] = useState(initialData);
+  const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+
+  return (
+    <>
+      <button onClick={() => tableRef.current?.expand(["engineering"])}>펼치기</button>
+      <button onClick={() => tableRef.current?.fold()}>전체 접기</button>
+      <CominsTable
+        ref={tableRef}
+        columns={columns}
+        data={data}
+        defaultExpandAll={false}
+        getRowId={(item) => item.id}
+        onChangeData={setData}
+        summary={{ columns: { age: "sum" } }}
+        tree
+        virtualized
+      />
+    </>
+  );
+}
 ```
 
 ## 제어형 data 계약
@@ -59,7 +76,7 @@ Tree 정렬은 sibling 집합별 재귀 정렬이다. 부모는 항상 자신이
 
 `CominsTableRef`는 `expand(nodeIds?)`와 `fold(nodeIds?)`를 제공한다. readonly id 배열을 전달하면 여러 branch를 한 번의 controlled `onChangeData` 호출로 변경한다. 인수를 생략하면 모든 branch를 대상으로 하며 빈 배열은 아무 작업도 하지 않는다. 중복 id, 존재하지 않는 id, leaf id는 무시한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-ref -->
 ```tsx
 tableRef.current?.expand(["engineering", "platform"]);
 tableRef.current?.fold(["platform"]);
@@ -89,7 +106,7 @@ Column Filtering도 flat-data projection이므로 Tree Grid prop branch와 결�
 
 `treeRowDrag`를 생략하면 Tree 드래그를 활성화하지 않습니다. `allowReparent`의 기본값은 `false`입니다. `treeRowDrag={{}}`로 모든 깊이의 형제 순서 변경을 활성화합니다. `allowReparent: true`이면 전체 subtree를 다른 부모 아래 또는 루트로 이동할 수 있습니다. `rowProps.draggable`, `rowProps.disabled`로 개별 source를 제한합니다. `onChangeData`가 필요하며 원본 Tree와 item을 직접 변경하지 않습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-drag -->
 ```tsx
 <CominsTable
   tree
@@ -121,7 +138,7 @@ Tree Grid의 `treeSlots`로 첫 번째 열의 `leading`, `content`, `trailing` �
 
 `CominsTreeSlots<TData>` 콜백은 `CominsTreeSlotParams<TData>`를 받습니다. `item`, `rowId`, `depth`, `path`, `expanded`, `hasChildren`, `defaultContent`를 제공합니다. 노드 정보는 `CominsVisibleTreeRow`를 따릅니다. `expanded`는 leaf에서도 설정된 펼침 상태를 반영하므로, branch 여부는 `hasChildren`으로 구분합니다. `defaultContent`는 기존 셀 렌더러, 내장 컴포넌트 또는 표시 값입니다. `content`를 생략하면 기본 내용을 유지하며 `null`을 반환하면 의도적으로 숨깁니다. 애플리케이션 소유의 `item`과 `path`는 직접 변경하지 않습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-slots -->
 ```tsx
 <CominsTable
   tree

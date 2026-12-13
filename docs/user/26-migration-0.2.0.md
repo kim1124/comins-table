@@ -19,7 +19,7 @@ Helpers can share names without sharing state contracts. Create state and apply 
 
 If you already import React helpers and types from the root, keep doing so. If you imported them from `/core`, move those imports to `comins-table`. Keep JSX labels, `cell.props` guards, `cell.renderer`, formatters, and themes unchanged. Do not move React guards out of `cell.props` as part of this migration.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: react-migration -->
 ```tsx
 import { createCominsTableState } from "comins-table";
 import { pasteCominsText } from "comins-table/clipboard";
@@ -44,7 +44,7 @@ React-only exports, including `CominsTableCellConfig`, `CominsTableTheme`, `form
 
 Use `/core` for both state creation and operations. Column and Group labels are strings. Cell data policies are directly on `cell`: `disabled`, `copyable`, `pasteable`, `parseClipboard`, and `validateFill`. React props, JSX renderers, CSS styles, themes, DOM events, and `AbortSignal` do not belong in this model.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: core-migration -->
 ```ts
 import { createCominsTableState, pasteCominsText, queryCominsRows } from "comins-table/core";
 

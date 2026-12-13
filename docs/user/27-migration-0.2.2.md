@@ -26,7 +26,7 @@ Legacy return behavior is preserved: cell/header callbacks returning undefined r
 
 ## React example
 
-<!-- comins-doc-example: compile=render-api -->
+<!-- comins-doc-example: render-api -->
 ```tsx
 import { CominsTable, type CominsTableColumn } from "comins-table";
 type Row = { id: string; score: number };

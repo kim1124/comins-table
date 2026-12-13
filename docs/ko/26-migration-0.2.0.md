@@ -19,7 +19,7 @@ helper 이름이 같더라도 state 계약은 다를 수 있습니다. 같은 �
 
 이미 루트에서 React helper와 타입을 import한다면 유지합니다. `/core`에서 가져왔다면 해당 import를 `comins-table`로 변경합니다. JSX label, `cell.props` guard, `cell.renderer`, formatter와 theme은 그대로 유지합니다. 이번 전환을 이유로 React guard를 `cell.props` 밖으로 옮기지 않습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: react-migration -->
 ```tsx
 import { createCominsTableState } from "comins-table";
 import { pasteCominsText } from "comins-table/clipboard";
@@ -44,7 +44,7 @@ const edited = pasteCominsText(selected, { rowId: "a", columnId: "score" }, "42"
 
 state 생성과 모든 연산에 `/core`를 사용합니다. Column·Group label은 문자열입니다. 셀 데이터 정책은 `cell.disabled`, `cell.copyable`, `cell.pasteable`, `cell.parseClipboard`, `cell.validateFill`에 직접 지정합니다. React props, JSX renderer, CSS style, theme, DOM event와 `AbortSignal`은 이 모델에 포함하지 않습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: core-migration -->
 ```ts
 import { createCominsTableState, pasteCominsText, queryCominsRows } from "comins-table/core";
 

@@ -10,7 +10,7 @@ Clipboard helpers are available from the root export, `comins-table/core`, and t
 
 In 0.2.x, the root and `/clipboard` operate on React state with `cell.props` guards. `/core` operates on neutral state with direct `cell.copyable`/`cell.pasteable`/`cell.disabled` policies. See the [0.2.0 migration](26-migration-0.2.0.md) and do not mix these state contracts.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: copy-paste -->
 ```ts
 import {
   copyCominsCell,
@@ -21,6 +21,23 @@ import {
   pasteCominsCellRange,
   pasteCominsRow,
 } from "comins-table/clipboard";
+
+const copiedRow = copyCominsRow(state, "a");
+const nextState = pasteCominsRow(state, copiedRow, { mode: "insert-after", targetRowId: "b" });
+
+const copiedCell = copyCominsCell(nextState, { columnId: "name", rowId: "a" });
+const changed = pasteCominsCell(nextState, { columnId: "name", rowId: "b" }, copiedCell);
+
+// Use the original selection before inserting a row.
+const copiedRange = copyCominsCellRange(state);
+const pastedRange = pasteCominsCellRange(state, { columnId: "name", rowId: "b" }, copiedRange);
+const filled = fillCominsCellRange(pastedRange, {
+  source: { columnId: "name", rowId: "a" },
+  target: {
+    anchor: { columnId: "name", rowId: "b" },
+    focus: { columnId: "name", rowId: "c" },
+  },
+});
 ```
 
 `copyCominsRow` and `pasteCominsRow` work with whole rows. `copyCominsCell` and `pasteCominsCell` work with one cell. `copyCominsCellRange` and `pasteCominsCellRange` work with the current selected range.
@@ -35,7 +52,7 @@ Keep Rows in React state and pass `onChangeData={setRows}` so Ctrl/Cmd+C and Ctr
 
 The runnable [`/examples/selection-clipboard`](http://127.0.0.1:4002/examples/selection-clipboard) route combines the clipboard flow with `cellSelection` and visible `onChangeSelection` output.
 
-Click a Cell to focus it, copy with Ctrl/Cmd+C, then click the destination Cell and paste with Ctrl/Cmd+V. With `cellSelection`, dragging a range keeps keyboard focus on the starting Cell so the selected range can be copied immediately. Clicking an interactive element inside `cell.renderer` preserves that element's native focus. By default, the Table keyboard flow uses an internal copy buffer. Enable `clipboard` to also copy to the operating-system clipboard with the selection policy below.
+Click a Cell to focus it, copy with Ctrl/Cmd+C, then click the destination Cell and paste with Ctrl/Cmd+V. With `cellSelection`, dragging a range keeps keyboard focus on the starting Cell so the selected range can be copied immediately. Clicking an interactive element inside `cell.render` preserves that element's native focus. By default, the Table keyboard flow uses an internal copy buffer. Enable `clipboard` to also copy to the operating-system clipboard with the selection policy below.
 
 ## Selection copy and OS clipboard
 
@@ -67,7 +84,7 @@ Paste begins at the upper-left of a selected rectangle, or the focused Cell othe
 
 Values default to strings. `column.cell.parseClipboard({ text, value, row, column, selection })` converts text to an application value, using the original destination Row. For example, a numeric Column can reject an empty/non-finite number. A thrown parser or guard cancels the entire batch. `onClipboardError(error)` reports malformed text, limit errors, unavailable Viewport ranges, or parser/guard failures; the application owns error presentation. The input limit is 1,000,000 UTF-16 characters and 100,000 parsed Cells; the enclosing paste rectangle also cannot exceed 100,000 Cells.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: clipboard-validation -->
 ```tsx
 const columns: CominsTableColumn<Row>[] = [
   { field: "id", label: "id", cell: { props: { pasteable: false } } },
@@ -82,7 +99,7 @@ const columns: CominsTableColumn<Row>[] = [
   } },
 ];
 <CominsTable columns={columns} data={rows} getRowId={row => row.id}
-  onChangeData={setRows} clipboard clipboardPaste fillHandle
+  onChangeData={setRows} cellSelection clipboard clipboardPaste fillHandle
   onClipboardError={error => setError(error.message)} />;
 ```
 

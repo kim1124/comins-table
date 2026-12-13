@@ -42,7 +42,7 @@ React and React DOM `>=18.0.0 <20.0.0` are peer dependencies. TypeScript declara
 
 ## Quick Start
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: readme -->
 ```tsx
 import { useState } from "react";
 import { CominsTable, type CominsTableColumn } from "comins-table";

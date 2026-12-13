@@ -16,7 +16,7 @@ Run the [`/examples/row-grouping`](http://127.0.0.1:4002/examples/row-grouping) 
 
 `CominsRowGroupingConfig<TData, TGroup>` preserves the application Row and Group types. Custom content receives `CominsRowGroupRenderParams<TData, TGroup>` so `group`, aggregates, expansion, and the current `groupIndex` remain typed.
 
-<!-- comins-doc-example: compile=row-grouping -->
+<!-- comins-doc-example: row-grouping -->
 ```tsx
 type Group = { id: string; label: string };
 type Row = { amount: number; groupId: string; id: string; name: string };
@@ -78,7 +78,7 @@ Group Drag never changes `data`. Row Drag never changes the `groups` order.
 
 `expandedGroupIds` is the only expansion source of truth. Disclosure buttons are disabled when `onChangeExpandedGroupIds` is omitted.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: group-ref -->
 ```tsx
 const tableRef = useRef<CominsTableRef<Row>>(null);
 
@@ -96,10 +96,12 @@ Each Group Row contains one native `<th scope="rowgroup">` whose `colSpan` equal
 
 The Table owns the outer Row and Cell, ARIA, disclosure, Group Drag handle, drop feedback, focus, and virtualization height. `getGroupRowProps` adds a typed `className` and `style` to the outer Group Row, while `rowGrouping.content.render` replaces only the inner default label/count/aggregate content.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: group-render -->
 ```tsx
 rowGrouping={{
-  // controlled Group fields omitted
+  groups,
+  getGroupId: (group) => group.id,
+  getRowGroupId: (row) => row.groupId,
   getGroupRowProps: ({ group, isEmpty }) => ({
     className: isEmpty ? "empty-group-row" : undefined,
     style: {
