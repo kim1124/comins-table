@@ -130,7 +130,8 @@ disclosure. Its accessible name is exactly `Expand <row-id> details` or
 while disclosure keydown events do not enter owner Cell or Row keyboard and
 clipboard handling. Interactive Detail content stays in the normal tab order.
 When a controlled collapse unmounts a Detail that contains focus, focus returns
-to the owner disclosure.
+to the owner disclosure. Focus moved to another connected control after the
+collapse takes precedence over deferred restoration.
 
 The Detail cell spans the effective visible Column count after Column hide,
 restore, and reorder. It is one non-sticky full-width cell and scrolls

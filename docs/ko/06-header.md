@@ -174,6 +174,7 @@ Phase 2 Header components는 `button`, `input`, `checkbox`, `radio`, `select`, `
 - 컬럼과 컬럼 경계는 resize 영역이며 cursor는 `col-resize`다.
 - Resize line은 평소에는 숨겨지고, 컬럼 경계에 hover하거나 resize 중일 때만 표시된다.
 - 최초 resize width는 현재 렌더링된 `TH`의 실제 너비를 기준으로 계산한다.
+- 너비 조절을 해당 Header 위에서 끝내도 정렬은 실행하지 않는다.
 - TH body 영역은 column move 후보 영역이며 cursor는 `grab`이다.
 - 마우스 왼쪽 버튼을 누른 상태에서 수평 이동이 수직 이동보다 크고 6픽셀에 도달하면 column move mode가 즉시 활성화되며 cursor는 `grabbing`이다.
 - 6픽셀 미만에서 Pointer Up하면 일반 click과 sort 동작을 유지한다. 수직 이동 의도가 확인되면 대기 중인 column move와 sort를 모두 취소한다.
@@ -183,7 +184,7 @@ Phase 2 Header components는 `button`, `input`, `checkbox`, `radio`, `select`, `
 - 같은 depth와 parent의 유효한 target은 파란색 2px 테두리, marker, 저투명도 배경으로 표시한다. depth, parent 또는 position lock을 위반한 target은 같은 형태의 붉은색 표시와 `not-allowed` cursor를 사용한다. Header content 자체의 opacity는 변경하지 않는다.
 - 유효한 이동을 반영하면 Header, 현재 렌더링된 Body Cell과 Summary Cell이 새 수평 위치로 짧게 이동한다. `prefers-reduced-motion: reduce`에서는 transition을 적용하지 않는다.
 - built-in Header control을 유지하기 위한 기본 최소 Column 너비는 88px다. Label은 말줄임될 수 있고, 더 넓은 custom Header content는 별도 `minWidth`를 지정한다.
-- 유효한 target 위에서 Pointer Up한 경우에만 이동을 반영한다. Pointer cancel, `Escape`, window blur는 layout 변경 없이 취소한다.
+- 드래그를 시작한 포인터를 유효한 대상에서 놓으면 이동을 확정한다. 해당 포인터의 취소, `Escape`, 창의 포커스 해제는 레이아웃 변경 없이 이동을 취소한다.
 - non-mouse pointer 입력은 1초 long-press 호환 동작을 유지한다.
 - Parent group도 동일한 동작을 사용하며 child columns를 하나의 block으로 이동한다.
 - Sort cycle은 `none -> asc -> desc -> none`이다.
@@ -216,3 +217,5 @@ Playground 검증 기준:
 - 사용자가 header 위치, resize, sort 표시 문제를 지적한 경우 Playwright assertion 외에 screenshot 또는 DOM geometry evidence를 report에 남긴다.
 
 [`/api/ref`](http://127.0.0.1:4002/api/ref) live 예제는 Flat Table에서 `setSortModel`, `clearSort`, `getColumnLayout`, `setColumnLayout`을 실행한다. Layout method는 현재 Column 순서, 표시 상태, width를 저장하고 복원한다.
+
+`columns` prop이 바뀌면 현재 Table은 최근 제거된 Column ID 128개의 위치를 기억한다. 이력에서 밀려난 ID가 다시 나타나면 새 Column과 같은 삽입 규칙을 적용한다. 더 큰 스키마 변경이나 재마운트에서 레이아웃을 유지하려면 위 메서드로 명시적으로 저장하고 복원한다.

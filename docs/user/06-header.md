@@ -53,6 +53,8 @@ During multi-sort only the first rule exposes `aria-sort="ascending"` or `"desce
 
 The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example applies `setSortModel`, `clearSort`, `getColumnLayout`, and `setColumnLayout` against a Flat Table. Layout methods preserve current Column order, visibility, and width.
 
+When the `columns` prop changes, a mounted Table remembers the positions of its 128 most recently removed Column IDs. A returning Column whose ID has fallen out of that history uses the same insertion rules as a new Column. For layout persistence across larger schema changes or remounts, save and restore it with the layout methods above.
+
 ## Column reorder
 
 - A left-button mouse interaction activates column reorder at a 6-pixel horizontal drag threshold. Horizontal movement must be greater than vertical movement.
@@ -63,7 +65,8 @@ The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example applies `setSortMod
 - A valid same-depth target uses a blue two-pixel border, blue marker, and low-alpha blue background. A different-depth, cross-parent, or position-locked target uses the corresponding red treatment with a `not-allowed` cursor and cannot commit. Content opacity is unchanged.
 - A committed move animates Header, rendered body cells, and Summary cells to their new horizontal positions. `prefers-reduced-motion: reduce` disables the transition.
 - The built-in Header control contract uses an 88px default minimum Column width. Labels may truncate; custom Header content that needs more room should set a larger `minWidth`.
-- A move commits only on Pointer Up over a valid target. Pointer cancellation, `Escape`, or window blur cancels it without changing the layout.
+- A move commits when the pointer that started it is released over a valid target. Cancellation of that pointer, `Escape`, or window blur cancels the move without changing the layout.
+- Finishing a column resize does not sort the Column, even when the pointer is released over its Header.
 - For non-mouse pointer input, one-second long-press compatibility is retained.
 - Parent groups use the same interaction and move all child columns as one block.
 

@@ -139,28 +139,21 @@ const componentExampleEnglish: Record<ComponentExampleId, { description: string;
   },
 };
 
-const virtualListItemsFixture: CominsVirtualListItem[] = Array.from({ length: 10_000 }, (_value, index) => ({
-  data: { index },
-  label: `검색-${index + 1}`,
-  value: `검색-${index + 1}`,
-}));
-
-function getVirtualListItems() {
-  return virtualListItemsFixture;
-}
-
-function createComponentRows(componentId: ComponentExampleId): ComponentRow[] {
-  return createExampleRows(30).map((row) => ({
-    ...row,
-    id: `${componentId}-${row.id}`,
-    virtualListItems: componentId.startsWith("virtual-list") ? getVirtualListItems() : undefined,
-  }));
-}
-
 function createInitialRowsByExample(): Record<ComponentExampleId, ComponentRow[]> {
+  const virtualListItems: CominsVirtualListItem[] = Array.from({ length: 10_000 }, (_value, index) => ({
+    data: { index },
+    label: `검색-${index + 1}`,
+    value: `검색-${index + 1}`,
+  }));
+
   return componentExamples.reduce(
     (acc, example) => {
-      acc[example.id] = createComponentRows(example.id);
+      const items = example.id.startsWith("virtual-list") ? virtualListItems : undefined;
+      acc[example.id] = createExampleRows(30).map((row) => ({
+        ...row,
+        id: `${example.id}-${row.id}`,
+        virtualListItems: items,
+      }));
       return acc;
     },
     {} as Record<ComponentExampleId, ComponentRow[]>,
@@ -562,32 +555,40 @@ export function ComponentFeature() {
         </Alert>
       ) : null}
       <div className="component-showcase">
-        {componentExamples.map((example) => (
-          <section className="component-example-section" data-testid={`component-section-${example.id}`} key={example.id}>
-            <FeatureSampleSection
-              description={locale === "ko" ? example.description : componentExampleEnglish[example.id].description}
-              id={`component-${example.id}`}
-              title={locale === "ko" ? example.title : componentExampleEnglish[example.id].title}
-            >
-              <div className="component-example-table-wrap" data-testid={`component-example-${example.id}`}>
-                <CominsTable
-                  rowProps={{ draggable: true }}
-                  className="example-table component-example-table"
-                  columns={columnsByExample[example.id]}
-                  data={rowsByExample[example.id]}
-                  data-testid={`component-table-viewport-${example.id}`}
-                  getRowId={(row) => row.id}
-                  onChangeData={(nextData) => {
-                    setRowsByExample((current) => ({ ...current, [example.id]: nextData }));
-                  }}
-                  pagination={{ pageIndex: 0, pageSize: 30 }}
-                  rowHeight={example.id.startsWith("virtual-list") ? 190 : undefined}
-                  theme={{ density: "compact" }}
-                />
-              </div>
-            </FeatureSampleSection>
-          </section>
-        ))}
+        {componentExamples.map((example) => {
+          // Release native radio groups when the example form unmounts.
+          const TableContainer = example.id === "radio" ? "form" : "div";
+          return (
+            <section className="component-example-section" data-testid={`component-section-${example.id}`} key={example.id}>
+              <FeatureSampleSection
+                description={locale === "ko" ? example.description : componentExampleEnglish[example.id].description}
+                id={`component-${example.id}`}
+                title={locale === "ko" ? example.title : componentExampleEnglish[example.id].title}
+              >
+                <TableContainer
+                  className="component-example-table-wrap"
+                  data-testid={`component-example-${example.id}`}
+                  onSubmit={TableContainer === "form" ? (event) => event.preventDefault() : undefined}
+                >
+                  <CominsTable
+                    rowProps={{ draggable: true }}
+                    className="example-table component-example-table"
+                    columns={columnsByExample[example.id]}
+                    data={rowsByExample[example.id]}
+                    data-testid={`component-table-viewport-${example.id}`}
+                    getRowId={(row) => row.id}
+                    onChangeData={(nextData) => {
+                      setRowsByExample((current) => ({ ...current, [example.id]: nextData }));
+                    }}
+                    pagination={{ pageIndex: 0, pageSize: 30 }}
+                    rowHeight={example.id.startsWith("virtual-list") ? 190 : undefined}
+                    theme={{ density: "compact" }}
+                  />
+                </TableContainer>
+              </FeatureSampleSection>
+            </section>
+          );
+        })}
       </div>
     </section>
   );

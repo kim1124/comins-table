@@ -85,6 +85,7 @@ it("suppresses retired viewport deliveries while preserving connected zero-size 
   const element = document.createElement("div");
   document.body.append(element);
   const stop = browser().observeCominsViewport(element, value => delivered.push(value.height));
+  if (!stop) throw new Error("Expected a viewport observer subscription");
   const record = records[0]!;
   const deliver = (height: number) => record.callback([{ target: element, contentRect: { height, width: 80 } } as ResizeObserverEntry], {} as ResizeObserver);
   deliver(40);
@@ -98,4 +99,9 @@ it("suppresses retired viewport deliveries while preserving connected zero-size 
   deliver(60);
   expect(delivered).toEqual([40, 0]);
   expect(record.targets.size).toBe(0);
+});
+
+it("reports that no viewport observer subscribed when ResizeObserver is unavailable", () => {
+  vi.stubGlobal("ResizeObserver", undefined);
+  expect(browser().observeCominsViewport(document.createElement("div"), vi.fn())).toBeUndefined();
 });

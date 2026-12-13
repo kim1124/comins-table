@@ -61,4 +61,4 @@ Value-list filter customization and XLSX files are described below. Official Vue
 
 ## XLSX files
 
-0.2.2 adds `comins-table/xlsx` for typed ordinary-row import/export. Engines install with the package; existing root/Core APIs remain independent. See [file APIs](14-export.md#xlsx-022-candidate) for cached formula, date, sheet, budget and Worker contracts.
+0.2.2 adds `comins-table/xlsx` for typed ordinary-row import/export. Engines install with the package; existing root/Core APIs remain independent. See [file APIs](14-export.md#xlsx-022) for cached formula, date, sheet, budget and Worker contracts.

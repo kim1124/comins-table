@@ -43,30 +43,6 @@ export function getSortRule(current: CominsSortModel, columnId: string) {
   return index < 0 ? null : { priority: index + 1, rule: current[index]! };
 }
 
-export function getSortIndicatorState(current: CominsSortModel, columnId: string) {
-  const currentRule = getSortRule(current, columnId)?.rule;
-
-  if (!currentRule) {
-    return "none";
-  }
-
-  return currentRule.direction;
-}
-
-export function getAriaSortState(current: CominsSortModel, columnId: string) {
-  const currentRule = getSortRule(current, columnId);
-
-  if (!currentRule) {
-    return current.length > 1 ? undefined : "none";
-  }
-
-  if (currentRule.priority > 1) {
-    return undefined;
-  }
-
-  return currentRule.rule.direction === "asc" ? "ascending" : "descending";
-}
-
 export function areSortStatesEqual(left: CominsSortState | null, right: CominsSortState | null) {
   if (!left || !right) {
     return left === right;

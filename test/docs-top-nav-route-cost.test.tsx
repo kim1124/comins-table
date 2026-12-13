@@ -75,7 +75,8 @@ it("resets search without navigating again when the selected result is the curre
   await chooseFirst();
   expect(host.querySelector("output")!.dataset.path).toBe("/api/props");
   expect(host.querySelector("output")!.dataset.key).toBe(key);
-  expect(input.value).toBe("");
+  expect(input.isConnected).toBe(false);
+  expect(host.querySelector<HTMLInputElement>("input[type=search]")!.value).toBe("");
   expect(host.querySelector('[role="listbox"]')).toBeNull();
 });
 it("uses the latest route when choosing a result after an external SPA navigation", async () => {
@@ -83,9 +84,11 @@ it("uses the latest route when choosing a result after an external SPA navigatio
   const input = await search("Alpha");
   await act(async () => { await navigate("/api/ref"); });
   expect(host.querySelector('[role="option"]')?.textContent).toContain("Alpha");
+  expect(host.querySelector("input[type=search]")).toBe(input);
   await chooseFirst();
   expect(host.querySelector("output")!.dataset.path).toBe("/api/props");
-  expect(input.value).toBe("");
+  expect(input.isConnected).toBe(false);
+  expect(host.querySelector<HTMLInputElement>("input[type=search]")!.value).toBe("");
   expect(host.querySelector('[role="listbox"]')).toBeNull();
 });
 it("updates localized header controls when the locale changes", async () => {

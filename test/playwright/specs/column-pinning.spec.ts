@@ -272,6 +272,75 @@ test("Column Pinning keeps the final Row boundary visible above an auto-hidden s
   expect(Math.abs(scrollbarBox!.y - (viewportBox!.y + viewportBox!.height))).toBeLessThanOrEqual(1);
 });
 
+test("Column Pinning keeps the final Row boundary aligned across same-document re-entry", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    const NativeObserver = ResizeObserver;
+    const pending = new Map<ResizeObserverCallback, [ResizeObserverEntry[], ResizeObserver]>();
+    let hold = true;
+    window.ResizeObserver = class extends NativeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          if (hold && entries.some(entry => entry.target.getAttribute("data-testid") === "column-pinning-grouped-viewport")) {
+            pending.set(callback, [entries, observer]);
+            document.documentElement.dataset.groupedViewportMeasurement = "pending";
+          } else {
+            callback(entries, observer);
+          }
+        });
+      }
+    };
+    document.addEventListener("release-grouped-viewport-measurement", () => {
+      hold = false;
+      for (const [callback, entries] of pending) callback(...entries);
+      pending.clear();
+    }, { once: true });
+  });
+  await page.goto("/api/props");
+  const origin = await page.evaluate(() => performance.timeOrigin);
+  const viewport = page.getByTestId("column-pinning-grouped-viewport");
+  const navigate = (path: string) => page.locator(`.docs-sidebar a[data-docs-path="${path}"]`).click();
+
+  for (let cycle = 1; cycle <= 50; cycle += 1) {
+    await navigate("/examples/column-pinning");
+    await viewport.waitFor();
+    await page.setViewportSize({ height: 1000, width: 1440 });
+    if (cycle === 1) await expect(page.locator("html")).toHaveAttribute("data-grouped-viewport-measurement", "pending");
+    const firstScrollTop = await viewport.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      const scrollTop = element.scrollTop;
+      document.dispatchEvent(new Event("release-grouped-viewport-measurement"));
+      return scrollTop;
+    });
+    expect(firstScrollTop).toBeGreaterThan(0);
+    const readGeometry = () => viewport.evaluate((element) => {
+      const body = element.getBoundingClientRect();
+      const row = Array.from(element.querySelectorAll("tbody tr:not(.comins-table-empty-filler)")).at(-1)?.getBoundingClientRect();
+      const bar = element.parentElement?.querySelector('[data-testid="table-horizontal-scrollbar"]')?.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        origin: performance.timeOrigin, scrollTop: element.scrollTop, scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight, offsetHeight: element.offsetHeight, clientWidth: element.clientWidth,
+        offsetWidth: element.offsetWidth, overflowX: style.overflowX, overflowY: style.overflowY,
+        viewportBottom: body.bottom, rowBottom: row?.bottom ?? null, scrollbarTop: bar?.top ?? null,
+        scrollbarHeight: bar?.height ?? null,
+      };
+    });
+    await expect(viewport).toHaveAttribute("data-horizontal-overflow", "true");
+    const geometry = await readGeometry();
+    await testInfo.attach(`pinning-reentry-${cycle}`, { body: JSON.stringify(geometry), contentType: "application/json" });
+    expect(geometry.origin).toBe(origin);
+    expect(Math.abs(geometry.scrollHeight - geometry.clientHeight - geometry.scrollTop)).toBeLessThanOrEqual(1);
+    expect(geometry.rowBottom).not.toBeNull();
+    expect(geometry.scrollbarTop).not.toBeNull();
+    expect(Math.abs(geometry.rowBottom! - geometry.viewportBottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(geometry.scrollbarTop! - geometry.viewportBottom)).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ height: 720, width: 1280 });
+    await navigate("/api/props");
+    await expect(page.locator("[data-comins-table-instance-id]")).toHaveCount(0);
+  }
+});
+
 test("Column Pinning keeps an actively resized pinned Column above scrolling content", async ({ page }) => {
   await page.setViewportSize({ height: 1000, width: 1440 });
   await page.goto("/examples/column-pinning");

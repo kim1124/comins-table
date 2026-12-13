@@ -82,7 +82,7 @@ export const featureRegistry: FeatureDefinitionSource[] = [
       { description: defineLocalizedText("CSS variable 값을 덮어씁니다.", "CSS variable override."), example: "{ '--comins-table-header-split-border': '#278aa7' }", name: "theme.style" },
       { description: defineLocalizedText("가상화 계산에 사용하는 Row 높이입니다.", "Row height value used by virtualization calculations."), example: "rowHeight={32}", name: "rowHeight" },
     ],
-    summary: defineLocalizedText("Basic, Dark, Skyblue, Mint, Gray, Orange sample Theme과 rowHeight 계약 예제입니다.", "Basic, Dark, Skyblue, Mint, Gray, Orange sample themes and rowHeight contract example."),
+    summary: defineLocalizedText("Basic, Dark, Skyblue, Mint, Gray, Orange, Excel sample Theme과 rowHeight 계약 예제입니다.", "Basic, Dark, Skyblue, Mint, Gray, Orange, Excel sample themes and rowHeight contract example."),
   },
   {
     Component: LoadingStateFeature,
@@ -471,12 +471,16 @@ export const featureRegistry: FeatureDefinitionSource[] = [
       { apiKind: "method", description: defineLocalizedText("현재 Column 순서와 너비를 읽습니다.", "Reads the current Column order and width."), example: "tableRef.current?.getColumnLayout()", name: "getColumnLayout" },
       { apiKind: "method", description: defineLocalizedText("저장한 Column 순서와 너비를 복원합니다.", "Restores saved Column order and width."), example: "tableRef.current?.setColumnLayout(layout)", name: "setColumnLayout" },
       { apiKind: "method", description: defineLocalizedText("현재 visible index를 기준으로 controlled Row를 이동합니다.", "Moves a controlled Row by current visible indexes."), example: "tableRef.current?.setMoveTargetRow(2, 0)", name: "setMoveTargetRow" },
+      { apiKind: "method", description: defineLocalizedText("Table을 제거하기 전에 내부 포커스를 해제합니다.", "Releases focus inside the Table before it is removed."), example: "tableRef.current?.releaseFocus()", name: "releaseFocus" },
     ],
     summary: defineLocalizedText("Visible callback state를 표시하는 명령형 Flat Table 제어 예제입니다.", "Imperative Flat Table controls with visible callback state."),
   },
 ];
 
+export function findFeatureSource(id: FeatureId) {
+  return featureRegistry.find(item => item.id === id) ?? featureRegistry[0]!;
+}
+
 export function findFeature(id: FeatureId, locale: PlaygroundLocale = "en") {
-  const feature = featureRegistry.find((item) => item.id === id) ?? featureRegistry[0]!;
-  return resolveFeatureDefinition(feature, locale);
+  return resolveFeatureDefinition(findFeatureSource(id), locale);
 }

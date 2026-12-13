@@ -4,7 +4,7 @@
 
 Starting with 0.2.2, `.render` is the standard UI customization entry point. Legacy properties remain supported throughout 0.x, with removal targeted for 1.0.0. See the [migration rules](27-migration-0.2.2.md).
 
-Cells support formatting, custom rendering, event callbacks, props, and component slots.
+Cells support formatting, custom rendering, event callbacks, props, and component slots. For the DOM of default text Cells, see [Default Cell markup](04-styling.md#default-cell-markup).
 
 <!-- comins-doc-example: fragment -->
 ```tsx

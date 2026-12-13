@@ -14,13 +14,13 @@ A React data table backed by the framework-neutral TypeScript `comins-table/core
 · [Comins Brand](https://comins-website.vercel.app/ko/)
 · [Changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md)
 
-0.2.3 improves lifecycle cleanup, Viewport cancellation and cache release, scrolling, and Playground rendering costs while preserving the existing API.
+0.2.4 adds initial SSR HTML and hydration, an Excel theme, and `releaseFocus()`. It reduces main-thread work for mounting, sorting, and filtering, and fixes memory retention, drag, and clipboard issues. Many plain text cells no longer contain an inner `comins-table__cell-value` element, and row paste follows `getRowId`; check the [changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md) if you style or test those parts.
 
 0.2.2: standard `render` customization with 0.x compatibility, value list filters, and styled Excel import/export. [한국어 전환 안내](https://github.com/kim1124/comins-table/blob/main/docs/ko/27-migration-0.2.2.md) · [English migration](https://github.com/kim1124/comins-table/blob/main/docs/user/27-migration-0.2.2.md).
 
 ![Comins Table: clipboard and Fill Handle, Tree drag, automatic row heights, and Viewport loading](https://raw.githubusercontent.com/kim1124/comins-table/main/docs/assets/comins-table-overview.gif)
 
-The preview was recorded with 0.1.11. Feature-specific recordings and examples are available in the guides.
+The preview was recorded with 0.2.4. Feature-specific recordings and examples are available in the guides.
 
 ## Highlights
 
@@ -95,9 +95,11 @@ Open [the Playground](http://127.0.0.1:4002/docs/getting-started). The [Playgrou
 
 ## Version and support
 
+**0.2.4** reduces main-thread time compared with 0.2.3 by about 65% for mounting and unmounting 100,000 virtualized rows and by about 50% for sorting them in our Chromium and React 19 benchmark. This is CPU time, not perceived latency, and results depend on your data and hardware. With React 18, a mounted Table can keep references to some earlier rows until it unmounts.
+
 **0.2.2** adds standard `render` customization, customizable value list filters, and framework-neutral Excel import/export with export styles. Existing 0.x rendering aliases remain compatible until 1.0.0. See the migration guides above and the [changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md) for version history.
 
-The Table UI is client-only React; SSR and a Vue adapter are not currently supported. Chrome and Edge are the supported browser targets, with automated browser checks using Playwright Chromium. Firefox and Safari are outside the current support contract. Feature combinations and limits are documented in the corresponding guides.
+The React Table supports SSR initial HTML and hydration with React 18/19. Interactive behavior and DOM measurement run in the browser. Server and client must receive identical initial data and props; see [SSR setup](https://github.com/kim1124/comins-table/blob/main/docs/user/01-quick-start.md#server-rendering-and-hydration). Next.js App Router/RSC and a Vue adapter are outside this support contract. Chrome and Edge are the supported browser targets, with automated browser checks using Playwright Chromium. Firefox and Safari are outside the current support contract. Feature combinations and limits are documented in the corresponding guides.
 
 The Table runtime makes no package-owned network requests and loads no remote assets, telemetry, or error reporting.
 

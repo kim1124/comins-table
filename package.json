@@ -1,6 +1,6 @@
 {
   "name": "comins-table",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "keywords": [
     "react",
     "typescript",
@@ -49,7 +49,12 @@
     "verify:local": "npm run verify && npm run verify:e2e",
     "verify:full": "npm run verify:local && npm run test:perf -- --workers=1",
     "verify:npm-maintainer": "node scripts/check-npm-maintainer.mjs",
-    "verify:package-artifact": "node scripts/verify-package-artifact.mjs"
+    "verify:package-artifact": "node scripts/verify-package-artifact.mjs",
+    "test:memory:counter": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-counter --trace=off",
+    "test:memory:lifetime": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-lifetime --trace=off",
+    "test:memory:integration": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-integration --trace=off",
+    "test:memory:instrumentation": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-instrumentation --trace=off",
+    "test:memory:legacy": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-legacy --trace=off"
   },
   "exports": {
     ".": {
@@ -97,8 +102,8 @@
     "@vitejs/plugin-react": "^6.1.2",
     "jsdom": "^30.1.1",
     "prism-react-renderer": "^2.4.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
     "react-router": "^8.5.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",

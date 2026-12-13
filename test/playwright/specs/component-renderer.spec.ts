@@ -39,6 +39,45 @@ test("playground renders Header and Cell component renderer examples", async ({ 
   await expect(page.getByTestId("component-example-progress").locator(".comins-table__component-progress").first()).toBeAttached();
 });
 
+test("radio example scopes native groups to its mounted form", async ({ page }) => {
+  await page.goto("/examples/component");
+  const example = page.getByTestId("component-example-radio");
+  const radios = example.getByRole("radio");
+  await expect(radios).toHaveCount(93);
+  expect(await radios.evaluateAll((inputs) => {
+    const form = inputs[0]?.closest("form");
+    return [Boolean(form) && inputs.every((input) => (input as HTMLInputElement).form === form),
+      new Set(inputs.map((input) => (input as HTMLInputElement).name)).size];
+  })).toEqual([true, 31]);
+
+  const header = example.locator("thead").getByRole("radio");
+  const firstRow = example.getByTestId("row-radio-a").getByRole("radio");
+  await firstRow.nth(0).check();
+  await firstRow.nth(0).press("ArrowRight");
+  await expect(firstRow.nth(1)).toBeChecked();
+  await expect(header.nth(0)).toBeChecked();
+  await header.nth(0).press("ArrowRight");
+  await expect(header.nth(1)).toBeChecked();
+  await expect(firstRow.nth(1)).toBeChecked();
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  await header.nth(1).press("Enter");
+  expect(await example.evaluate((element) => {
+    const form = element as HTMLFormElement;
+    const dispatched: Event[] = [];
+    form.addEventListener("submit", (event) => dispatched.push(event), { once: true });
+    form.requestSubmit();
+    return dispatched[0]?.defaultPrevented;
+  })).toBe(true);
+  await expect(page).toHaveURL(/\/examples\/component$/);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+  await page.locator('[data-docs-path="/api/props"]').click();
+  await expect(example).toHaveCount(0);
+  await page.locator('[data-docs-path="/examples/component"]').click();
+  await expect(header.nth(0)).toBeChecked();
+  await expect(firstRow.nth(0)).toBeChecked();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
 test("built-in components use the exported COMINS mint skin without external UI dependencies", async ({ page }) => {
   await page.goto("/");
 
@@ -676,4 +715,37 @@ test("header menu component opens a popover below the menu button without sortin
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(page.getByTestId("component-event-log")).toContainText("Header Menu open:false");
+});
+
+test("large virtual radio groups are owned by their mounted sample form", async ({ page }) => {
+  await page.goto("/performance/virtualization");
+  const section = page.locator('[data-feature-option="component-large-virtualization"]');
+  const radios = section.getByRole("radio");
+  await expect(radios.first()).toBeAttached();
+  const grouping = await radios.evaluateAll((elements) => {
+    const inputs = elements as HTMLInputElement[];
+    const form = inputs[0]?.form;
+    return {
+      sharedForm: Boolean(form) && inputs.every((input) => input.form === form),
+      groupCount: new Set(inputs.map((input) => input.name)).size,
+    };
+  });
+  expect(grouping.sharedForm).toBe(true);
+  expect(grouping.groupCount).toBeGreaterThan(1);
+
+  const groups = section.getByRole("radiogroup");
+  const first = groups.nth(0).getByRole("radio");
+  const second = groups.nth(1).getByRole("radio");
+  const secondBefore = await second.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).checked));
+  await first.nth(0).check();
+  await first.nth(0).press("ArrowRight");
+  await expect(first.nth(1)).toBeChecked();
+  expect(await second.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).checked))).toEqual(secondBefore);
+
+  const submissionPrevented = await section.locator("form").evaluate((form) => {
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    form.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(submissionPrevented).toBe(true);
 });

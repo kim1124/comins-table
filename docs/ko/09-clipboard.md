@@ -11,6 +11,8 @@ Core helper와 keyboard handler는 row copy/paste, cell copy/paste, multi-cell c
 0.2.x에서 루트와 `/clipboard`는 `cell.props` guard를 사용하는 React state 계약입니다. `/core`는 `cell.copyable`·`cell.pasteable`·`cell.disabled`를 직접 사용하는 중립 state 계약입니다. [0.2.0 마이그레이션](26-migration-0.2.0.md)을 참고하고 두 계약을 혼용하지 않습니다.
 `fillCominsCellRange`는 단일 값 또는 사각형 패턴을 반복하는 Core helper이며, 0.1.11부터 Visual Fill Handle UI도 옵션으로 제공합니다.
 
+사용자 정의 행 ID를 쓰는 표에서 행을 덮어쓸 때 대상 ID를 유지합니다. 일반 데이터 객체의 `getRowId`가 `code`처럼 명확히 식별할 수 있는 자체 필드를 읽으면 붙여넣기 ID를 그 필드에 지정할 수 있습니다. ID를 지정하지 않고 복사 행을 삽입할 때 숫자 ID에는 사용하지 않는 숫자를 부여합니다. 인덱스 기반 ID는 삽입 위치를 따르며 업무 데이터 필드의 값은 그대로 유지합니다. 행 구조나 ID를 안전하게 보존할 수 없거나 붙여넣기 후 ID가 중복되면 기존 상태를 반환합니다.
+
 <!-- comins-doc-example: fragment -->
 ```ts
 import {
@@ -57,7 +59,9 @@ Cell을 클릭해 포커스를 둔 뒤 Ctrl/Cmd+C로 복사하고, 대상 Cell�
 
 `CominsTable`의 `clipboard`를 활성화하면 브라우저의 native copy 이벤트를 처리합니다. 기본값은 기존 내부 버퍼 흐름을 유지하는 `false`입니다. 활성화 시 키보드 복사와 `ref.current.copySelection()`은 여러 Cell → 선택 Row → 단일 Cell 순서를 동일하게 사용합니다. Row 5개와 Cell 3개를 선택하면 Cell 3개를 복사하며 Row 5개 선택은 유지됩니다. Row 5개와 Cell 1개라면 Row를 복사합니다.
 
-`copySelection(target?: CominsCopyTarget)`은 `"auto"`, `"cells"`, `"rows"`를 받습니다. 사용자 조작에 따른 버튼이나 Context Menu에서 호출하고 클립보드 접근 거부를 처리합니다. 이 Ref 메서드는 `clipboard` prop이 false여도 OS 클립보드에 기록하며, prop은 키보드 복사 활성화 여부를 제어합니다. 복사된 문자열을 `Promise<string | null>`로 반환합니다. 복사 가능한 선택이 없으면 `null`, 브라우저 클립보드 접근이 불가능하거나 거부되면 Promise rejection이 발생합니다. 키보드 복사는 native `copy` 이벤트를 사용하며 입력 요소의 텍스트 복사는 유지합니다.
+`copySelection(target?: CominsCopyTarget)`은 `"auto"`, `"cells"`, `"rows"`를 받습니다. 사용자 조작에 따른 버튼이나 Context Menu에서 호출하고 클립보드 접근 거부를 처리합니다. 이 Ref 메서드는 `clipboard` prop이 false여도 OS 클립보드에 기록하며, prop은 키보드 복사 활성화 여부를 제어합니다. 복사된 문자열을 `Promise<string | null>`로 반환합니다. 복사 가능한 선택이 없으면 `null`, 브라우저 클립보드 접근이 불가능하거나 거부되면 Promise rejection이 발생합니다. 키보드 복사는 native `copy` 이벤트를 사용하며 입력 요소의 텍스트 복사는 유지합니다. `copySelection()`의 완료 대기는 준비된 문자열만 보유하므로 Unmount 후에도 종료된 Table을 보유하지 않고 성공 또는 거부될 수 있습니다. Unmount는 브라우저의 클립보드 작업을 취소하지 않습니다.
+
+중첩 테이블의 키보드 복사는 이벤트 대상이 속한 가장 안쪽 테이블에서 처리합니다. 그 테이블의 native 복사가 꺼져 있으면 바깥 테이블이 복사 이벤트를 처리하지 않습니다.
 
 | 대상 | 복사 데이터 |
 | --- | --- |

@@ -1,6 +1,96 @@
 # Comins Table
 
-## Unreleased
+## 0.2.4 - 2026-12-13
+
+### Added
+
+- `CominsTableRef.releaseFocus()` releases focus inside the Table before navigation or removal. Native blur callbacks and selection events still run. Call it explicitly; unmounting does not call it for you.
+- Opt-in Excel theme through `theme.className: "comins-table-theme--excel"`.
+- Initial server HTML and hydration with React 18/19. Server and client must receive identical initial props. Next.js App Router, React Server Components, and streaming SSR are not validated.
+
+### Changed
+
+- **Row paste and custom IDs:** pasted rows keep the identity rules of `getRowId`. Numeric keys receive an unused number, index-based keys follow the inserted position, and a paste that would create duplicate IDs is skipped. In 0.2.3 such a paste could create duplicate IDs.
+- **Plain text cells:** a cell whose column has no `cell` options can render its text directly in the `td` (`comins-table__td--plain-text`) without the inner `comins-table__cell-value` element. Other default text cells keep the inner element, and custom `cell.render` output is unchanged. Update custom CSS or tests that expect it in every cell; see [Styling](https://github.com/kim1124/comins-table/blob/main/docs/user/04-styling.md#default-cell-markup).
+- **`setMoveTargetRow`:** in a non-virtual Table, indexes start at the first row of the current page, and rows on other pages keep their order. A virtualized Table still uses positions in all sorted rows. Indexes outside these rows are ignored. 0.2.3 always used positions in all sorted rows and moved a target past the end to the last position.
+- **Value list filter:** the built-in panel shows up to 50 matching options per page. Search and Select all still cover every matching option.
+- **Column order:** when `columns` changes, a mounted Table remembers the positions of the 128 most recently removed column IDs. 0.2.3 kept them without a limit.
+- **TypeScript:** `CominsTableRef` has the new required member `releaseFocus`. Code that implements or mocks the interface must add it.
+
+### Performance
+
+Main-thread CPU time compared with 0.2.3 in production builds (Chromium, React 19, one Mac, 12 paired runs per task). These are scenario totals, not perceived latency or frame rate, and they depend on data, columns, and hardware.
+
+| Task | Change |
+| --- | --- |
+| Create data, mount, and unmount: 500 rows / 100,000 virtualized rows | about 45% / 65% less |
+| Sort, 10,000 / 100,000 rows | about 30% / 50% less |
+| Text filter, 10,000 / 100,000 rows | about 25% / 65% less |
+| Range fill through `fillSelection` | about 35% less |
+| Column drag, Lazy Load, Viewport loading | about 5-12% less |
+| Cell edit, paste | slightly less |
+| Scrolling 100,000 rows | no clear difference detected |
+
+- Build virtual row and Tree Grid slots only for the rendered window, and traverse visible Tree rows once.
+- Render plain cells, headers, and tooltips with fewer elements and fewer React updates. Scrolling a non-virtual Table no longer queues React updates.
+- Reduce repeated column pinning, layout, selection, edit, summary, and field-path work.
+
+### Fixed
+
+#### Memory and lifecycle
+
+- Release rows, callbacks, and Table models after unmount when a Lazy Load or Viewport Promise stays pending, or when the application keeps an old Table ref or one of its methods.
+- Cancel pending scroll frames, drag listeners, focus requests, feedback timers, and tooltip callbacks when the Table unmounts or an application callback removes it.
+- Release replaced rows and callbacks from `useCominsViewport`, Tree Grid, Row Detail, column move handles, header controls, row font handling, and cross-table drag.
+- Release edited rows from the Viewport change list when their cached blocks are evicted, without changing the `onEdit` notification.
+- Keep loaded Viewport rows when only `cacheSize` changes. A smaller limit removes excess blocks but keeps the ones in use.
+- Stop a retired Viewport query from calling the current query's `getRows`.
+
+#### Drag and selection
+
+- Keep Column and Column Group drags bound to the pointer that started them. After Escape, a click from another pointer no longer sorts the column.
+- End a column drag cleanly when `onChangeColumnLayout` throws.
+- A column resize that ends over its own header, for example past the minimum width, no longer sorts the column.
+- End row, group, Tree, cell-range, and Fill gestures when a callback removes the Table, disables the target, or starts another gesture.
+- Reject a cross-table transfer when conflict resolution removes or replaces a participating Table.
+- Keep Column Groups inside their own Table, and preserve group boundaries, widths, and column IDs when restoring a layout.
+- Shrink a dragged cell range to one cell when the pointer returns to the starting cell.
+- Keep keyboard dragging across virtual Tree rows and restore handle focus after a rejected click.
+- Use the latest callbacks for Table ref commands and exclude deleted rows from selection requests.
+
+#### Clipboard, editing, and focus
+
+- Copy from the innermost Table that contains the event target when Tables are nested.
+- Keep focus where the application moved it after a Row Detail collapses.
+- Keep disabled cells read-only, and apply copy and selection in the displayed row order.
+
+#### Rows, components, and data
+
+- Keep built-in radio groups independent when several Tables on a page use the same row and column IDs.
+- Render rows correctly in a non-virtual Table when a numeric ID and a string ID have the same text, such as `1` and `"1"`.
+- Calculate `min` and `max` summaries for very large columns without exceeding the JavaScript argument limit.
+- Import ISO dates before 1904 from XLSX workbooks that use the 1904 date system.
+
+#### Layout, filters, and tooltips
+
+- Prevent a non-virtual Table from growing while idle when its rows render taller than the configured height, and keep the scroll end when a horizontal scrollbar appears.
+- Discard automatic row heights measured for replaced content, and restore Row Detail measurement under React StrictMode.
+- Keep the filter popover aligned during layout changes.
+- Treat years 0001-0099 as written in date filters instead of as 1901-1999.
+- Close and reopen cell tooltips correctly after Escape, virtual scrolling, and cell replacement.
+
+#### Playground
+
+- Run CSV and single-sheet XLSX imports in one Worker that ends with the example. Release download URLs, timers, editors, and radio groups when leaving a page.
+- Reduce rerenders in the Ref API, CRUD, XLSX, Tree Grid, row grouping, and API reference examples.
+
+### Maintenance
+
+- Judge memory tests by retained objects, DOM and listener counts, and bytes per repetition in production builds with the V8 optimizing compiler disabled. The previous 2% heap limit also counted code that V8 generates, so it remains as a recorded signal and no longer decides pass or fail. Earlier failures stay recorded.
+
+### Known issues
+
+- With React 18, a mounted Table can keep references to some earlier rows and callbacks after its data is replaced, because React 18 retains previous props on DOM nodes that stay in place. They are released on unmount, and investigation did not find them accumulating without limit. React 19 released them in the same scenarios.
 
 ## 0.2.3 - 2026-11-04
 

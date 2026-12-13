@@ -1,3 +1,5 @@
+import { useCominsLayoutEffect } from "./react/layout-effect";
+import { getDateDayValue } from "./core/rows/filter-value";
 import { createFilterButtonGetter, useValueFilter, ValueFilterPanel, renderFilterTrigger, getFilterTriggerVisual } from "./react/value-filter";
 import type { CominsTableRuntimeColumn } from "./react-types";
 import type { CominsColumnFilterOptionsInput } from "./filtering";
@@ -5,7 +7,6 @@ import type { CominsValueFilterTriggerRenderParams } from "./react/value-filter-
 import {
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -72,14 +73,7 @@ function getRuleInputValueTo<TData>(
 }
 
 function isValidDateInput(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    return false;
-  }
-
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year!, month! - 1, day!));
-
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day;
+  return /^\d{4}-\d{2}-\d{2}$/u.test(value) && getDateDayValue(value) !== null;
 }
 
 export function CominsColumnFilterControl<TData>({
@@ -136,7 +130,7 @@ export function CominsColumnFilterControl<TData>({
     getTriggerProps: createFilterButtonGetter({ label: `Filter ${columnLabel}`, disabled: !onOpenChange, click: () => onOpenChange?.(open ? null : columnId), open, controls: open ? popoverId : undefined, install: node => { buttonRef.current = node; } }),
   };
   triggerParams.getTriggerProps = createFilterButtonGetter({ label: `Filter ${columnLabel}`, disabled: !onOpenChange, click: () => onOpenChange?.(open ? null : columnId), open, controls: open ? popoverId : undefined, install: node => { buttonRef.current = node; }, ...getFilterTriggerVisual(triggerParams) });
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (!open || !valuesMode) return;
     const panel = popoverRef.current;
     if (!panel) return;
@@ -157,7 +151,7 @@ export function CominsColumnFilterControl<TData>({
     panel.focus({ preventScroll: true });
   }, [open, valuesMode, portalContainer]);
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     onOpenChangeRef.current = onOpenChange;
   }, [onOpenChange]);
 
@@ -178,7 +172,7 @@ export function CominsColumnFilterControl<TData>({
     setValueTo(getRuleInputValueTo(rule, kind));
   }, [kind, open, appliedRuleKey]);
 
-  useLayoutEffect(() => {
+  useCominsLayoutEffect(() => {
     if (!open) {
       return undefined;
     }
@@ -188,6 +182,7 @@ export function CominsColumnFilterControl<TData>({
     if (!doc || !win) return;
     let alive = true;
     let focusTimer: number | undefined;
+    let lastRequestedPosition: typeof position | undefined;
     const inside = (target: EventTarget | null) => target instanceof win.Node && (buttonRef.current?.contains(target) || popoverRef.current?.contains(target));
     const updatePosition = () => {
       const button = buttonRef.current;
@@ -209,7 +204,10 @@ export function CominsColumnFilterControl<TData>({
         ? below
         : Math.max(8, bounds.top - height - 6);
 
-      setPosition(current => current.left === left && current.top === top ? current : { left, top });
+      // Frame, scroll, and resize callbacks can run before React commits a position.
+      if (lastRequestedPosition?.left === left && lastRequestedPosition.top === top) return;
+      lastRequestedPosition = { left, top };
+      setPosition(lastRequestedPosition);
     };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;

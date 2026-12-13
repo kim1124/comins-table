@@ -9,19 +9,24 @@ import { defineLocalizedText, usePlaygroundLocale } from "../../i18n/playground-
 
 interface DocsTopNavProps {
   pages: DocsPage[];
+  navigateToResult?: (path: string) => void;
 }
 
-export const DocsTopNav = memo(function DocsTopNav({ pages }: DocsTopNavProps) {
+export const DocsTopNav = memo(function DocsTopNav({ pages, navigateToResult }: DocsTopNavProps) {
   const { locale, setLocale, text } = usePlaygroundLocale();
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
+  const [completedSearches, setCompletedSearches] = useState(0);
   const searchRef = useRef<HTMLDivElement>(null);
   const results = useMemo(() => searchDataTableDocs(query, pages), [pages, query]);
   const showResults = focused && query.trim().length > 0;
+  const SearchResults = navigateToResult ? DocsSearchResults : RouterDocsSearchResults;
 
   const closeSearchResults = () => {
     setQuery("");
     setFocused(false);
+    // A completed search discards its edit history. Typing and blur keep the active input.
+    setCompletedSearches(count => count + 1);
   };
 
   return (
@@ -56,6 +61,7 @@ export const DocsTopNav = memo(function DocsTopNav({ pages }: DocsTopNavProps) {
             focusable="false"
           />
           <input
+            key={completedSearches}
             aria-label={text(playgroundMessages.searchLabel)}
             onBlur={(event) => {
               if (event.relatedTarget instanceof Node && searchRef.current?.contains(event.relatedTarget)) {
@@ -71,10 +77,11 @@ export const DocsTopNav = memo(function DocsTopNav({ pages }: DocsTopNavProps) {
           />
         </label>
         {showResults ? (
-          <DocsSearchResults
+          <SearchResults
             noResultsText={text(playgroundMessages.noSearchResults)}
             onSelect={closeSearchResults}
             results={results}
+            navigateToResult={navigateToResult}
           />
         ) : null}
         </div>
@@ -87,18 +94,23 @@ interface DocsSearchResultsProps {
   noResultsText: string;
   onSelect: () => void;
   results: DataTableSearchItem[];
+  navigateToResult?: (path: string) => void;
 }
 
 // 경로 변경 구독은 검색 결과가 표시되는 동안에만 필요하다.
 // 상단 본체는 언어·검색 입력·문서 목록이 바뀔 때 갱신한다.
-function DocsSearchResults({ noResultsText, onSelect, results }: DocsSearchResultsProps) {
+function RouterDocsSearchResults(props: DocsSearchResultsProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const navigateToResult = (item: DataTableSearchItem) => {
+  return <DocsSearchResults {...props} navigateToResult={path => {
+    if (path !== location.pathname) navigate(path);
+  }} />;
+}
+
+function DocsSearchResults({ noResultsText, onSelect, results, navigateToResult }: DocsSearchResultsProps) {
+  const selectResult = (item: DataTableSearchItem) => {
     onSelect();
-    if (item.path !== location.pathname) {
-      navigate(item.path);
-    }
+    navigateToResult?.(item.path);
   };
 
   return (
@@ -109,7 +121,7 @@ function DocsSearchResults({ noResultsText, onSelect, results }: DocsSearchResul
           aria-selected="false"
           className="global-search-popup__item"
           key={item.id}
-          onClick={() => navigateToResult(item)}
+          onClick={() => selectResult(item)}
           role="option"
           type="button"
         >

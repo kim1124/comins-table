@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, useState, type ReactElement, type ReactNode } from "react";
+import { act, Activity, Profiler, StrictMode, useState, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CominsTable, type CominsTableColumn } from "../src";
+import { CominsCellTooltip } from "../src/react/cell-tooltip";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 type Row = { id: string; name: string };
 const rows = [{ id: "a", name: "Alpha" }];
@@ -19,6 +20,70 @@ function table(tooltip: NonNullable<CominsTableColumn<Row>["cell"]>["tooltip"], 
   return <CominsTable columns={[{ field: "name", label: "Name", cell: { tooltip } }]} data={[{ id: "a", name }]} getRowId={row => row.id} />;
 }
 describe("custom cell tooltip", () => {
+  it("positions the portal within the opening React commit", () => {
+    const onRender = vi.fn();
+    const anchor = document.body.appendChild(document.createElement("button"));
+    try {
+      mount(
+        <Profiler id="tooltip" onRender={onRender}>
+          <CominsCellTooltip controller={{
+            active: { anchor, key: "item", ready: true },
+            id: "item-tooltip",
+            enter: vi.fn(),
+            leave: vi.fn(),
+          }} content="Details" />
+        </Profiler>,
+      );
+
+      const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]')!;
+      expect(tooltip.style.left).toBe("8px");
+      expect(tooltip.style.top).toBe("6px");
+      expect(onRender).toHaveBeenCalledTimes(1);
+    } finally {
+      anchor.remove();
+    }
+  });
+  it.each([false, true])("opens a tooltip for a child input's initial autoFocus (strict=%s)", strict => {
+    const content = <CominsTable columns={[{ field: "name", label: "Name", cell: {
+      format: () => <input autoFocus defaultValue="Alpha" />,
+      tooltip: { render: () => "Initial focus tooltip" },
+    } }]} data={rows} getRowId={row => row.id} />;
+    const view = mount(strict ? <StrictMode>{content}</StrictMode> : content);
+    expect(document.activeElement).toBe(view.querySelector('[data-testid="cell-a-name"] input'));
+    act(() => vi.advanceTimersByTime(50));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Initial focus tooltip");
+  });
+  it.each([false, true])("clears a previous hover on Activity resume (strict=%s)", strict => {
+    const content = table({ render: () => "Activity tooltip" });
+    const activity = (mode: "visible" | "hidden") => {
+      const tree = <Activity mode={mode}>{content}</Activity>;
+      return strict ? <StrictMode>{tree}</StrictMode> : tree;
+    };
+    const view = mount(activity("visible"));
+    const cell = view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!;
+    act(() => cell.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Activity tooltip");
+    expect(cell.hasAttribute("aria-describedby")).toBe(true);
+
+    act(() => root!.render(activity("hidden")));
+    act(() => root!.render(activity("visible")));
+    expect(view.querySelector('[data-testid="cell-a-name"]')).toBe(cell);
+    expect(cell.contains(document.activeElement)).toBe(false);
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(cell.hasAttribute("aria-describedby")).toBe(false);
+    act(() => cell.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Activity tooltip");
+  });
+  it("restores tooltip ownership after StrictMode effect replay", () => {
+    const view = mount(<StrictMode>{table({ render: () => "Strict tooltip" })}</StrictMode>);
+    const cell = view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!;
+    focus(cell);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Strict tooltip");
+    expect(cell.getAttribute("aria-describedby")).toContain("comins-cell-tooltip-");
+    act(() => root!.unmount()); root = undefined;
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(cell.hasAttribute("aria-describedby")).toBe(false);
+  });
   it("keeps simultaneous table tooltip IDs and cleanup independent", () => {
     const view = mount(<div>{table({ render: () => "First" })}{table({ render: () => "Second" })}</div>);
     const cells = view.querySelectorAll<HTMLElement>('[data-testid="cell-a-name"]');
@@ -56,6 +121,172 @@ describe("custom cell tooltip", () => {
     act(() => root!.render(table(tooltip)));
     focus(view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!);
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Restored tooltip");
+  });
+  it.each([
+    ["focus", "row"], ["hover", "row"], ["focus", "column"], ["hover", "column"],
+  ] as const)("opens on first %s after Escape and replacement of the %s with the same ID", (input, replacement) => {
+    const idColumn: CominsTableColumn<Row> = { field: "id", label: "ID" };
+    const nameColumn: CominsTableColumn<Row> = { field: "name", label: "Name", cell: {
+      tooltip: { render: ({ value }) => String(value) },
+    } };
+    const content = (show = true) => <CominsTable
+      columns={!show && replacement === "column" ? [idColumn] : [idColumn, nameColumn]}
+      data={!show && replacement === "row" ? [] : rows}
+      getRowId={row => row.id}
+    />;
+    const enter = (cell: HTMLElement) => {
+      if (input === "focus") focus(cell);
+      else act(() => cell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    };
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+    const view = mount(content());
+    const cell = () => view.querySelector<HTMLElement>('[data-testid="cell-a-name"]');
+    const original = cell()!;
+    enter(original);
+    expect(tooltip()?.textContent).toBe("Alpha");
+    act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(tooltip()).toBeNull();
+
+    act(() => root!.render(content(false)));
+    expect(original.isConnected).toBe(false);
+    act(() => root!.render(content()));
+    const restored = cell()!;
+    expect(restored).not.toBe(original);
+    expect(restored.dataset.cominsTooltipKey).toBe(original.dataset.cominsTooltipKey);
+    enter(restored);
+    expect(tooltip()?.textContent).toBe("Alpha");
+    expect(restored.getAttribute("aria-describedby")).toBe(tooltip()?.id);
+  });
+  it("keeps Escape dismissal scoped to the logical cell in a reused virtual slot", () => {
+    const columns: CominsTableColumn<Row>[] = [{ field: "name", label: "Name", cell: {
+      tooltip: { render: ({ value }) => String(value) },
+    } }];
+    const content = (row: Row) => <CominsTable columns={columns} data={[row]} getRowId={item => item.id} virtualized />;
+    const view = mount(content(rows[0]!));
+    const slot = view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!;
+    const hover = () => act(() => slot.dispatchEvent(
+      new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
+    ));
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+
+    hover();
+    expect(tooltip()?.textContent).toBe("Alpha");
+    act(() => slot.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    hover();
+    expect(tooltip()).toBeNull();
+
+    act(() => root!.render(content({ id: "b", name: "Beta" })));
+    expect(view.querySelector('[data-testid="cell-b-name"]')).toBe(slot);
+    hover();
+    expect(tooltip()?.textContent).toBe("Beta");
+  });
+  it.each([true, false])("clears Escape dismissal when a logical cell leaves its replacement slot (WeakRef=%s)", hasWeakRef => {
+    if (!hasWeakRef) vi.stubGlobal("WeakRef", undefined);
+    const columns: CominsTableColumn<Row>[] = [{ field: "name", label: "Name", cell: {
+      tooltip: { render: ({ value }) => String(value) },
+    } }];
+    const alpha = rows[0]!;
+    const beta = { id: "b", name: "Beta" };
+    const content = (data: Row[]) => <CominsTable columns={columns} data={data} getRowId={row => row.id} virtualized />;
+    const view = mount(content([alpha, beta]));
+    const cell = (row: Row) => view.querySelector<HTMLElement>(`[data-testid="cell-${row.id}-name"]`)!;
+    const firstSlot = cell(alpha);
+    const secondSlot = cell(beta);
+    const pointer = (target: HTMLElement, type: "pointerover" | "pointerout") => act(() => {
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+      vi.advanceTimersByTime(120);
+    });
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+
+    pointer(firstSlot, "pointerover");
+    expect(tooltip()?.textContent).toBe("Alpha");
+    act(() => firstSlot.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(tooltip()).toBeNull();
+
+    act(() => root!.render(content([beta, alpha])));
+    expect(cell(beta)).toBe(firstSlot);
+    expect(cell(alpha)).toBe(secondSlot);
+    pointer(firstSlot, "pointerout");
+    act(() => root!.render(content([alpha, beta])));
+    pointer(firstSlot, "pointerover");
+    expect(tooltip()).toBeNull();
+
+    act(() => root!.render(content([beta, alpha])));
+    pointer(firstSlot, "pointerout");
+    pointer(secondSlot, "pointerover");
+    expect(tooltip()?.textContent).toBe("Alpha");
+    pointer(secondSlot, "pointerout");
+    expect(tooltip()).toBeNull();
+
+    act(() => root!.render(content([alpha, beta])));
+    expect(cell(alpha)).toBe(firstSlot);
+    pointer(firstSlot, "pointerover");
+    expect(tooltip()?.textContent).toBe("Alpha");
+  });
+  it("clears tooltip dismissal on blur while the tooltip configuration is absent", () => {
+    const tooltip = { render: () => "Restored tooltip" };
+    const view = mount(table(tooltip));
+    const cell = view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!;
+    focus(cell);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Restored tooltip");
+
+    act(() => cell.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    act(() => root!.render(table(undefined)));
+    expect(view.querySelector('[data-testid="cell-a-name"]')).toBe(cell);
+    expect(cell.hasAttribute("data-comins-tooltip-key")).toBe(false);
+    act(() => cell.blur());
+    act(() => root!.render(table(tooltip)));
+    focus(cell);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Restored tooltip");
+  });
+  it.each(["pointer", "focus"] as const)("closes the previous tooltip when %s returns to an Escape-dismissed cell", movement => {
+    const view = mount(<CominsTable columns={[{ field: "name", label: "Name", cell: {
+      tooltip: { render: ({ value }) => String(value) },
+    } }]} data={[...rows, { id: "b", name: "Beta" }]} getRowId={row => row.id} />);
+    const alpha = view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!;
+    const beta = view.querySelector<HTMLElement>('[data-testid="cell-b-name"]')!;
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+    const movePointer = (from: HTMLElement | null, to: HTMLElement | null) => act(() => {
+      from?.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: to, pointerType: "mouse" }));
+      to?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: from, pointerType: "mouse" }));
+    });
+
+    if (movement === "pointer") focus(alpha);
+    else movePointer(null, alpha);
+    expect(tooltip()?.textContent).toBe("Alpha");
+    act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(tooltip()).toBeNull();
+
+    if (movement === "pointer") movePointer(null, beta);
+    else focus(beta);
+    expect(tooltip()?.textContent).toBe("Beta");
+    expect(beta.getAttribute("aria-describedby")).toBe(tooltip()?.id);
+
+    if (movement === "pointer") movePointer(beta, alpha);
+    else act(() => alpha.focus());
+    act(() => vi.advanceTimersByTime(80));
+    expect(tooltip()).toBeNull();
+    expect(beta.hasAttribute("aria-describedby")).toBe(false);
+
+    if (movement === "pointer") act(() => alpha.blur());
+    else movePointer(alpha, null);
+    if (movement === "pointer") focus(alpha);
+    else movePointer(null, alpha);
+    expect(tooltip()?.textContent).toBe("Alpha");
+  });
+  it("keeps the tooltip open when the pointer re-enters its cell within the leave grace period", () => {
+    const view = mount(table({ render: () => "Details" }));
+    const cell = view.querySelector<HTMLElement>('[data-testid="cell-a-name"]')!;
+    act(() => cell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    const tooltip = document.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toBe("Details");
+    act(() => cell.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse" })));
+    act(() => vi.advanceTimersByTime(40));
+    act(() => cell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    act(() => vi.advanceTimersByTime(80));
+    expect(document.querySelector('[role="tooltip"]')).toBe(tooltip);
+    expect(cell.getAttribute("aria-describedby")).toBe(tooltip?.id);
   });
   it("repositions when informational component content changes its own size", () => {
     let height = 20;

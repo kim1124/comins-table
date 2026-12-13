@@ -106,7 +106,7 @@ const groupedCsv = exportCominsRowsToCsv(createCominsGroupedExportOptions({
 
 두 함수는 동일한 CSV·JSON 헬퍼가 소비하는 `CominsExportRowsOptions<TData>`를 반환합니다. 업무 행 객체 참조는 유지하고 준비 시점의 메타데이터를 연결합니다. 반환된 옵션의 rows를 따로 교체·재정렬하지 말고 함께 사용하며, 데이터나 구조가 바뀌면 옵션을 다시 생성합니다. 정렬·필터·페이지·선택 범위는 앱이 결정하여 내보낼 원본 rows/tree/groups를 명시적으로 전달합니다. Import는 mapper로 일반 행 데이터를 반환하며 Tree·Group을 자동 복원하지 않습니다. React·DOM은 필요하지 않습니다.
 
-## XLSX (0.2.2 candidate)
+## XLSX (0.2.2)
 
 `comins-table/xlsx`는 `inspectCominsXlsx`, `importCominsRowsFromXlsx`, `exportCominsRowsToXlsx`를 제공합니다. 엔진은 기본 설치에 포함되지만 이 진입점에서만 로딩합니다. 0.2.2부터 지원하는 API이며 0.2.1 API에는 포함되지 않습니다. 일반 값과 수식 캐시의 문자열·숫자·boolean·null 타입을 유지하며 날짜는 파일 서식을 사용하고 기본 날짜 서식 14는 `yyyy-mm-dd`로 고정합니다. 수식 재계산과 Tree/Group 계층 복원은 지원하지 않습니다.
 

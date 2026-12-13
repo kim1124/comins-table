@@ -42,6 +42,7 @@ Selection, column layout, and sort are internal view state. `onChangeSelection`,
 
 Where restoration is supported, use the supported Ref API: `setSelectedRow` and `setSelectedRows` restore Row selection by visible index, `setColumnLayout` restores layout, and `setSortState` and `clearSort` restore or clear sorting. `setSortModel` restores the complete ordered model; `getColumnLayout`, `getSortState`, and `getSortModel` read the current layout and sort state.
 
+With React 18, a mounted Table can keep references to some earlier Rows and callbacks after `data` is replaced, because React 18 retains previous props on DOM nodes that stay in place. They are released on unmount.
 
 See [Core State and Ref API](03-core-state.md) and [controlled Row Expand](19-row-expand.md) for related contracts.
 

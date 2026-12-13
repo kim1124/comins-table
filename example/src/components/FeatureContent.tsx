@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
 
-import { findFeature } from "../features/featureRegistry";
+import { findFeatureSource } from "../features/featureRegistry";
 import type { FeatureId } from "../features/types";
 import { defineLocalizedText, usePlaygroundLocale } from "../i18n/playground-locale";
+
+const messages = {
+  label: defineLocalizedText("Data Table 예제", "Data table example"),
+} as const;
 
 let mountCounter = 0;
 
 export function FeatureContent({ featureId }: { featureId: FeatureId }) {
-  const { locale, text } = usePlaygroundLocale();
-  const feature = findFeature(featureId, locale);
+  const { text } = usePlaygroundLocale();
+  const feature = findFeatureSource(featureId);
   const [mountId] = useState(() => {
     mountCounter += 1;
     return `${feature.id}-${mountCounter}`;
@@ -35,10 +39,10 @@ export function FeatureContent({ featureId }: { featureId: FeatureId }) {
 
   return (
     <section
-      aria-label={text(defineLocalizedText("Data Table 예제", "Data table example"))}
+      aria-label={text(messages.label)}
       className="example-content"
       data-feature={feature.id}
-      data-feature-label={feature.label}
+      data-feature-label={text(feature.label)}
       data-testid="feature-content"
     >
       <span className="sr-only" data-testid="mount-id">

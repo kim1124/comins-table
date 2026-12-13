@@ -46,6 +46,19 @@ describe("comins-table tree core", () => {
     expect(getCominsTreeLeafItems(collapsed).map((item) => item.id)).toEqual(["child-b", "child-a", "sibling"]);
   });
 
+  it("assigns IDs in pre-order including descendants of collapsed nodes", () => {
+    const visited: string[] = [];
+    const collapsed = toggleCominsTreeNode(tree, "root", getRowId);
+    const entries = flattenCominsTree(collapsed, (item, index) => {
+      const rowId = `${item.id}:${index}`;
+      visited.push(rowId);
+      return rowId;
+    });
+
+    expect(visited).toEqual(["root:0", "child-b:1", "child-a:2", "sibling:3"]);
+    expect(entries.map(({ rowId, path }) => [rowId, path])).toEqual([["root:0", [0]], ["sibling:3", [1]]]);
+  });
+
   it("updates only the ancestry path for expansion and item changes", () => {
     const expanded = toggleCominsTreeNode(tree, "root", getRowId);
     const updated = updateCominsTreeItem(expanded, "child-a", getRowId, (item) => ({ ...item, age: 19 }));

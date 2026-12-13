@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, createRef } from "react";
+import { act, createRef, startTransition, Suspense } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { CominsTable, createCominsViewportData, reduceCominsViewportData, type CominsTableRef } from "../src";
@@ -11,6 +12,15 @@ function paste(selector: string, text: string) {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { types: ["text/plain"], getData: () => text } });
   act(() => node.querySelector(selector)!.dispatchEvent(event)); return event;
+}
+function copy(target: EventTarget) {
+  const event = new Event("copy", { bubbles: true, cancelable: true });
+  const text: string[] = [];
+  Object.defineProperty(event, "clipboardData", {
+    value: { setData: (_format: string, value: string) => text.push(value) },
+  });
+  act(() => target.dispatchEvent(event));
+  return { prevented: event.defaultPrevented, text };
 }
 const rows = [{ id: 0, value: "c" }, { id: 1, value: "a" }, { id: 2, value: "b" }];
 const columns = [{ field: "value", label: "value", sort: true }];
@@ -60,6 +70,67 @@ it("leaves native editors and default clipboard behavior untouched", () => {
   expect(paste(cell(0), "new").defaultPrevented).toBe(false); expect(changed).not.toHaveBeenCalled();
   act(() => root.render(<CominsTable clipboardPaste data={rows} columns={[{ field: "value", label: "value", cell: { renderer: () => <input /> } }]} getRowId={id} onChangeData={changed} />));
   expect(paste("input", "new").defaultPrevented).toBe(false); expect(changed).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("keeps native copy with the nested table when its clipboard is %s", (innerClipboard) => {
+  const inner = <CominsTable clipboard={innerClipboard} data={[{ id: 3, value: "inner row" }]}
+    columns={columns} getRowId={id} />;
+  mount(<CominsTable clipboard data={[{ id: 0, value: "outer row" }]} getRowId={id}
+    columns={[columns[0]!, { id: "nested", field: "value", label: "Nested", cell: { renderer: () => inner } }]} />);
+  const outer = node.querySelector<HTMLElement>(cell(0))!;
+  const nested = node.querySelector<HTMLElement>(cell(3))!;
+  expect(outer).not.toBeNull();
+  expect(nested).not.toBeNull();
+  act(() => outer.click());
+  // Each table can have a selected row while focus is on the inner cell.
+  act(() => nested.click());
+  nested.focus();
+  expect(copy(nested)).toEqual(innerClipboard
+    ? { prevented: true, text: ["inner row"] }
+    : { prevented: false, text: [] });
+  expect(copy(outer)).toEqual({ prevented: true, text: ["outer row\touter row"] });
+});
+
+it("preserves native document and editor copy with an active table selection", () => {
+  mount(<CominsTable clipboard data={rows} getRowId={id} columns={[columns[0]!, {
+    id: "editor", field: "value", label: "Editor", cell: { renderer: () => <input defaultValue="editor text" /> },
+  }]} />);
+  const selected = node.querySelector<HTMLElement>(cell(0))!;
+  act(() => selected.click());
+  expect(copy(node.querySelector("input")!)).toEqual({ prevented: false, text: [] });
+  expect(copy(document)).toEqual({ prevented: false, text: [] });
+  selected.addEventListener("copy", event => event.preventDefault(), { once: true });
+  expect(copy(selected)).toEqual({ prevented: true, text: [] });
+});
+
+it("leaves copy from a portal outside the table to the browser", () => {
+  const portal = document.body.appendChild(document.createElement("div"));
+  try {
+    mount(<CominsTable clipboard data={rows} getRowId={id} columns={[columns[0]!, {
+      id: "portal", field: "value", label: "Portal", cell: { renderer: ({ row }) => row.id === 0
+        ? createPortal(<span>outside table</span>, portal) : null },
+    }]} />);
+    act(() => node.querySelector<HTMLElement>(cell(0))!.click());
+    expect(copy(portal.querySelector("span")!)).toEqual({ prevented: false, text: [] });
+  } finally {
+    portal.remove();
+  }
+});
+
+it("copies the table selection in an iframe while leaving its editor copy native", () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const body = frame.contentDocument!.body;
+  try {
+    mount(createPortal(<CominsTable clipboard data={rows} getRowId={id} columns={[columns[0]!, {
+      id: "editor", field: "value", label: "Editor", cell: { renderer: () => <input defaultValue="editor text" /> },
+    }]} />, body));
+    const selected = body.querySelector<HTMLElement>(cell(0))!;
+    act(() => selected.click());
+    expect(copy(selected)).toEqual({ prevented: true, text: ["c\tc"] });
+    expect(copy(body.querySelector("input")!)).toEqual({ prevented: false, text: [] });
+  } finally {
+    frame.remove();
+  }
 });
 
 it("uses sorted visible order and disabled Row guards in one callback", () => {
@@ -147,4 +218,113 @@ it("Fill validation receives absolute Viewport indexes and preserves typed patch
   await act(async () => { expect(ref.current!.fillSelection("down")).toBe(true); });
   expect(checked).toEqual([[11, 11, 11, "destination", "source"]]);
   expect(changed.mock.calls[0]![0].changes).toEqual([{ index: 11, row: { id: 11, value: "source" } }]);
+});
+
+async function withClipboard(writeText: ((text: string) => Promise<void>) | undefined, run: () => Promise<void>) {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: writeText ? { writeText } : undefined });
+  try { await run(); }
+  finally { if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor); else Reflect.deleteProperty(navigator, "clipboard"); }
+}
+
+it("keeps copySelection pending and returns the originally prepared text after unmount", async () => {
+  let finish!: () => void;
+  const write = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  await withClipboard(write, async () => {
+    const ref = createRef<CominsTableRef<typeof rows[number]>>();
+    mount(<CominsTable ref={ref} data={rows} columns={columns} getRowId={id} />);
+    expect(await ref.current!.copySelection()).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+    act(() => ref.current!.setSelectedRow(0));
+    const result = ref.current!.copySelection("rows");
+    let settled = false;
+    void result.then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith("c");
+    act(() => ref.current!.setSelectedRow(1));
+    act(() => root.render(null));
+    finish();
+    await expect(result).resolves.toBe("c");
+  });
+});
+
+it.each(["missing", "throw", "reject"])("preserves copySelection Promise rejection for %s clipboard writes", async mode => {
+  const failure = new Error("Clipboard denied");
+  const write = mode === "missing" ? undefined : () => { if (mode === "throw") throw failure; return Promise.reject(failure); };
+  await withClipboard(write, async () => {
+    const ref = createRef<CominsTableRef<typeof rows[number]>>();
+    mount(<CominsTable ref={ref} data={rows} columns={columns} getRowId={id} />);
+    act(() => ref.current!.setSelectedRow(0));
+    let result!: Promise<string | null>;
+    expect(() => { result = ref.current!.copySelection("rows"); }).not.toThrow();
+    await expect(result).rejects.toThrow(mode === "missing" ? "Clipboard writing is unavailable." : failure.message);
+  });
+});
+
+it("rejects copy preparation errors through the Promise without writing", async () => {
+  const failure = new Error("Copy guard failed"), write = vi.fn(async () => {});
+  await withClipboard(write, async () => {
+    const ref = createRef<CominsTableRef<typeof rows[number]>>();
+    mount(<CominsTable ref={ref} data={rows} columns={[{ ...columns[0]!, cell: { props: { copyable: () => { throw failure; } } } }]} getRowId={id} />);
+    act(() => ref.current!.setSelectedRow(0));
+    let result!: Promise<string | null>;
+    expect(() => { result = ref.current!.copySelection("rows"); }).not.toThrow();
+    await expect(result).rejects.toBe(failure);
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
+it("copies and pastes internal clipboard ranges in sorted display order", () => {
+  const data = [
+    { id: 0, order: 1, value: "A" }, { id: 1, order: 4, value: "B" },
+    { id: 2, order: 2, value: "C" }, { id: 3, order: 3, value: "D" },
+    { id: 4, order: 5, value: "E" },
+  ];
+  const ref = createRef<CominsTableRef<(typeof data)[number]>>();
+  const changed = vi.fn<(value: typeof data) => void>();
+  mount(<CominsTable ref={ref} data={data} getRowId={id}
+    columns={[{ field: "order", sort: true }, { field: "value" }]} onChangeData={changed} />);
+  act(() => ref.current!.setSortModel([{ columnId: "order", direction: "asc" }]));
+  const click = (index: number, shiftKey = false) => act(() =>
+    node.querySelector(cell(index))!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey })));
+  const press = (index: number, key: string) => act(() =>
+    node.querySelector(cell(index))!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ctrlKey: true })));
+  click(0);
+  click(2, true);
+  press(0, "c");
+  click(3);
+  press(3, "v");
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls[0]![0].map(row => row.value)).toEqual(["A", "C", "C", "A", "E"]);
+});
+
+it("keeps the committed public fill operation during a suspended Table transition", async () => {
+  const columns: CominsTableColumn<{ id: string; value: string }>[] = [{ field: "value", label: "Value" }];
+  const rows = [{ id: "a", value: "A" }, { id: "b", value: "B" }];
+  const ref = createRef<CominsTableRef<(typeof rows)[number]>>();
+  const change = vi.fn();
+  const suspended = new Promise<void>(() => {});
+  let reachedBlocker = false;
+  function Blocker({ waiting }: { waiting: boolean }) {
+    if (waiting) { reachedBlocker = true; throw suspended; }
+    return null;
+  }
+  function view(waiting: boolean) {
+    return <Suspense fallback={<span>pending</span>}>
+      <CominsTable columns={columns} data={rows} getRowId={row => row.id} ref={ref} cellSelection fillHandle={!waiting} onChangeData={change} />
+      <Blocker waiting={waiting} />
+    </Suspense>;
+  }
+  mount(view(false));
+  const mounted = node;
+  act(() => mounted.querySelector<HTMLElement>("[data-testid='cell-a-value']")!.click());
+  act(() => mounted.querySelector<HTMLElement>("[data-testid='cell-b-value']")!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
+  expect(ref.current?.getSelection().range?.focus.rowId).toBe("b");
+  expect(mounted.querySelector("[data-testid='fill-handle']")).not.toBeNull();
+  await act(async () => { startTransition(() => root.render(view(true))); });
+  expect(reachedBlocker).toBe(true);
+  expect(mounted.querySelector("[data-testid='fill-handle']")).not.toBeNull();
+  act(() => expect(ref.current?.fillSelection("down")).toBe(true));
+  expect(change).toHaveBeenCalledOnce();
 });
