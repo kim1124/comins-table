@@ -28,3 +28,5 @@ service-account*.json
 /.local/
 /.gitleaks-output/
 /gitleaks
+.claude/state/
+.claude/settings.local.json
