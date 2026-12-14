@@ -51,11 +51,12 @@ function constantFailure(result) {
   assert.equal(result.stderr, failure);
 }
 
-test('references the canonical Contract v1.14 without copying common policy', () => {
+test('references the canonical Contract without copying common policy', () => {
   const agents = read('AGENTS.md');
   const security = read('SECURITY.md');
 
-  assert.match(agents, /managed-start contract=v1\.14/);
+  assert.match(agents, /managed-start -->/);
+  assert.doesNotMatch(agents, /Comins Contract v\d/);
   assert.match(agents, /comins-governance\/blob\/main\/COMINS_CONTRACT\.md/);
   assert.match(agents, /Governance is the only\s+common-policy owner/i);
   assert.match(agents, /module owns their CI implementation/i);
