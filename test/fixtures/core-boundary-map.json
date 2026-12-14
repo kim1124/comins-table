@@ -14,11 +14,40 @@
         "src/model.ts",
         "src/table-state.ts",
         "src/row-value.ts",
-        "src/index.tsx"
+        "src/index.tsx",
+        "src/vue.ts",
+        "src/vue/types.ts",
+        "src/vue/field-path.ts",
+        "src/vue/feature-types.ts",
+        "src/vue/cell-props.ts",
+        "src/vue/features.ts",
+        "src/vue/structured.ts",
+        "src/vue/loading.ts",
+        "src/vue/viewport.ts",
+        "src/vue/transfer.ts",
+        "src/vue/TransferFeedback.vue",
+        "src/vue/transfer-types.ts",
+        "src/vue/transfer-coordinator.ts",
+        "src/vue/FilterControl.vue",
+        "src/vue/FillHandle.vue",
+        "src/vue/fill-gesture.ts",
+        "src/vue/row-drag.ts",
+        "src/vue/tree-drag.ts",
+        "src/vue/component-types.ts",
+        "src/vue/component-validation.ts",
+        "src/vue/built-in-components.ts",
+        "src/vue/BuiltInControl.vue",
+        "src/vue/radio-identity.ts",
+        "src/vue/HeaderMenu.vue",
+        "src/vue/VirtualList.vue",
+        "src/vue/CominsTable.vue",
+        "src/vue/model.ts",
+        "src/vue/state.ts"
       ],
       "targetLayers": [
         "core",
-        "react"
+        "react",
+        "vue"
       ],
       "invariants": [
         "동일 data에서 옵션만 변경되면 로컬 편집 rows를 유지한다.",
@@ -27,7 +56,11 @@
       "existingTests": [
         "test/core-state-reconciliation.test.ts",
         "test/table-interaction.test.tsx",
-        "test/table-calculations.test.ts"
+        "test/table-calculations.test.ts",
+        "test/vue-model.test.ts",
+        "test/vue-state.test.ts",
+        "test/vue-radio-identity.test.ts",
+        "test/vue-radio-lifetime.test.ts"
       ],
       "plannedTests": [
         "test/core-state-reconciliation.test.ts"
@@ -49,11 +82,13 @@
         "src/core/state/changes.ts",
         "src/react/state.ts",
         "src/table-state.ts",
-        "src/core.ts"
+        "src/core.ts",
+        "src/vue/state.ts"
       ],
       "targetLayers": [
         "core",
-        "react"
+        "react",
+        "vue"
       ],
       "invariants": [
         "복합 변경 통지는 data → selection → columnLayout → sort → sortModel 순서를 유지한다.",
@@ -61,7 +96,8 @@
       ],
       "existingTests": [
         "test/core-state-changes.test.ts",
-        "test/table-interaction.test.tsx"
+        "test/table-interaction.test.tsx",
+        "test/vue-state.test.ts"
       ],
       "plannedTests": [
         "test/core-state-changes.test.ts"
@@ -88,11 +124,13 @@
         "src/filtering.ts",
         "src/grouping.ts",
         "src/tree.ts",
-        "src/virtual-layout.ts"
+        "src/virtual-layout.ts",
+        "src/vue/rows.ts"
       ],
       "targetLayers": [
         "core",
-        "react"
+        "react",
+        "vue"
       ],
       "invariants": [
         "그룹 순서를 유지하면서 그룹 안에서 정렬하고 접힌 멤버는 표시 projection에서 제외한다.",
@@ -104,7 +142,8 @@
         "test/filtering.test.ts",
         "test/grouping.test.ts",
         "test/tree-core.test.ts",
-        "test/virtual-layout.test.ts"
+        "test/virtual-layout.test.ts",
+        "test/vue-table.test.ts"
       ],
       "plannedTests": [
         "test/core-row-projection.test.ts"
@@ -132,12 +171,19 @@
         "src/summary.ts",
         "src/grouping.ts",
         "src/core.ts",
-        "src/index.tsx"
+        "src/index.tsx",
+        "src/shared/icon-data.ts",
+        "src/vue/icons.ts",
+        "src/vue/render-content.ts",
+        "src/vue/TreeCellContent.vue",
+        "src/vue/column-move-visuals.ts"
       ],
       "targetLayers": [
         "core",
         "browser",
-        "react"
+        "react",
+        "shared",
+        "vue"
       ],
       "invariants": [
         "집계값·데이터 계약과 React label/renderer/style을 분리한다.",
@@ -147,7 +193,9 @@
         "test/core-render-contract.test.ts",
         "test/summary-core.test.ts",
         "test/grouping.test.ts",
-        "test/typecheck/component-renderer-api.tsx"
+        "test/typecheck/component-renderer-api.tsx",
+        "test/vue-render-contract.test.ts",
+        "test/vue-table.test.ts"
       ],
       "plannedTests": [
         "test/core-render-contract.test.ts"
@@ -291,6 +339,8 @@
     "B8": {
       "sources": [
         "src/core/selection/navigation.ts",
+        "src/core/selection/copy.ts",
+        "src/vue/clipboard-bridge.ts",
         "src/browser/pointer.ts",
         "src/selection.ts",
         "src/core/selection/state.ts",
@@ -300,12 +350,14 @@
         "src/tree-drag.tsx",
         "src/cell-fill.tsx",
         "src/index.tsx",
-        "src/core.ts"
+        "src/core.ts",
+        "src/vue/CominsTable.vue"
       ],
       "targetLayers": [
         "core",
         "browser",
-        "react"
+        "react",
+        "vue"
       ],
       "invariants": [
         "주소·범위·이동 목적지 계산을 이벤트·포인터 캡처·focus와 분리한다.",
@@ -318,7 +370,8 @@
         "test/table-interaction.test.tsx",
         "test/core-navigation.test.ts",
         "test/browser-pointer.test.ts",
-        "test/clipboard-edit-table.test.tsx"
+        "test/clipboard-edit-table.test.tsx",
+        "test/vue-table.test.ts"
       ],
       "plannedTests": [
         "test/core-navigation.test.ts"
@@ -349,12 +402,17 @@
         "src/virtual-layout.ts",
         "src/viewport-layout.ts",
         "src/row-detail.tsx",
-        "src/index.tsx"
+        "src/index.tsx",
+        "src/vue/virtualization.ts",
+        "src/vue/column-interactions.ts",
+        "src/vue/pinning.ts",
+        "src/vue/cell-selection.ts"
       ],
       "targetLayers": [
         "core",
         "browser",
-        "react"
+        "react",
+        "vue"
       ],
       "invariants": [
         "숫자 1과 문자열 1은 서로 다른 slot ID이며 앵커 제거 시 기존 fallback을 유지한다.",
@@ -366,7 +424,8 @@
         "test/core-layout-invalidation.test.ts",
         "test/browser-measurements.test.ts",
         "test/viewport-data.test.ts",
-        "test/table-calculations.test.ts"
+        "test/table-calculations.test.ts",
+        "test/vue-virtualization.test.ts"
       ],
       "plannedTests": [
         "test/core-layout-invalidation.test.ts"

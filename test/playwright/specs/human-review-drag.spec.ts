@@ -24,11 +24,34 @@ for (const tableId of ["data-table-viewport", "data-table-viewport-component-lar
     await viewport.scrollIntoViewIfNeeded();
     await viewport.hover(); await page.mouse.wheel(0, 1800);
     await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(1000);
-    const rows = await visibleRows(viewport), source = rows[0]!, target = rows[rows.length - 1]!;
+    const rows = await visibleRows(viewport);
+    const safeBounds = await viewport.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
+      return { top: top + 40, bottom: bottom - 40, center: (top + bottom) / 2, scrollTop: element.scrollTop };
+    });
+    // Identity/content checks use a stationary viewport; edge scrolling has separate coverage below.
+    const safeRows = rows.filter(row => row.y > safeBounds.top && row.y < safeBounds.bottom
+      && row.targetY > safeBounds.top && row.targetY < safeBounds.bottom);
+    expect(safeRows.length).toBeGreaterThan(1);
+    const source = safeRows[0]!;
+    const target = safeRows.slice(1).sort((left, right) => Math.abs(left.targetY - safeBounds.center) - Math.abs(right.targetY - safeBounds.center))[0]!;
+    expect(source.id).not.toBe(target.id);
+    expect(source.y).toBeGreaterThan(safeBounds.top);
+    expect(source.y).toBeLessThan(safeBounds.bottom);
+    expect(target.targetY).toBeGreaterThan(safeBounds.top);
+    expect(target.targetY).toBeLessThan(safeBounds.bottom);
+    const hits = await page.evaluate(({ source, target }) => ({
+      source: document.elementFromPoint(source.x, source.y)?.closest<HTMLElement>("[data-comins-row-data-index]")?.dataset.testid,
+      target: document.elementFromPoint(target.x + 90, target.targetY)?.closest<HTMLElement>("[data-comins-row-data-index]")?.dataset.testid,
+    }), { source, target });
+    expect(hits.source).toBe(source.id);
+    expect(hits.target).toBe(target.id);
     const name = viewport.getByTestId(source.id).locator('td').first();
     const value = await name.innerText();
     await startDrag(page, source, target.x + 90, target.targetY);
     await page.mouse.up();
+    expect(await viewport.evaluate(element => element.scrollTop)).toBe(safeBounds.scrollTop);
     await expect(viewport.getByTestId(source.id)).toHaveAttribute("data-comins-row-data-index", String(target.index));
     await expect(name).toHaveText(value);
     if (tableId.endsWith("component-large")) {

@@ -2,8 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act } from "react";
-import { ChevronRightIcon, CaretSortIcon } from "@radix-ui/react-icons";
+import { act, createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,10 +10,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CominsTableIcon,
   CominsTableIconButton,
+  NeutralIcon,
   type CominsTableIconName,
 } from "../src/table-icons";
+import { iconData } from "../src/shared/icon-data";
 
 const modulePath = resolve(process.cwd(), "src/table-icons.tsx");
+// Pinned directly from the original 1.3.2 distribution, never generated from
+// the Comins renderer. This remains usable after the React package is removed.
+const originalShapes = JSON.parse(readFileSync(
+  resolve(process.cwd(), "test/fixtures/icon-license/radix-1.3.2-shapes.json"),
+  "utf8",
+)) as Record<keyof typeof iconData, {
+  width: number;
+  height: number;
+  viewBox: string;
+  fill: string;
+  xmlns: string;
+  paths: { d: string; fill: string; fillRule: string; clipRule: string }[];
+}>;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -34,6 +48,34 @@ describe("private Comins Table icon primitives", () => {
 
     expect(source).toContain("export function CominsTableIcon");
     expect(source).toContain("export const CominsTableIconButton");
+    expect(source).not.toContain('from "@radix-ui/react-icons"');
+  });
+
+  it("preserves every original used SVG shape without a framework dependency", () => {
+    expect(iconData).toEqual(originalShapes);
+    expect(Object.keys(originalShapes)).toEqual([
+      "CaretSortIcon", "ChevronLeftIcon", "ChevronRightIcon", "DoubleArrowLeftIcon",
+      "DoubleArrowRightIcon", "DragHandleDots2Icon", "MagnifyingGlassIcon",
+    ]);
+
+    for (const name of Object.keys(originalShapes) as (keyof typeof iconData)[]) {
+      const svgDocument = new DOMParser().parseFromString(
+        renderToStaticMarkup(<NeutralIcon name={name} />), "image/svg+xml",
+      );
+      const svg = svgDocument.documentElement;
+      const original = originalShapes[name];
+      for (const attr of ["width", "height", "viewBox", "fill", "xmlns"] as const) {
+        expect(svg.getAttribute(attr)).toBe(String(original[attr]));
+      }
+      const paths = [...svg.querySelectorAll("path")];
+      expect(paths).toHaveLength(original.paths.length);
+      paths.forEach((path, index) => {
+        expect(path.getAttribute("d")).toBe(original.paths[index].d);
+        expect(path.getAttribute("fill")).toBe(original.paths[index].fill);
+        expect(path.getAttribute("fill-rule")).toBe(original.paths[index].fillRule);
+        expect(path.getAttribute("clip-rule")).toBe(original.paths[index].clipRule);
+      });
+    }
   });
 
   it("maps every Core semantic icon to a decorative 15px Radix SVG", () => {
@@ -64,9 +106,71 @@ describe("private Comins Table icon primitives", () => {
   });
 
   it("uses the disclosure Chevron family for sorted states", () => {
-    expect(renderToStaticMarkup(<CominsTableIcon name="sortAscending" />)).toContain(renderToStaticMarkup(<ChevronRightIcon />).match(/d="([^"]+)"/)![0]);
-    expect(renderToStaticMarkup(<CominsTableIcon name="sortDescending" />)).toContain(renderToStaticMarkup(<ChevronRightIcon />).match(/d="([^"]+)"/)![0]);
-    expect(renderToStaticMarkup(<CominsTableIcon name="sortUnsorted" />)).toContain(renderToStaticMarkup(<CaretSortIcon />).match(/d="([^"]+)"/)![0]);
+    expect(renderToStaticMarkup(<CominsTableIcon name="sortAscending" />)).toContain(`d="${originalShapes.ChevronRightIcon.paths[0].d}"`);
+    expect(renderToStaticMarkup(<CominsTableIcon name="sortDescending" />)).toContain(`d="${originalShapes.ChevronRightIcon.paths[0].d}"`);
+    expect(renderToStaticMarkup(<CominsTableIcon name="sortUnsorted" />)).toContain(`d="${originalShapes.CaretSortIcon.paths[0].d}"`);
+  });
+
+  it("preserves the geometry for every semantic icon and the Playground surfaces", () => {
+    const semanticShapes: Record<CominsTableIconName, keyof typeof iconData> = {
+      columnMove: "DragHandleDots2Icon",
+      disclosureCollapsed: "ChevronRightIcon",
+      disclosureExpanded: "ChevronRightIcon",
+      filter: "MagnifyingGlassIcon",
+      sortAscending: "ChevronRightIcon",
+      sortDescending: "ChevronRightIcon",
+      sortUnsorted: "CaretSortIcon",
+    };
+    for (const [name, shape] of Object.entries(semanticShapes)) {
+      expect(renderToStaticMarkup(<CominsTableIcon className="custom-icon" name={name as CominsTableIconName} />))
+        .toContain(`d="${originalShapes[shape].paths[0].d}"`);
+    }
+
+    const docs = readFileSync(resolve(process.cwd(), "example/src/components/docs/DocsTopNav.tsx"), "utf8");
+    const pagination = readFileSync(resolve(process.cwd(), "example/src/features/PaginationFeature.tsx"), "utf8");
+    expect(docs).toContain('name="MagnifyingGlassIcon"');
+    for (const name of ["ChevronLeftIcon", "ChevronRightIcon", "DoubleArrowLeftIcon", "DoubleArrowRightIcon"]) {
+      expect(pagination).toContain(`name="${name}"`);
+    }
+    expect(docs + pagination).not.toContain("@radix-ui/react-icons");
+  });
+
+  it("forwards SVG refs, color, attributes and native events", () => {
+    const ref = createRef<SVGSVGElement>();
+    const onClick = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root?.render(
+      <NeutralIcon aria-label="Custom search" className="custom-svg" color="red"
+        height={20} name="MagnifyingGlassIcon" onClick={onClick} ref={ref} width={20} />,
+    ));
+    const svg = container.querySelector("svg");
+    expect(ref.current).toBe(svg);
+    expect(svg?.getAttribute("width")).toBe("20");
+    expect(svg?.getAttribute("height")).toBe("20");
+    expect(svg?.getAttribute("aria-label")).toBe("Custom search");
+    expect(svg?.getAttribute("class")).toBe("custom-svg");
+    expect(svg?.querySelector("path")?.getAttribute("fill")).toBe("red");
+    act(() => svg?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards the enabled icon button ref and native click event", () => {
+    const ref = createRef<HTMLButtonElement>();
+    const onClick = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root?.render(
+      <CominsTableIconButton aria-label="Sort" icon="sortUnsorted" onClick={onClick} ref={ref} />,
+    ));
+    const button = container.querySelector("button");
+    expect(ref.current).toBe(button);
+    expect(button?.disabled).toBe(false);
+    act(() => button?.click());
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick.mock.calls[0][0].nativeEvent).toBeInstanceOf(MouseEvent);
   });
 
   it("keeps accessible state and native button behavior on the icon button", () => {

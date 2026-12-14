@@ -7,6 +7,19 @@ import { API } from "typescript/unstable/sync";
 const allowedFeatureStatuses = new Set(["experimental", "planned", "shipped", "unsupported"]);
 const allowedApiClassifications = ["documented", "reference", "deprecated"];
 const allowedTokenClassifications = ["public-stable", "public-experimental", "internal"];
+const allowedFrameworks = new Set(["react", "vue", "neutral"]);
+const vuePreviewCapabilities = [
+  "client-flat-nonvirtual", "replacement-data-flow", "sorting", "row-selection", "cell-range-selection", "native-clipboard-copy-paste", "context-menu-events", "standard-built-in-components", "header-menu-component", "cell-virtual-list-component", "controlled-pagination", "column-filtering", "summary-detail-rows", "tree-group-rows", "fill-handle", "row-group-transfer", "infinite-lazy-loading", "sparse-viewport",
+  "content-render-slots", "native-wrapper-events", "table-ref-nineteen-methods", "flat-column-layout-resize-move-hide", "column-pinning", "column-groups",
+  "flat-virtual-scrolling", "fixed-auto-row-height",
+];
+const entrypointFrameworks = {
+  "comins-table": "react",
+  "comins-table/clipboard": "react",
+  "comins-table/core": "neutral",
+  "comins-table/selection": "react",
+  "comins-table/vue": "vue",
+};
 const defaultManifestPath = "docs/feature-manifest.json";
 
 export function loadDocumentationManifest(root = process.cwd(), manifestPath = defaultManifestPath) {
@@ -15,6 +28,7 @@ export function loadDocumentationManifest(root = process.cwd(), manifestPath = d
 
 export function collectDocumentationContractEvidence(root, manifest) {
   const entrypoints = manifest?.publicApi?.entrypoints ?? {};
+  const packageManifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const routeSource = readFileSync(resolve(root, "example/src/docs/featureRouteManifest.ts"), "utf8");
   const playgroundRoutes = [...routeSource.matchAll(
     /\{\s*featureId:\s*"([^"]+)",\s*path:\s*"([^"]+)"\s*\}/gu,
@@ -30,6 +44,9 @@ export function collectDocumentationContractEvidence(root, manifest) {
     designDoc: readFileSync(resolve(root, "DESIGN.md"), "utf8"),
     docExamples: collectDocumentExamples(root, publicDocumentPaths),
     entrypointExports: collectTypeScriptExports(root, entrypoints),
+    packageApiEntrypoints: Object.entries(packageManifest.exports ?? {})
+      .filter(([subpath]) => subpath !== "./styles.css")
+      .map(([subpath]) => subpath === "." ? packageManifest.name : `${packageManifest.name}/${subpath.slice(2)}`),
     playgroundRoutes,
     publicDocumentPaths,
     publicDocs: publicDocumentPaths
@@ -43,6 +60,32 @@ export function validateDocumentationContract(root, manifest, evidence) {
 
   if (manifest?.schemaVersion !== 1) violations.push("schemaVersion must be 1");
   if (!Array.isArray(manifest?.features)) violations.push("features must be an array");
+  // The existing feature inventory describes the shipped React API. Merely
+  // adding a Vue package entry cannot claim completion of those features.
+  if (manifest?.frameworkSupport?.react?.status !== "shipped"
+    || manifest?.frameworkSupport?.react?.featureInventory !== "features") {
+    violations.push("React feature inventory must remain shipped and reference features");
+  }
+  const vueSupport = manifest?.frameworkSupport?.vue;
+  if (vueSupport?.status !== "experimental" || vueSupport?.stage !== "minimal-table-preview"
+    || !Array.isArray(vueSupport?.shippedFeatureIds) || vueSupport.shippedFeatureIds.length !== 0) {
+    violations.push("Vue minimal Table preview must remain experimental with no shipped features");
+  }
+  const previewCapabilities = arrayValue(vueSupport?.capabilities);
+  compareSets("Vue preview capabilities", vuePreviewCapabilities, previewCapabilities, violations);
+  if (new Set(previewCapabilities).size !== previewCapabilities.length) {
+    violations.push("Vue preview capabilities contains duplicate values");
+  }
+  if (vueSupport?.fullParity !== "deferred") {
+    violations.push("Vue full React feature parity must remain deferred");
+  }
+  for (const [language, expectedPath] of Object.entries({
+    en: "docs/user/28-vue-preview.md", ko: "docs/ko/28-vue-preview.md",
+  })) {
+    if (vueSupport?.guides?.[language] !== expectedPath || !existsSync(resolve(root, expectedPath))) {
+      violations.push(`Vue preview must have its ${language} guide: ${expectedPath}`);
+    }
+  }
 
   const features = Array.isArray(manifest?.features) ? manifest.features : [];
   const featureIds = new Set();
@@ -131,7 +174,14 @@ export function validateDocumentationContract(root, manifest, evidence) {
   }
 
   const entrypoints = manifest?.publicApi?.entrypoints ?? {};
+  compareSets("package API entrypoint inventory", Object.keys(entrypoints),
+    evidence?.packageApiEntrypoints ?? [], violations);
   for (const [specifier, definition] of Object.entries(entrypoints)) {
+    if (!allowedFrameworks.has(definition?.framework)) {
+      violations.push(`entrypoint ${specifier} has invalid or missing framework classification`);
+    } else if (entrypointFrameworks[specifier] && definition.framework !== entrypointFrameworks[specifier]) {
+      violations.push(`entrypoint ${specifier} must use framework ${entrypointFrameworks[specifier]}`);
+    }
     compareSets(
       `entrypoint ${specifier}`,
       arrayValue(definition?.exports),
@@ -240,7 +290,7 @@ export function checkDocumentationContract(root = process.cwd(), manifest = load
   };
 }
 
-function collectTypeScriptExports(root, entrypoints) {
+export function collectTypeScriptExports(root, entrypoints) {
   const api = new API({ cwd: root });
   let snapshot;
 

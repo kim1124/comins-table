@@ -1,3 +1,5 @@
+import { getPlaygroundFramework } from "../../docs/playgroundFramework";
+import { vueApiUsage } from "../../../vue/documentation";
 import type { FeatureId } from "../../features/types";
 import { findFeature } from "../../features/featureRegistry";
 import { defineLocalizedText, usePlaygroundLocale } from "../../i18n/playground-locale";
@@ -7,6 +9,7 @@ interface FeatureApiTableProps {
 }
 
 export function FeatureApiTable({ featureId }: FeatureApiTableProps) {
+  const vue = getPlaygroundFramework() === "vue";
   const { locale, text } = usePlaygroundLocale();
 
   if (!featureId) {
@@ -44,7 +47,7 @@ export function FeatureApiTable({ featureId }: FeatureApiTableProps) {
               <tr key={`${item.apiKind}-${item.name}`} data-api-kind={item.apiKind}>
                 <th scope="row"><code>{item.name}</code></th>
                 <td>{item.description}</td>
-                <td><code>{item.example}</code></td>
+                <td><code>{vue ? vueApiUsage(item, locale) : item.example}</code></td>
               </tr>
             ))}
           </tbody>

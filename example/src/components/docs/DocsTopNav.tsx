@@ -1,11 +1,13 @@
-import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
 import { useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
+import { NeutralIcon } from "../../../../src/table-icons";
 import { searchDataTableDocs, type DataTableSearchItem } from "../../docs/search";
+import { getPlaygroundFramework } from "../../docs/playgroundFramework";
 import type { DocsPage } from "../../docs/types";
 import { playgroundMessages } from "../../i18n/messages";
 import { defineLocalizedText, usePlaygroundLocale } from "../../i18n/playground-locale";
+import { FrameworkTabs } from "./FrameworkTabs";
 
 interface DocsTopNavProps {
   pages: DocsPage[];
@@ -14,6 +16,7 @@ interface DocsTopNavProps {
 export function DocsTopNav({ pages }: DocsTopNavProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const framework = getPlaygroundFramework();
   const { locale, setLocale, text } = usePlaygroundLocale();
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
@@ -37,6 +40,7 @@ export function DocsTopNav({ pages }: DocsTopNavProps) {
           <strong>{"comins-table"}</strong>
           <span>{text(defineLocalizedText("문서 Playground", "Docs Playground"))}</span>
         </div>
+        <FrameworkTabs framework={framework} label={text(defineLocalizedText("프레임워크", "Framework"))} location={location} />
       </div>
       <div className="docs-top-nav__tools">
         <div
@@ -54,11 +58,12 @@ export function DocsTopNav({ pages }: DocsTopNavProps) {
         </div>
         <div className="global-data-table-search" ref={searchRef}>
         <label className="example-search">
-          <MagnifyingGlassIcon
+          <NeutralIcon
             aria-hidden="true"
             className="example-search__icon"
             data-example-icon="docs-search"
             focusable="false"
+            name="MagnifyingGlassIcon"
           />
           <input
             aria-label={text(playgroundMessages.searchLabel)}

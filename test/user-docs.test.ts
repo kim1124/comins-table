@@ -191,6 +191,36 @@ describe("comins-table user documentation contract", () => {
     expect(checkDocumentationContract(process.cwd()).violations).toEqual([]);
   });
 
+  it("keeps bilingual Vue preview examples complete and distinct from a published or full-parity API", () => {
+    for (const [path, unreleased, deferred] of [
+      ["docs/user/28-vue-preview.md", "unreleased", "outside this preview"],
+      ["docs/ko/28-vue-preview.md", "미출시", "이번 preview 범위가 아닙니다"],
+    ]) {
+      const guide = readWorkspaceFile(path!);
+      expect(guide).toContain(unreleased);
+      expect(guide).toContain(deferred);
+      expect(guide).toContain("comins-table@0.2.1");
+      expect(guide).toContain("minimal-table-preview");
+      const examples = [...guide.matchAll(/^```vue\n([\s\S]*?)^```/gm)];
+      expect(examples).toHaveLength(1);
+      const source = examples[0]![1]!;
+      expect(source).toContain('<script setup lang="ts">');
+      expect(source).toContain("from 'comins-table/vue'");
+      expect(source).toContain("import 'comins-table/styles.css'");
+      expect(source).not.toMatch(/from ['"]\.{1,2}\//);
+      expect(source).toContain("CominsTableProps<Row>");
+      expect(source).toContain("CominsTableRef<Row>");
+      expect(source).toContain("const event: MouseEvent");
+      for (const slot of ["cell", "header", "loading", "empty"]) {
+        expect(source).toContain(`#${slot}=`);
+      }
+      for (const method of ["copySelection", "clearSort", "getSortModel", "getSortState", "setSortModel", "setSortState",
+        "getSelectedRows", "getSelectedCells", "getSelection", "setSelectedRow", "setSelectedRows", "getColumnLayout", "setColumnLayout"]) {
+        expect(source).toContain(`.${method}(`);
+      }
+    }
+  });
+
   it("documents pinned Column Layout persistence consistently", () => {
     for (const path of [
       "docs/user/03-core-state.md",

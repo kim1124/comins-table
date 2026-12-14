@@ -1,5 +1,7 @@
 import { expect, test, type ConsoleMessage, type Page } from "@playwright/test";
 
+import { armFixedDetailWheelReadiness, waitForFixedDetailWheelReadiness, type FixedDetailWheelResult } from "../helpers/fixed-detail-wheel-readiness";
+
 test.use({ headless: false });
 
 function collectBrowserDiagnostics(page: Page) {
@@ -75,41 +77,24 @@ async function readRenderedRowSnapshot(page: Page): Promise<RenderedRowSnapshot>
 
 async function measureWheelRowUpdateLatency(page: Page, deltaY: number, samples = 6) {
   const durations: number[] = [];
+  const samplesEvidence: FixedDetailWheelResult[] = [];
   let timeoutCount = 0;
 
   for (let index = 0; index < samples; index += 1) {
-    const before = await readRenderedRowSnapshot(page);
+    // Arm before input so the completion event cannot be missed or reduced to native scrolling.
+    await armFixedDetailWheelReadiness(page, deltaY);
     const startedAt = performance.now();
-
     await page.mouse.wheel(0, deltaY);
-
-    const changed = await page
-      .waitForFunction(
-        ({ previousFirstDataIndex, previousScrollTop }) => {
-          const element = document.querySelector<HTMLElement>('[data-testid="data-table-viewport"]');
-
-          if (!element) {
-            return false;
-          }
-
-          const first = element.querySelector<HTMLTableRowElement>(
-            ".comins-table__body-table tbody tr[data-comins-row-data-index]",
-          );
-          const firstDataIndex = Number(first?.getAttribute("data-comins-row-data-index") ?? "-1");
-
-          return firstDataIndex !== previousFirstDataIndex || Math.abs(element.scrollTop - previousScrollTop) > 1;
-        },
-        { previousFirstDataIndex: before.firstDataIndex, previousScrollTop: before.scrollTop },
-        { timeout: 1200 },
-      )
-      .then(() => true)
-      .catch(() => false);
+    const readiness = await waitForFixedDetailWheelReadiness(page);
+    const duration = performance.now() - startedAt;
+    const changed = readiness.ready;
+    samplesEvidence.push(readiness);
 
     if (!changed) {
       timeoutCount += 1;
     }
 
-    durations.push(performance.now() - startedAt);
+    durations.push(duration);
     await page.waitForTimeout(20);
   }
 
@@ -121,6 +106,7 @@ async function measureWheelRowUpdateLatency(page: Page, deltaY: number, samples 
     max: Math.max(...durations),
     p95: sorted[p95Index] ?? 0,
     timeoutCount,
+    samples: samplesEvidence,
   };
 }
 

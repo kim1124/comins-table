@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
-const outputOrder = ['policy', 'docs', 'fast', 'browser', 'gif'];
+const outputOrder = ['policy', 'docs', 'fast', 'browser', 'gif', 'framework'];
 const readmeGifs = new Set([
   'docs/assets/comins-table-clipboard-fill.gif',
   'docs/assets/comins-table-column-filtering.gif',
@@ -31,7 +31,26 @@ export function classifyVerificationScope(inputPaths, context = {}) {
     fast: paths.some((path) => !isFastExcludedPath(path)),
     browser: paths.some((path) => isBrowserPath(path, context)),
     gif: paths.some(isGifPath),
+    framework: paths.some(isFrameworkConsumerPath),
   };
+}
+
+export function requiredVerificationJobsPass(scope, results) {
+  if (results.changes !== 'success' || results.security !== 'success') return false;
+  const selected = { fast: scope.policy || scope.docs || scope.fast, browser: scope.browser, gif_metadata: scope.gif, framework_consumers: scope.framework };
+  return Object.entries(selected).every(([job, required]) => required
+    ? results[job] === 'success' : ['success', 'skipped'].includes(results[job]));
+}
+
+function isFrameworkConsumerPath(path) {
+  return path.startsWith('src/') || path === 'styles.css' || path === 'package.json' || path === 'package-lock.json'
+    || path === '.nvmrc' || path === 'vite.config.ts' || /^tsconfig(?:\.[\w-]+)?\.json$/u.test(path)
+    || path === '.github/workflows/verify.yml' || path === 'scripts/classify-verification-scope.mjs'
+    || path === 'test/verification-scope.test.ts' || path === 'docs/feature-manifest.json'
+    || /^docs\/(user|ko)\/(?:26-migration-0\.2\.0|28-vue-preview)\.md$/u.test(path)
+    || /^scripts\/(?:verify-(?:framework-consumers|vue-package|core-package|package-artifact)|consumer-smoke|stock-typescript|vue-typecheck|vue-compiler-fs|check-(?:core|vue)-boundary)\./u.test(path)
+    || /^test\/(?:vue-package-(?:consumer|boundary)|package-install-boundary|public-package-consumer)\./u.test(path)
+    || /^test\/fixtures\/(?:vue|react)-public-consumer\//u.test(path) || path.startsWith('test/typecheck/vue/');
 }
 
 export function isPackageJsonBrowserRelevantChange(before, after) {

@@ -19,6 +19,7 @@ jobs:
       fast: ${{ steps.scope.outputs.fast }}
       browser: ${{ steps.scope.outputs.browser }}
       gif: ${{ steps.scope.outputs.gif }}
+      framework: ${{ steps.scope.outputs.framework }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,30 +192,77 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  framework_consumers:
+    name: Normal-install framework consumers
+    needs: changes
+    if: ${{ needs.changes.outputs.framework == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Build and pack one trusted candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build
+          artifact_path=$(node scripts/verify-package-artifact.mjs)
+          printf 'FRAMEWORK_ARTIFACT=%s\n' "$artifact_path" >> "$GITHUB_ENV"
+      - name: Verify fixed Core, Vue and React consumers using that artifact
+        run: npm run verify:framework-consumers -- "$FRAMEWORK_ARTIFACT"
+      - name: Upload normal-install and production-browser evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: framework-consumers-${{ github.run_attempt }}
+          path: |
+            .local/vue3-evidence/t5-framework
+            .local/vue3-evidence/t5-install
+            .local/vue3-evidence/t5-vue
+            .local/vue3-evidence/t5-react
+            output/playwright/vue3-t5-*
+          if-no-files-found: error
+          retention-days: 14
+
   verify:
     if: ${{ always() }}
-    needs: [changes, security, fast, gif_metadata, browser]
+    needs: [changes, security, fast, gif_metadata, browser, framework_consumers]
     runs-on: ubuntu-latest
     steps:
       - name: Require selected verification jobs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      - name: Require selected verification job results
         env:
           CHANGE_SCOPE_RESULT: ${{ needs.changes.result }}
           SECURITY_RESULT: ${{ needs.security.result }}
           FAST_RESULT: ${{ needs.fast.result }}
           GIF_METADATA_RESULT: ${{ needs.gif_metadata.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
+          FRAMEWORK_RESULT: ${{ needs.framework_consumers.result }}
+          POLICY_SELECTED: ${{ needs.changes.outputs.policy }}
+          DOCS_SELECTED: ${{ needs.changes.outputs.docs }}
+          FAST_SELECTED: ${{ needs.changes.outputs.fast }}
+          GIF_SELECTED: ${{ needs.changes.outputs.gif }}
+          BROWSER_SELECTED: ${{ needs.changes.outputs.browser }}
+          FRAMEWORK_SELECTED: ${{ needs.changes.outputs.framework }}
         run: |
-          set -euo pipefail
-          if [[ "$CHANGE_SCOPE_RESULT" != 'success' || "$SECURITY_RESULT" != 'success' ]]; then
-            printf '%s\n' 'required-verification: failed' >&2
-            exit 1
-          fi
-          for result in \
-            "$FAST_RESULT" \
-            "$GIF_METADATA_RESULT" \
-            "$BROWSER_RESULT"; do
-            if [[ "$result" != 'success' && "$result" != 'skipped' ]]; then
-              printf '%s\n' 'required-verification: failed' >&2
-              exit 1
-            fi
-          done
+          node --input-type=module <<'JS'
+          import { requiredVerificationJobsPass } from './scripts/classify-verification-scope.mjs';
+          const e = process.env;
+          const scope = Object.fromEntries(['policy','docs','fast','gif','browser','framework'].map(key => [key,e[`${key.toUpperCase()}_SELECTED`] === 'true']));
+          const results = {changes:e.CHANGE_SCOPE_RESULT,security:e.SECURITY_RESULT,fast:e.FAST_RESULT,gif_metadata:e.GIF_METADATA_RESULT,browser:e.BROWSER_RESULT,framework_consumers:e.FRAMEWORK_RESULT};
+          if (!requiredVerificationJobsPass(scope, results)) { console.error('required-verification: failed'); process.exitCode = 1; }
+          JS

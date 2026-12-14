@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import * as checker from "../scripts/check-core-boundary.mjs";
+import { stockTypeScriptCompiler } from "../scripts/stock-typescript.mjs";
 
 it("compiles every internal Core root and its transitive closure without React or DOM", () => {
   expect(checker).toHaveProperty("checkInternalCoreTypes");
-  const result = checker.checkInternalCoreTypes({ root: process.cwd(), compilerPath: resolve("node_modules/.bin/tsc"), consumerPath: resolve("test/fixtures/core-internal-consumer/consumer.ts") });
+  const result = checker.checkInternalCoreTypes({ root: process.cwd(), compilerPath: stockTypeScriptCompiler, consumerPath: resolve("test/fixtures/core-internal-consumer/consumer.ts") });
   expect(result).toEqual({ ok: true, diagnostics: "" });
 });
 
@@ -21,7 +22,7 @@ it("typechecks the public Core facade with ES2022 only and no React", () => {
       types: [], lib: ["ES2022"], module: "ESNext", moduleResolution: "Bundler", target: "ES2022",
     }, files: ["consumer.ts"] }));
     let diagnostics = "";
-    try { execFileSync(resolve("node_modules/.bin/tsc"), ["-p", resolve(root, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" }); }
+    try { execFileSync(stockTypeScriptCompiler, ["-p", resolve(root, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" }); }
     catch (error) { const failure = error as { stdout?: string; stderr?: string }; diagnostics = `${failure.stdout ?? ""}${failure.stderr ?? ""}` || String(error); }
     expect(diagnostics).toBe("");
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -59,7 +60,7 @@ it("typechecks shared height, tree and viewport models without React installed",
     }));
     let diagnostics = "";
     try {
-      execFileSync(resolve("node_modules/.bin/tsc"), ["-p", resolve(root, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" });
+      execFileSync(stockTypeScriptCompiler, ["-p", resolve(root, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" });
     } catch (error) {
       const failure = error as { stdout?: string; stderr?: string };
       diagnostics = `${failure.stdout ?? ""}${failure.stderr ?? ""}` || String(error);

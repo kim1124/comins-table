@@ -1,12 +1,7 @@
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  DoubleArrowLeftIcon,
-  DoubleArrowRightIcon,
-} from "@radix-ui/react-icons";
 import { useMemo, useState } from "react";
 
 import { CominsTable } from "../../../src";
+import { NeutralIcon } from "../../../src/table-icons";
 import { FeatureSampleSection } from "../components/FeatureSampleSection";
 import { Pagination, PaginationButton, PaginationContent, PaginationItem } from "../components/ui/pagination";
 import { createBaseColumns } from "../fixtures/columns";
@@ -43,10 +38,11 @@ export function PaginationFeature() {
                   size="icon"
                   title={text(defineLocalizedText("첫 페이지", "First page"))}
                 >
-                  <DoubleArrowLeftIcon
+                  <NeutralIcon
                     aria-hidden="true"
                     className="ui-pagination__icon"
                     data-example-icon="pagination-first"
+                    name="DoubleArrowLeftIcon"
                     focusable="false"
                   />
                 </PaginationButton>
@@ -59,10 +55,11 @@ export function PaginationFeature() {
                   size="icon"
                   title={text(defineLocalizedText("이전 페이지", "Previous page"))}
                 >
-                  <ChevronLeftIcon
+                  <NeutralIcon
                     aria-hidden="true"
                     className="ui-pagination__icon"
                     data-example-icon="pagination-previous"
+                    name="ChevronLeftIcon"
                     focusable="false"
                   />
                 </PaginationButton>
@@ -80,10 +77,11 @@ export function PaginationFeature() {
                   size="icon"
                   title={text(defineLocalizedText("다음 페이지", "Next page"))}
                 >
-                  <ChevronRightIcon
+                  <NeutralIcon
                     aria-hidden="true"
                     className="ui-pagination__icon"
                     data-example-icon="pagination-next"
+                    name="ChevronRightIcon"
                     focusable="false"
                   />
                 </PaginationButton>
@@ -96,10 +94,11 @@ export function PaginationFeature() {
                   size="icon"
                   title={text(defineLocalizedText("마지막 페이지", "Last page"))}
                 >
-                  <DoubleArrowRightIcon
+                  <NeutralIcon
                     aria-hidden="true"
                     className="ui-pagination__icon"
                     data-example-icon="pagination-last"
+                    name="DoubleArrowRightIcon"
                     focusable="false"
                   />
                 </PaginationButton>

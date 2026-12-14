@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"], "strict": true,
+    "skipLibCheck": false, "noUncheckedIndexedAccess": true,
+    "types": [], "noEmit": true
+  },
+  "include": ["App.vue", "main.ts", "styles.d.ts", "TreeFixture.vue", "LoadingFixture.vue", "CellClassFixture.vue", "NestedFieldFixture.vue", "DetailFixture.vue", "NativePropsFixture.vue", "ComponentNativeFixture.vue", "FilterPopupFixture.vue", "TransferPayloadFixture.vue", "GroupGenericsFixture.vue"],
+  "vueCompilerOptions": { "strictTemplates": true, "dataAttributes": ["data-*"] }
+}

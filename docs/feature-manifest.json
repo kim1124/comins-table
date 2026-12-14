@@ -1,5 +1,49 @@
 {
   "schemaVersion": 1,
+  "frameworkSupport": {
+    "react": {
+      "status": "shipped",
+      "featureInventory": "features"
+    },
+    "vue": {
+      "status": "experimental",
+      "stage": "minimal-table-preview",
+      "shippedFeatureIds": [],
+      "capabilities": [
+        "client-flat-nonvirtual",
+        "replacement-data-flow",
+        "sorting",
+        "row-selection",
+        "cell-range-selection",
+        "native-clipboard-copy-paste",
+        "context-menu-events",
+        "standard-built-in-components",
+        "header-menu-component",
+        "cell-virtual-list-component",
+        "content-render-slots",
+        "native-wrapper-events",
+        "table-ref-nineteen-methods",
+        "flat-column-layout-resize-move-hide",
+        "column-pinning",
+        "column-groups",
+        "flat-virtual-scrolling",
+        "fixed-auto-row-height",
+        "controlled-pagination",
+        "column-filtering",
+        "summary-detail-rows",
+        "tree-group-rows",
+        "fill-handle",
+        "row-group-transfer",
+        "infinite-lazy-loading",
+        "sparse-viewport"
+      ],
+      "fullParity": "deferred",
+      "guides": {
+        "en": "docs/user/28-vue-preview.md",
+        "ko": "docs/ko/28-vue-preview.md"
+      }
+    }
+  },
   "features": [
     {
       "id": "basic",
@@ -1185,6 +1229,7 @@
     "entrypoints": {
       "comins-table": {
         "source": "src/index.tsx",
+        "framework": "react",
         "exports": [
           "CominsAfterDragRowPayload",
           "CominsAfterTreeRowDragPayload",
@@ -1433,6 +1478,7 @@
       },
       "comins-table/core": {
         "source": "src/core.ts",
+        "framework": "neutral",
         "exports": [
           "CominsCellAddress",
           "CominsCellComponentPayload",
@@ -1546,6 +1592,7 @@
       },
       "comins-table/clipboard": {
         "source": "src/clipboard.ts",
+        "framework": "react",
         "exports": [
           "CominsClipboardGuard",
           "CominsCopiedCell",
@@ -1567,6 +1614,7 @@
       },
       "comins-table/selection": {
         "source": "src/selection.ts",
+        "framework": "react",
         "exports": [
           "CominsCellAddress",
           "CominsCellRange",
@@ -1582,6 +1630,38 @@
           "selectCell",
           "selectCellRange",
           "selectRow"
+        ]
+      },
+      "comins-table/vue": {
+        "source": "src/vue.ts",
+        "framework": "vue",
+        "exports": [
+          "CominsCellComponent",
+          "CominsCellEventPayload",
+          "CominsCellRenderPayload",
+          "CominsCellSlotPayload",
+          "CominsColumnLayout",
+          "CominsColumnPinned",
+          "CominsContentSlotPayload",
+          "CominsCopyTarget",
+          "CominsHeaderComponent",
+          "CominsHeaderRenderPayload",
+          "CominsHeaderSlotPayload",
+          "CominsInputCommitEvent",
+          "CominsRowEventPayload",
+          "CominsSelectedCell",
+          "CominsTable",
+          "CominsTableColumn",
+          "CominsTableColumnGroup",
+          "CominsTableComponentOption",
+          "CominsTableMenuItem",
+          "CominsTableProps",
+          "CominsTableRef",
+          "CominsTableTheme",
+          "CominsTreeSlotPayload",
+          "CominsVirtualListItem",
+          "createCominsTableTransferCoordinator",
+          "useCominsViewport"
         ]
       }
     }

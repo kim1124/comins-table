@@ -17,6 +17,7 @@ const coreTarget = [...migrationCoreTarget, ...csvImportExports, ...structuredEx
 const target = { ...baseline.entrypoints,
   "comins-table": [...baseline.entrypoints["comins-table"], "CominsTreeSlotParams", "CominsTreeSlots", ...csvImportExports, ...structuredExportSymbols].sort(),
   "comins-table/core": coreTarget,
+  "comins-table/vue": ["CominsCellComponent", "CominsCellEventPayload", "CominsCellRenderPayload", "CominsCellSlotPayload", "CominsColumnLayout", "CominsColumnPinned", "CominsContentSlotPayload", "CominsCopyTarget", "CominsHeaderComponent", "CominsHeaderRenderPayload", "CominsHeaderSlotPayload", "CominsInputCommitEvent", "CominsRowEventPayload", "CominsSelectedCell", "CominsTable", "CominsTableColumn", "CominsTableColumnGroup", "CominsTableComponentOption", "CominsTableMenuItem", "CominsTableProps", "CominsTableRef", "CominsTableTheme", "CominsTreeSlotPayload", "CominsVirtualListItem", "createCominsTableTransferCoordinator", "useCominsViewport"],
 };
 function compareCore(names: string[]) {
   return { missing: coreTarget.filter((name: string) => !names.includes(name)), extra: names.filter(name => !coreTarget.includes(name)) };
@@ -48,7 +49,7 @@ function validateDisposition(disposition: Record<string, Disposition>, names: st
 function sourceFiles(directory: string): string[] {
   return readdirSync(resolve(root, directory), { withFileTypes: true }).flatMap(entry => {
     const path = `${directory}/${entry.name}`;
-    return entry.isDirectory() ? sourceFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
+    return entry.isDirectory() ? sourceFiles(path) : /\.(?:tsx?|vue)$/.test(entry.name) ? [path] : [];
   });
 }
 
@@ -68,7 +69,7 @@ function validateAreas(areas: Record<string, Area>) {
     for (const field of ["sources", "targetLayers", "invariants", "existingTests"] as const) {
       if (!area[field]?.length || area[field].some(value => !value.trim())) errors.push(`empty ${field}: ${id}`);
     }
-    if (area.targetLayers.some(layer => !["core", "browser", "react"].includes(layer))) errors.push(`invalid layer: ${id}`);
+    if (area.targetLayers.some(layer => !["core", "browser", "react", "vue", "shared"].includes(layer))) errors.push(`invalid layer: ${id}`);
     if (!["3", "4", "3+4"].includes(area.implementationStage)) errors.push(`invalid stage: ${id}`);
     if (!Array.isArray(area.plannedTests)) errors.push(`missing plannedTests: ${id}`);
     for (const path of [...area.sources, ...area.existingTests]) {
@@ -88,7 +89,7 @@ describe("public Core migration baseline", () => {
 
   it("preserves every public entrypoint", () => {
     expect(Object.keys(readJson("package.json").exports).sort()).toEqual([
-      ".", "./clipboard", "./core", "./selection", "./styles.css",
+      ".", "./clipboard", "./core", "./selection", "./styles.css", "./vue",
     ]);
   });
 
@@ -115,7 +116,7 @@ describe("public Core migration baseline", () => {
   it("detects missing neutral exports and accidental React additions against the approved target", () => {
     expect(compareCore(actual["comins-table/core"])).toEqual({ missing: [], extra: [] });
     expect(compareCore(coreTarget.filter((name: string) => name !== "pasteCominsText"))).toEqual({ missing: ["pasteCominsText"], extra: [] });
-    expect(compareCore([...coreTarget, "CominsTableTheme"])).toEqual({ missing: [], extra: ["CominsTableTheme"] });
+    expect(compareCore([...coreTarget, "CominsTableTheme", "CominsTreeSlotPayload", "CominsVirtualListItem", "createCominsTableTransferCoordinator", "useCominsViewport"])).toEqual({ missing: [], extra: ["CominsTableTheme", "CominsTreeSlotPayload", "CominsVirtualListItem", "createCominsTableTransferCoordinator", "useCominsViewport"] });
   });
 
   it("keeps react-only core exports available at root", () => {

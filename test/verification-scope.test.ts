@@ -7,6 +7,7 @@ import {
   formatVerificationScope,
   isPackageJsonBrowserRelevantChange,
   isPackageLockBrowserRelevantChange,
+  requiredVerificationJobsPass,
 } from '../scripts/classify-verification-scope.mjs';
 
 describe('verification change scope', () => {
@@ -17,6 +18,7 @@ describe('verification change scope', () => {
       fast: true,
       gif: false,
       policy: false,
+      framework: true,
     });
   });
 
@@ -27,7 +29,7 @@ describe('verification change scope', () => {
     });
   });
 
-  it('keeps documentation-only changes out of executable gates', () => {
+  it('keeps general documentation out of React gates but validates changed public inventory consumers', () => {
     expect(classifyVerificationScope([
       'README.md',
       'DESIGN.md',
@@ -43,6 +45,7 @@ describe('verification change scope', () => {
         fast: false,
         gif: true,
         policy: false,
+        framework: true,
       });
   });
 
@@ -53,6 +56,7 @@ describe('verification change scope', () => {
       fast: true,
       gif: true,
       policy: true,
+      framework: true,
     });
   });
 
@@ -153,9 +157,42 @@ describe('verification change scope', () => {
       fast: true,
       gif: false,
       policy: false,
+      framework: true,
     });
     expect(formatVerificationScope(scope)).toBe(
-      'policy=false\ndocs=true\nfast=true\nbrowser=true\ngif=false\n',
+      'policy=false\ndocs=true\nfast=true\nbrowser=true\ngif=false\nframework=true\n',
     );
+  });
+
+  it.each(['src/vue/CominsTable.vue', 'vite.config.ts', 'tsconfig.build.json', 'scripts/vue-compiler-fs.mjs',
+    'scripts/vue-typecheck.cjs', 'scripts/verify-framework-consumers.mjs', 'test/vue-package-consumer.mjs',
+    'scripts/verify-vue-package.mjs', 'scripts/verify-core-package.mjs',
+    'test/fixtures/vue-public-consumer/vite.config.mjs', 'test/typecheck/vue/native-attributes.vue',
+    'package.json', 'package-lock.json', 'docs/user/28-vue-preview.md'])('selects network framework consumers for %s', (path) => {
+    expect(classifyVerificationScope([path]).framework).toBe(true);
+  });
+
+  it('does not select network consumers for unrelated documentation or preserved reports', () => {
+    expect(classifyVerificationScope(['docs/user/22-column-pinning.md', 'reports/2026-10-13.md']).framework).toBe(false);
+  });
+
+  it('connects the workflow aggregate and dedicated job to the tested selection contract', () => {
+    const workflow = readFileSync('.github/workflows/verify.yml', 'utf8');
+    expect(workflow).toContain("needs.changes.outputs.framework == 'true'");
+    expect(workflow).toContain('needs: [changes, security, fast, gif_metadata, browser, framework_consumers]');
+    expect(workflow).toContain('requiredVerificationJobsPass(scope, results)');
+    expect(workflow).toContain('FRAMEWORK_RESULT: ${{ needs.framework_consumers.result }}');
+    expect(workflow).toContain('npm run verify:framework-consumers -- "$FRAMEWORK_ARTIFACT"');
+  });
+
+  it('accepts only legitimate unselected skips, not selected consumer skips or failures', () => {
+    const scope = { policy: false, docs: false, fast: false, browser: false, gif: false, framework: true };
+    const results = { changes: 'success', security: 'success', fast: 'skipped', browser: 'skipped', gif_metadata: 'skipped', framework_consumers: 'success' };
+    expect(requiredVerificationJobsPass(scope, results)).toBe(true);
+    for (const result of ['skipped', 'failure', 'cancelled']) {
+      expect(requiredVerificationJobsPass(scope, { ...results, framework_consumers: result })).toBe(false);
+    }
+    expect(requiredVerificationJobsPass({ ...scope, framework: false }, { ...results, framework_consumers: 'skipped' })).toBe(true);
+    expect(requiredVerificationJobsPass({ ...scope, browser: true }, results)).toBe(false);
   });
 });

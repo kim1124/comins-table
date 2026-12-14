@@ -5,9 +5,23 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { checkCoreBoundary, inspectCoreGraph } from "../scripts/check-core-boundary.mjs";
+import { stockTypeScriptCompiler } from '../scripts/stock-typescript.mjs';
 
-const compilerPath = resolve("node_modules/.bin/tsc");
+const compilerPath = stockTypeScriptCompiler;
 const script = resolve("scripts/check-core-boundary.mjs");
+
+for (const specifier of ['vue', '@vue/runtime-core', './vue', './vue/CominsTable.vue']) {
+  test(`rejects Core to Vue package, facade or SFC edge: ${specifier}`, (t) => {
+    const input = fixture(t, {
+      'package/src/core.ts': `export type { Host } from '${specifier}';`,
+      'package/src/vue.ts': 'export type Host = string;',
+      'package/src/vue/CominsTable.vue': '<script setup lang="ts">const value = 1;</script><template>{{ value }}</template>',
+    });
+    const graph = inspectCoreGraph({ root: input.packageRoot, entries: ['src/core.ts'], mode: 'source' });
+    assert.equal(graph.ok, false);
+    assert.match(graph.violations.join('\n'), /Vue|vue/u);
+  });
+}
 function put(root, file, text) {
   mkdirSync(dirname(resolve(root, file)), { recursive: true });
   writeFileSync(resolve(root, file), text);

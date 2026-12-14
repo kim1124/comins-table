@@ -17,5 +17,6 @@
     "target": "ES2022",
     "types": ["vitest/globals"]
   },
-  "include": ["src", "test/typecheck", "vite.config.ts"]
+  "include": ["src", "test/typecheck", "vite.config.ts", "example/vue"],
+  "vueCompilerOptions": { "strictTemplates": true, "dataAttributes": ["data-*"] }
 }

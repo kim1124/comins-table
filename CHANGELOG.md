@@ -2,7 +2,69 @@
 
 ## Unreleased
 
+### Added
+
+- Experimental Vue Group generics now flow through Table props, grouping callbacks and transfer coordinators/results/conflicts. The default remains `unknown`; strictly checked Group callbacks require an explicit Group model when using narrower parameters.
+
+- Experimental Vue transfer rejection kind and optional typed Core conflict details, preserving the legacy `reason: 'rejected'` callback and sharing its nested rejection with feedback. Data-row drag lifecycle payloads now include optional source Group/Table metadata.
+
+- Experimental Vue controlled Filter popup visibility with `columnFiltering.openColumnId` and `onChangeOpenColumnId`, preserving application-owned Apply/Clear models and Table-local focus, theme and popup placement cleanup.
+
+- Experimental Vue field-typed `cell.props` and style resolvers, with shared disabled/copy/paste guards across selection, clipboard and Fill; row disabled state keeps precedence.
+
+- Experimental Vue native `header.props` on actual header cells, with consumer class/style and cancellable click/keyboard composition while preserving Table layout and gesture ownership.
+
+- Experimental Vue control-specific native built-in props and 23 declared native listeners, including browser input constraints and dynamic ARIA/data updates. DOM overwrite and lifecycle-hook restrictions remain in place.
+
+- Experimental Vue Group row styling and complete custom/default Group content payloads, plus target-owned duplicate-transfer feedback using neutral Core conflicts.
+
+- Experimental Vue row/cell double-click and keyboard events, row-drag progress/results, and focused Row, Ref API and Sizing Playground cards. Full React parity remains under validation.
+
+- Experimental Vue `persistHeaderWhenEmpty` and `skeletonRowCount` options, with controlled-page skeleton sizing and cancellable Lazy initial/scroll requests.
+
+- Experimental Vue field-typed `cell.props.class` resolvers for value-dependent Cell styling.
+
+- Experimental Vue `tree-leading`, `tree-content` and `tree-trailing` decoration slots with `CominsTreeSlotPayload`, plus Tree keyboard/pointer movement through the existing application-owned nodes contract. Packed type and Playground acceptance are separate verification stages.
+
+- Experimental Vue batch connections for Virtual List, filtering/pagination, Summary/details, Tree/Group rows, Fill, row/group transfer, infinite/lazy loading and sparse Viewport consumer state. Matching feature routes now have Vue examples; full React parity acceptance remains incomplete.
+
+- Experimental Vue Header Menu with typed items, cancellable open transitions, native selection callbacks, keyboard navigation, focus restoration and the matching Component Playground card.
+
+- Experimental Vue Header/Cell button, input, checkbox, radio, select, toggle and progress components with application-owned callbacks and matching Playground cards. Virtual List, More and search previews are connected; complete option acceptance remains under validation.
+
+- Experimental Vue context-menu cell/row events with selection preservation and keyboard menu requests. The Vue Playground includes menu actions, clipboard targets, focus restoration and viewport clamping.
+
+- Experimental Vue preview clipboard integration: opt-in native copy/paste, `copySelection`, typed clipboard parsers, copy/paste guards, and clipboard error events. Copy formatting and paste calculations reuse shared Core policies. Full React feature parity remains incomplete.
+
 ### Fixed
+
+- Reuse experimental Vue built-in radio group slots after native inputs are removed or renamed, avoiding a new browser group name for every visited row while preserving independent live groups.
+
+- Corrected Vue option documentation mappings for nested Filter callbacks/open state, append-only Lazy requests and automatic Detail height defaults.
+
+- Aligned Vue Playground action grouping and explicit button types while preserving existing reset/combination controls; Header Restore layout stays enabled as a no-op before saving. The Row Grouping toolbar now wraps on narrow screens to keep its leading buttons reachable.
+
+- Vue Row drag results now report `duplicate-id` only for an actual rejected Core conflict; failures before duplicate checking report `invalid-target` even when the target contains the same ID.
+
+- Vue Details now use Core automatic-height normalization and `estimatedRowDetailHeight`, with global `rowHeight` fallback and no height callback evaluation for inactive Details. Disclosures and regions have stable linked IDs, retain the existing accessible toggle name, and restore focus through the owning Table's current disclosure.
+
+- Vue mode types now restrict incompatible Tree, Group, Filter, append, Detail and Transfer combinations. Runtime validation rejects active append flags, callbacks and loading state in restricted modes, prevents Filtered leaf movement through the Ref API, and permits stable-ID Flat transfers between paginated tables.
+
+- Vue nested object fields now share Core lookup values across Cell content, custom sort/filter callbacks, clipboard and Fill. Typed paths retain field values through five segments, including optional and union object branches; array indices and built-in object methods remain outside the typed path contract.
+
+- Vue Row Drag now moves a row onto an explicit Group header, including an empty Group, through the existing application-owned data callback.
+
+- Vue Tree locks its first column, preserves no-op expansion identity, aggregates collapsed leaf rows, and clears incompatible selection after visible-row changes. Fill previews and cancellation now follow the active gesture, with a Table-owned direction popup outside virtual-cell clipping.
+
+- Vue Infinite loading retains request deduplication across same-length data replacements. Infinite and Lazy scrolling share the existing 160px default threshold.
+
+- Vue Infinite/Lazy append loading now uses the shared body-row spinner under the existing loading/end/empty guards.
+
+- Vue virtualized tables window the full projected rows instead of truncating them with client-side pagination. Nonvirtual pagination keeps its page slice.
+
+- Vue Header movement now shows drag previews, placeholders and target feedback, preserves rich content and respects reduced motion. Disabled Cell context menus and sorted/paginated Ref row movement follow their interaction contracts.
+
+- Vue Summary now follows horizontal scrolling, splits spanning cells at pinned boundaries, and shares a bottom scrollbar with Header and body. The Column Pinning Playground connects Summary, controlled grouping and row movement; group controls stay at the viewport edge, and constrained Table bodies shrink to keep footer controls visible.
 
 - The Playground Context Menu opener keeps its menu inside the viewport when the button is near the bottom edge.
 

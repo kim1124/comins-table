@@ -13,7 +13,7 @@ export function CodeExample({ sample }: CodeExampleProps) {
         <span>{sample.title}</span>
         <span>{sample.language}</span>
       </div>
-      <Highlight code={sample.code.trim()} language={sample.language} theme={themes.github}>
+      <Highlight code={sample.code.trim()} language={sample.language === "vue" ? "markup" : sample.language} theme={themes.github}>
         {({ className, style, tokens, getLineProps, getTokenProps }) => (
           <pre className={`${className} docs-code__pre`} style={style}>
             {tokens.map((line, lineIndex) => (

@@ -1,0 +1,5 @@
+/* Shared docs chrome and cards use example/src/styles.css for both adapters. */
+[data-framework="vue"] { min-width: 0; }
+.vue-sample-frame { max-width: 100%; min-width: 0; }
+.vue-parity-status { padding: 20px; border: 1px solid #d7eee6; border-radius: 8px; background: #f5faf8; }
+[data-framework="vue"] output { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin-top: 10px; }

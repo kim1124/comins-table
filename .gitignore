@@ -3,6 +3,7 @@ node_modules/
 test-results/
 playwright-report/
 reports/artifacts/
+/output/playwright/vue3-t5-*/
 *.log
 
 # Local credentials and environment overrides

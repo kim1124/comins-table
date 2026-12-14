@@ -7,12 +7,20 @@
 - Revision: bde33b13aa5848555f5512ac12155930fb4beb7d
 - Source: https://github.com/radix-ui/icons
 - License: MIT
-- Use surface: external runtime dependency; may be bundled by downstream applications
-- Modified or copied by Comins: no
+- Use surface: copied SVG geometry in the library and Playground; distributed in generated library JavaScript and Playground bundles
+- Modified or copied by Comins: yes; React component wrappers replaced with framework-neutral SVG data and Comins-owned React and Vue renderers; original SVG geometry, viewBox, default size and path attributes preserved
+- Original distribution: https://registry.npmjs.org/@radix-ui/react-icons/-/react-icons-1.3.2.tgz
+- License text: `THIRD_PARTY_LICENSES/radix-icons-MIT.txt`
+- Source and shape evidence: `test/fixtures/icon-license/provenance.json`
 
-The Comins library build keeps Radix Icons external. Applications that bundle
-and redistribute Radix Icons must preserve the following MIT notice in their
-distribution.
+`src/shared/icon-data.ts` contains only the seven used SVG shapes from the
+exact upstream distribution and revision above. `src/table-icons.tsx` renders
+the library's semantic icons and the Playground's documentation search and
+pagination icons. `src/vue/icons.ts` renders the Vue adapter's sorting icons
+from the same `CaretSortIcon` and `ChevronRightIcon` geometry. This data is
+private and is not a public package entrypoint.
+Comins includes the following MIT notice and original license text with the
+distributed package. Redistributors must preserve the required notice.
 
 <!-- radix-icons-used-exports:start -->
 - `CaretSortIcon`

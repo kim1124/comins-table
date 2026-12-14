@@ -6,9 +6,10 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 import { fileURLToPath } from "node:url";
 import { API } from "typescript/unstable/sync";
 import { SyntaxKind } from "typescript/unstable/ast";
+import { stockTypeScriptCompiler } from './stock-typescript.mjs';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const forbiddenPackage = /^(?:react|react-dom|@types\/react|@types\/react-dom)(?:\/|$)/;
+const forbiddenPackage = /^(?:react|react-dom|@types\/react|@types\/react-dom|vue|@vue\/[^/]+)(?:\/|$)/;
 const compilerOptions = {
   strict: true, noUncheckedIndexedAccess: true, skipLibCheck: false, types: [],
   lib: ["ES2022"], target: "ES2022", module: "ESNext", moduleResolution: "Bundler", noEmit: true,
@@ -100,7 +101,7 @@ export async function checkCoreBoundary({ packageRoot, compilerPath, fixtureRoot
     const probe = run(process.execPath, ["--input-type=module", "-e", `
       import {createRequire} from 'node:module';
       const require = createRequire(process.cwd() + '/probe.mjs');
-      for (const name of ['react', 'react-dom', '@types/react', '@types/react-dom']) {
+      for (const name of ['react', 'react-dom', '@types/react', '@types/react-dom', 'vue']) {
         for (const specifier of [name, name + '/package.json']) {
           try { require.resolve(specifier); throw Error('Isolation contaminated: ' + specifier); }
           catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
@@ -172,7 +173,7 @@ export function inspectBrowserGraph({ root, entries }) {
 }
 
 function inspectGraph({ root, entries, mode, layer }) {
-  if (!["source", "runtime"].includes(mode)) throw new Error(`Unknown graph mode: ${mode}`);
+  if (!["source", "runtime", "declaration"].includes(mode)) throw new Error(`Unknown graph mode: ${mode}`);
   root = realpathSync(root);
   if (!Array.isArray(entries) || entries.length === 0) throw new Error("Graph entries are required");
   const targets = entries.map((entry) => {
@@ -204,8 +205,8 @@ function inspectGraph({ root, entries, mode, layer }) {
       if (visited.has(file)) return;
       visited.add(file);
       const label = relative(root, file);
-      const layerPattern = layer === "Core" ? /(?:^|\/)(?:browser|react)(?:[./-]|$)/ : /(?:^|\/)react(?:[./-]|$)/;
-      if (layerPattern.test(label.replaceAll(sep, "/")) || /\.tsx$/.test(label)) violations.add(`${label}: ${layer} -> ${layer === "Core" ? "Browser/React" : "React"}`);
+      const layerPattern = layer === "Core" ? /(?:^|\/)(?:browser|react|vue)(?:[./-]|$)/ : /(?:^|\/)(?:react|vue)(?:[./-]|$)/;
+      if (layerPattern.test(label.replaceAll(sep, "/")) || /\.(?:tsx|vue)$/.test(label)) violations.add(`${label}: ${layer} -> ${layer === "Core" ? "Browser/React/Vue" : "React/Vue"}`);
       if (!inside(root, realpathSync(file))) { unresolved.add(`${label}: outside graph root`); return; }
       const source = project.program.getSourceFile(file);
       if (!source) { unresolved.add(`${label}: unavailable syntax tree`); return; }
@@ -221,8 +222,9 @@ function inspectGraph({ root, entries, mode, layer }) {
         const specifier = literal.text;
         const edge = `${label} -> ${specifier}`;
         if (forbiddenPackage.test(specifier)) { violations.add(edge); return; }
+        if (layerPattern.test(specifier) || /\.vue$/.test(specifier)) { violations.add(`${edge}: ${layer} -> Vue/React adapter`); return; }
         let target;
-        if (mode === "source") {
+        if (mode !== "runtime") {
           const symbol = project.checker.getSymbolAtLocation(literal);
           // NodeHandle.path is compiler-canonical (lowercased on macOS), not a filesystem path.
           target = symbol?.declarations.find((declaration) => declaration.kind === SyntaxKind.SourceFile)?.resolve()?.fileName;
@@ -236,7 +238,7 @@ function inspectGraph({ root, entries, mode, layer }) {
         }
         const targetLabel = relative(root, target).replaceAll(sep, "/");
         if (layerPattern.test(targetLabel) || /\.tsx$/.test(targetLabel)) {
-          violations.add(`${edge} (${targetLabel}): ${layer} -> ${layer === "Core" ? "Browser/React" : "React"}`);
+          violations.add(`${edge} (${targetLabel}): ${layer} -> ${layer === "Core" ? "Browser/React/Vue" : "React/Vue"}`);
         }
         visit(target);
       }
@@ -269,7 +271,7 @@ function inspectGraph({ root, entries, mode, layer }) {
   }
 }
 
-function unpack(artifact, destination) {
+export function unpackTrustedArtifact(artifact, destination) {
   regularFile(artifact);
   const options = { encoding: "utf8", env: environment(), timeout: 60_000, maxBuffer: 32 * 1024 * 1024 };
   const entries = execFileSync("tar", ["-tzf", artifact], options).trim().split("\n");
@@ -301,7 +303,7 @@ async function main(args) {
       throw new Error("Usage: node scripts/check-core-boundary.mjs <tarball.tgz> [--source-root <repo>]");
     }
     temp = mkdtempSync(resolve(tmpdir(), "comins-core-artifact-"));
-    const packageRoot = realpathSync(unpack(resolve(args[0]), temp));
+    const packageRoot = realpathSync(unpackTrustedArtifact(resolve(args[0]), temp));
     // Let Node choose node/import/default conditions in manifest order, without executing code.
     const resolvedEntry = run(process.execPath, ["--input-type=module", "-e",
       'process.stdout.write(import.meta.resolve("comins-table/core"))'], packageRoot);
@@ -310,17 +312,18 @@ async function main(args) {
     if (!inside(packageRoot, entry)) throw new Error("Resolved Core entry is outside the package");
     regularFile(entry);
     const results = await checkCoreBoundary({
-      packageRoot, compilerPath: resolve(repository, "node_modules/.bin/tsc"),
+      packageRoot, compilerPath: stockTypeScriptCompiler,
       fixtureRoot: resolve(repository, "test/fixtures/core-public-consumer"),
     });
     const runtimeGraph = inspectCoreGraph({ root: packageRoot, entries: [relative(packageRoot, entry)], mode: "runtime" });
+    const declarationGraph = inspectCoreGraph({ root: packageRoot, entries: [JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).exports['./core'].types.replace(/^\.\//, '')], mode: 'declaration' });
     const sourceRoot = args[1] ? realpathSync(resolve(args[2])) : null;
     const sourceGraph = sourceRoot ? inspectCoreGraph({ root: sourceRoot, entries: ["src/core.ts", ...layerEntries(sourceRoot, "core")], mode: "source" }) : null;
     const browserEntries = sourceRoot ? layerEntries(sourceRoot, "browser") : [];
     const browserGraph = sourceRoot ? browserEntries.length ? inspectBrowserGraph({ root: sourceRoot, entries: browserEntries }) : { ok: true, violations: [], unresolved: [] } : null;
-    const internalTypes = sourceRoot ? checkInternalCoreTypes({ root: sourceRoot, compilerPath: resolve(repository, "node_modules/.bin/tsc") }) : null;
-    const graphs = [runtimeGraph, sourceGraph, browserGraph].filter(Boolean);
-    process.stdout.write(`${JSON.stringify({ ...results, runtimeGraph, sourceGraph, internalTypes, browserGraph }, null, 2)}\n`);
+    const internalTypes = sourceRoot ? checkInternalCoreTypes({ root: sourceRoot, compilerPath: stockTypeScriptCompiler }) : null;
+    const graphs = [runtimeGraph, declarationGraph, sourceGraph, browserGraph].filter(Boolean);
+    process.stdout.write(`${JSON.stringify({ ...results, runtimeGraph, declarationGraph, sourceGraph, internalTypes, browserGraph }, null, 2)}\n`);
     process.exitCode = graphs.some((graph) => graph.unresolved.length) ? 2 :
       results.types.ok && results.runtime.ok && (!internalTypes || internalTypes.ok) && graphs.every((graph) => graph.ok) ? 0 : 1;
   } catch (error) {

@@ -62,7 +62,7 @@ try {
 
   execFileSync(
     "npm",
-    ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", tarballPath, "react@18", "react-dom@18"],
+    ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", tarballPath, "react@18.3.1", "react-dom@18.3.1"],
     { cwd: consumerRoot, env: npmEnvironment, stdio: "inherit" },
   );
 
@@ -80,7 +80,8 @@ for (const entry of [root, core, clipboard, selection]) {
 }
 
 assert.match(import.meta.resolve("comins-table/styles.css"), /^file:/);
-assert.match(import.meta.resolve("@radix-ui/react-icons"), /^file:/);
+assert.throws(() => import.meta.resolve("@radix-ui/react-icons"), { code: "ERR_MODULE_NOT_FOUND" });
+assert.throws(() => import.meta.resolve("vue"), { code: "ERR_MODULE_NOT_FOUND" });
 assert.equal(root.CominsTableIcon, undefined);
 assert.equal(root.CominsTableIconButton, undefined);
 process.stdout.write("Consumer package smoke check passed.\\n");

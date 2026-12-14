@@ -48,9 +48,9 @@ describe("README preview contract", () => {
     expect(metadataJob).toContain("needs.changes.outputs.gif == 'true'");
     expect(metadataJob).toContain("npm run test:run -- test/readme-preview.test.ts");
     expect(verifyJob).toContain("if: ${{ always() }}");
-    expect(verifyJob).toContain("needs: [changes, security, fast, gif_metadata, browser]");
+    expect(verifyJob).toContain("needs: [changes, security, fast, gif_metadata, browser, framework_consumers]");
     expect(verifyJob).toContain("GIF_METADATA_RESULT: ${{ needs.gif_metadata.result }}");
-    expect(verifyJob).toContain("$result\" != 'success' && \"$result\" != 'skipped'");
+    expect(verifyJob).toContain("requiredVerificationJobsPass(scope, results)");
   });
 
   it("preserves data ownership and Row Expand write-back in the linked guides", () => {

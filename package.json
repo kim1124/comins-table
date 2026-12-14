@@ -26,13 +26,15 @@
   },
   "homepage": "https://github.com/kim1124/comins-table#readme",
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.build.json",
+    "build": "vite build && node scripts/vue-typecheck.cjs -p tsconfig.build.json",
     "check:docs": "node scripts/check-documentation-contract.mjs",
     "check:hygiene": "node scripts/check-repository-hygiene.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "dev": "vite --config vite.example.config.ts",
+    "dev:react": "vite --config vite.example.config.ts --open /docs/getting-started",
+    "dev:vue": "vite --config vite.example.config.ts --open /vue/docs/getting-started",
     "docs:readme-gif": "node scripts/capture-readme-demo.mjs",
-    "lint": "tsc --noEmit",
+    "lint": "node scripts/vue-typecheck.cjs --noEmit",
     "setup:hooks": "git config core.hooksPath .githooks",
     "test": "vitest",
     "test:consumer": "node scripts/consumer-smoke.mjs",
@@ -42,9 +44,13 @@
     "test:perf": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @perf",
     "test:run": "vitest run",
     "test:licenses": "node --test test/license-gates.node.mjs",
+    "test:vue-boundary-checker": "node --test test/vue-boundary-checker.node.mjs test/stock-typescript.node.mjs",
+    "test:vue-package-boundary": "node --test test/vue-package-boundary.node.mjs",
     "test:security": "node --test test/sensitive-data-gates.node.mjs test/package-artifact-gate.node.mjs test/npm-maintainer-gate.node.mjs",
-    "verify": "npm run check:hygiene && npm run check:docs && npm run test:security && npm run test:licenses && npm run check:licenses && npm run lint && npm run test:run && npm run test:core-boundary-checker && npm run build && npm run verify:core-package",
+    "verify": "npm run check:hygiene && npm run check:docs && npm run test:security && npm run test:licenses && npm run check:licenses && npm run lint && npm run test:run && npm run test:core-boundary-checker && npm run test:vue-boundary-checker && npm run test:vue-package-boundary && npm run build && npm run verify:core-package && npm run verify:vue-package",
     "verify:core-package": "node scripts/verify-core-package.mjs",
+    "verify:vue-package": "node scripts/check-vue-boundary.mjs && node scripts/verify-vue-package.mjs",
+    "verify:framework-consumers": "node scripts/verify-framework-consumers.mjs",
     "verify:e2e": "npm run test:e2e",
     "verify:local": "npm run verify && npm run verify:e2e",
     "verify:full": "npm run verify:local && npm run test:perf -- --workers=1",
@@ -68,6 +74,10 @@
       "types": "./dist/selection.d.ts",
       "import": "./dist/selection.js"
     },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.js"
+    },
     "./styles.css": "./styles.css"
   },
   "files": [
@@ -76,14 +86,21 @@
     "README.md",
     "styles.css",
     "CHANGELOG.md",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_LICENSES"
   ],
   "sideEffects": [
     "./styles.css"
   ],
   "peerDependencies": {
     "react": ">=18.0.0 <20.0.0",
-    "react-dom": ">=18.0.0 <20.0.0"
+    "react-dom": ">=18.0.0 <20.0.0",
+    "vue": ">=3.5.0 <4"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true },
+    "react-dom": { "optional": true },
+    "vue": { "optional": true }
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -91,14 +108,18 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "@vitejs/plugin-vue": "6.0.10",
+    "@vue/compiler-sfc": "3.5.43",
     "jsdom": "^30.1.1",
     "prism-react-renderer": "^2.4.1",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
     "react-router": "^8.4.0",
     "typescript": "^7.0.2",
+    "typescript-vue": "npm:typescript-native-bridge@6.0.3-bridge.18.tsgo.7.0.2",
     "vite": "^8.3.2",
-    "vitest": "^5.0.3"
-  },
-  "dependencies": {
-    "@radix-ui/react-icons": "1.3.2"
+    "vitest": "^5.0.3",
+    "vue": "3.5.43",
+    "vue-tsc": "3.3.13"
   }
 }

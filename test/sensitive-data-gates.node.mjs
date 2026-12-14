@@ -51,11 +51,11 @@ function constantFailure(result) {
   assert.equal(result.stderr, failure);
 }
 
-test('references the canonical Contract v1.11 without copying common policy', () => {
+test('references the canonical Contract v1.12 without copying common policy', () => {
   const agents = read('AGENTS.md');
   const security = read('SECURITY.md');
 
-  assert.match(agents, /managed-start contract=v1\.11/);
+  assert.match(agents, /managed-start contract=v1\.12/);
   assert.match(agents, /comins-governance\/blob\/main\/COMINS_CONTRACT\.md/);
   assert.match(agents, /Governance is the only\s+common-policy owner/i);
   assert.match(agents, /module owns their CI implementation/i);
@@ -123,7 +123,7 @@ test('pins shared Gitleaks, hooks, scripts, and workflows', () => {
   assert.match(verify, /npm run verify:e2e/);
   assert.doesNotMatch(verify, /npm run verify:full/);
   assert.match(verify, /actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/);
-  assert.match(verify, /needs: \[changes, security, fast, gif_metadata, browser\]/);
+  assert.match(verify, /needs: \[changes, security, fast, gif_metadata, browser, framework_consumers\]/);
   assert.match(verify, /required-verification: failed/);
   assert.match(publish, /verify-package-artifact\.mjs/);
   assert.match(publish, /tar -xzf "\$package_file"/);

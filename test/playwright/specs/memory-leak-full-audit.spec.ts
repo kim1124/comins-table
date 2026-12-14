@@ -1,15 +1,14 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-
 import { expect, test, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
+import { captureMemoryAuditFailure, writeMemoryAuditArtifact } from "../helpers/memory-audit-artifacts";
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeEach(async ({ page }) => initializePlaygroundLocale(page, "en"));
 
 type DevtoolsAuditSnapshot = {
+  documentToken: string | null;
   documents: number;
   jsEventListeners: number;
   jsHeapUsedSize: number;
@@ -24,6 +23,8 @@ type DevtoolsAuditSnapshot = {
 type MemoryScenarioEvidence = {
   final?: DevtoolsAuditSnapshot;
   intermediate?: DevtoolsAuditSnapshot[];
+  recovered?: DevtoolsAuditSnapshot[];
+  protocol?: { actionWarmupCycles: number; completedCycles: number; measuredCycles: number; gcPerSnapshot: number; recoveryMultiplier: number };
 };
 
 type MemoryScenarioExercise = (page: Page) => Promise<MemoryScenarioEvidence | void>;
@@ -60,6 +61,7 @@ async function readDevtoolsAuditSnapshot(page: Page, step: string): Promise<Devt
 
   const values = new Map(metrics.metrics.map((metric) => [metric.name, metric.value]));
   const domMetrics = await page.evaluate(() => ({
+    documentToken: (window as typeof window & { __cominsMemoryAuditDocumentToken?: string }).__cominsMemoryAuditDocumentToken ?? null,
     liveElementCount: document.querySelectorAll("*").length,
     observedDetailTargets:
       (window as typeof window & { __cominsObservedDetailTargets?: number })
@@ -69,6 +71,7 @@ async function readDevtoolsAuditSnapshot(page: Page, step: string): Promise<Devt
   }));
 
   return {
+    documentToken: domMetrics.documentToken,
     documents,
     jsEventListeners,
     jsHeapUsedSize: values.get("JSHeapUsedSize") ?? 0,
@@ -135,6 +138,7 @@ function assertRecoveredWithinTenPercent(
 ) {
   const failureContext = JSON.stringify({ afterBasic, baseline, scenario }, null, 2);
 
+  expect(afterBasic.documentToken, failureContext).toBe(baseline.documentToken);
   expect(afterBasic.nodes, failureContext).toBeLessThanOrEqual(Math.ceil(baseline.nodes * 1.1));
   expect(afterBasic.jsEventListeners, failureContext).toBeLessThanOrEqual(
     Math.ceil(baseline.jsEventListeners * 1.1),
@@ -153,15 +157,16 @@ async function writeAuditArtifact(
   afterBasic: DevtoolsAuditSnapshot,
   evidence?: MemoryScenarioEvidence,
 ) {
-  const artifactsDir = path.join(process.cwd(), "reports", "artifacts");
-  const safeScenario = scenario.replace(/[^a-z0-9-]+/giu, "-").replace(/^-|-$/gu, "");
-  const artifactPath = path.join(artifactsDir, `memory-leak-full-audit-${safeScenario}.json`);
   const payload = {
     afterBasic,
     baseline,
     ...evidence,
     scenario,
     testTitle: testInfo.title,
+    testId: testInfo.testId,
+    project: testInfo.project.name,
+    retry: testInfo.retry,
+    recordedAt: new Date().toISOString(),
     threshold: {
       documents: baseline.documents,
       jsEventListeners: Math.ceil(baseline.jsEventListeners * 1.1),
@@ -171,8 +176,8 @@ async function writeAuditArtifact(
     },
   };
 
-  await mkdir(artifactsDir, { recursive: true });
-  await writeFile(artifactPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  const artifact = await writeMemoryAuditArtifact(scenario, payload);
+  return artifact;
 }
 
 async function runMemoryScenario(
@@ -182,25 +187,68 @@ async function runMemoryScenario(
   exercise: MemoryScenarioExercise,
   timeout = 90_000,
   warmup?: MemoryScenarioExercise,
+  measuredCycles = 1,
 ) {
   test.setTimeout(timeout);
   const diagnostics = collectBrowserDiagnostics(page);
 
   await openBasicPage(page);
+  const documentToken = await page.evaluate(() => {
+    const token = crypto.randomUUID();
+    (window as typeof window & { __cominsMemoryAuditDocumentToken?: string }).__cominsMemoryAuditDocumentToken = token;
+    return token;
+  });
   await warmMemoryBaseline(page);
   if (warmup) {
     await warmup(page);
     await returnToBasic(page);
   }
   const baseline = await readDevtoolsAuditSnapshot(page, `${scenario}:initial-basic`);
+  expect(baseline.documentToken).toBe(documentToken);
 
-  const evidence = await exercise(page);
-  await returnToBasic(page);
-  const afterBasic = await readDevtoolsAuditSnapshot(page, `${scenario}:after-basic`);
+  const recovered: DevtoolsAuditSnapshot[] = [];
+  for (let cycle = 1; cycle <= measuredCycles; cycle += 1) {
+    const evidence = await exercise(page);
+    await returnToBasic(page);
+    const afterBasic = await readDevtoolsAuditSnapshot(
+      page,
+      cycle === measuredCycles ? `${scenario}:after-basic` : `${scenario}:after-basic-cycle-${cycle}`,
+    );
+    recovered.push(afterBasic);
+    const artifact = await writeAuditArtifact(testInfo, scenario, baseline, afterBasic, {
+      ...evidence,
+      recovered,
+      protocol: { actionWarmupCycles: warmup ? 1 : 0, completedCycles: cycle, measuredCycles, gcPerSnapshot: 2, recoveryMultiplier: 1.1 },
+    });
 
-  await writeAuditArtifact(testInfo, scenario, baseline, afterBasic, evidence);
-  assertRecoveredWithinTenPercent(scenario, baseline, afterBasic);
-  expect(diagnostics).toEqual([]);
+    let verdictFailed = false;
+    try {
+      // Every recovery is checked against the same warmed baseline, not a rolling baseline.
+      assertRecoveredWithinTenPercent(scenario, baseline, afterBasic);
+      expect(diagnostics).toEqual([]);
+    } catch (error) {
+      verdictFailed = true;
+      // Reserve diagnostic time only after a failed verdict; retain the original error.
+      testInfo.setTimeout(testInfo.timeout + 35_000);
+      try {
+        const capture = await captureMemoryAuditFailure(page, artifact.directory, {
+          message: String(error), countersPath: artifact.countersPath, sha256: artifact.sha256,
+        });
+        await testInfo.attach("post-failure-heap-metadata", { path: capture.metadataPath, contentType: "application/json" });
+        if (capture.completed && capture.heapPath) await testInfo.attach("post-failure-heap", { path: capture.heapPath, contentType: "application/octet-stream" });
+      } catch (captureError) {
+        testInfo.annotations.push({ type: "heap-capture-error", description: String(captureError) });
+      }
+      throw error;
+    } finally {
+      try {
+        await testInfo.attach(`${scenario}-${afterBasic.step}-counters`, { path: artifact.countersPath, contentType: "application/json" });
+      } catch (attachmentError) {
+        if (!verdictFailed) throw attachmentError;
+        testInfo.annotations.push({ type: "counter-attachment-error", description: String(attachmentError) });
+      }
+    }
+  }
 }
 
 async function dragVirtualScrollbar(page: Page, direction: "down" | "up") {
@@ -503,51 +551,68 @@ test("full audit keeps context menu counters within 10 percent @perf", async ({ 
   });
 });
 
+async function exerciseHeaderRowCellAndSize(currentPage: Page) {
+  await openFeature(currentPage, "Header Basics", "header");
+  const basicHeaderExample = currentPage.getByTestId("header-example-basic");
+  const ageHeader = basicHeaderExample.getByTestId("header-age");
+  const nameHeader = basicHeaderExample.getByTestId("header-name");
+  await ageHeader.click();
+  await expect(ageHeader).toHaveAttribute("aria-sort", "ascending");
+  const ageBox = await ageHeader.boundingBox();
+  const nameBox = await nameHeader.boundingBox();
+  expect(ageBox).not.toBeNull();
+  expect(nameBox).not.toBeNull();
+  await currentPage.mouse.move(ageBox!.x + ageBox!.width / 2, ageBox!.y + ageBox!.height / 2);
+  await currentPage.mouse.down();
+  await currentPage.mouse.move(ageBox!.x + ageBox!.width / 2 + 6, ageBox!.y + ageBox!.height / 2);
+  await expect(ageHeader).toHaveAttribute("data-column-placeholder", "true");
+  await currentPage.mouse.move(nameBox!.x + nameBox!.width / 2, nameBox!.y + nameBox!.height / 2);
+  await currentPage.mouse.up();
+  await expect(basicHeaderExample.locator(".comins-table__header-table th[data-comins-column-id]").first()).toHaveAttribute("data-comins-column-id", "age");
+  await expect(currentPage.getByTestId("column-move-ghost")).toHaveCount(0);
+  await expect(ageHeader).not.toHaveAttribute("data-column-placeholder", "true");
+
+  await openFeature(currentPage, "Rows", "row");
+  const rowBasicExample = currentPage.getByTestId("row-example-basic");
+  const sourceBox = await rowBasicExample.getByTestId("row-drag-handle-c").boundingBox();
+  const targetBox = await rowBasicExample.getByTestId("row-a").boundingBox();
+  expect(sourceBox).not.toBeNull();
+  expect(targetBox).not.toBeNull();
+  await currentPage.mouse.move(sourceBox!.x + 4, sourceBox!.y + 4);
+  await currentPage.mouse.down();
+  await currentPage.mouse.move(targetBox!.x + 12, targetBox!.y + 8, { steps: 8 });
+  await currentPage.mouse.up();
+  await expect(rowBasicExample.locator(".comins-table__body-table tbody tr").first()).toHaveAttribute("data-testid", "row-c");
+  await expect(rowBasicExample.getByTestId("row-move-placeholder")).toHaveCount(0);
+
+  await openFeature(currentPage, "Cells", "cell");
+  await currentPage.getByTestId("cell-a-name").click();
+  await expect(currentPage.getByTestId("cell-event-alert")).toContainText("a / name");
+  await currentPage.getByTestId("cell-b-name").click({ button: "right" });
+  await expect(currentPage.getByTestId("cell-event-alert")).toContainText("b / name");
+  await currentPage.getByTestId("cell-a-name").hover();
+  await currentPage.mouse.down();
+  await currentPage.getByTestId("cell-b-age").hover();
+  await currentPage.mouse.up();
+  for (const id of ["cell-a-name", "cell-a-age", "cell-b-name", "cell-b-age"]) await expect(currentPage.getByTestId(id)).toHaveAttribute("data-range-selected", "true");
+
+  await openFeature(currentPage, "Sizing", "size");
+  for (const tableId of ["data-table-size-manual", "data-table-size-parent"]) {
+    await expect.poll(() => currentPage.getByTestId(tableId).evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+    await currentPage.getByTestId(tableId).evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      element.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await expect.poll(() => currentPage.getByTestId(tableId).evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(() => currentPage.getByTestId(tableId).evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop))).toBeLessThanOrEqual(1);
+  }
+}
+
 test("full audit keeps header row cell and size counters within 10 percent @perf", async ({ page }, testInfo) => {
-  await runMemoryScenario(page, testInfo, "header-row-cell-size", async (currentPage) => {
-    await openFeature(currentPage, "Header Basics", "header");
-    const basicHeaderExample = currentPage.getByTestId("header-example-basic");
-    const ageHeader = basicHeaderExample.getByTestId("header-age");
-    const nameHeader = basicHeaderExample.getByTestId("header-name");
-    await ageHeader.click();
-    const ageBox = await ageHeader.boundingBox();
-    const nameBox = await nameHeader.boundingBox();
-    expect(ageBox).not.toBeNull();
-    expect(nameBox).not.toBeNull();
-    await currentPage.mouse.move(ageBox!.x + ageBox!.width / 2, ageBox!.y + ageBox!.height / 2);
-    await currentPage.mouse.down();
-    await currentPage.mouse.move(ageBox!.x + ageBox!.width / 2 + 6, ageBox!.y + ageBox!.height / 2);
-    await expect(ageHeader).toHaveAttribute("data-column-placeholder", "true");
-    await currentPage.mouse.move(nameBox!.x + nameBox!.width / 2, nameBox!.y + nameBox!.height / 2);
-    await currentPage.mouse.up();
-
-    await openFeature(currentPage, "Rows", "row");
-    const rowBasicExample = currentPage.getByTestId("row-example-basic");
-    const sourceBox = await rowBasicExample.getByTestId("row-drag-handle-c").boundingBox();
-    const targetBox = await rowBasicExample.getByTestId("row-a").boundingBox();
-    expect(sourceBox).not.toBeNull();
-    expect(targetBox).not.toBeNull();
-    await currentPage.mouse.move(sourceBox!.x + 4, sourceBox!.y + 4);
-    await currentPage.mouse.down();
-    await currentPage.mouse.move(targetBox!.x + 12, targetBox!.y + 8, { steps: 8 });
-    await currentPage.mouse.up();
-
-    await openFeature(currentPage, "Cells", "cell");
-    await currentPage.getByTestId("cell-a-name").click();
-    await currentPage.getByTestId("cell-b-name").click({ button: "right" });
-    await currentPage.getByTestId("cell-a-name").hover();
-    await currentPage.mouse.down();
-    await currentPage.getByTestId("cell-b-age").hover();
-    await currentPage.mouse.up();
-
-    await openFeature(currentPage, "Sizing", "size");
-    for (const tableId of ["data-table-size-manual", "data-table-size-parent"]) {
-      await currentPage.getByTestId(tableId).evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
-        element.dispatchEvent(new Event("scroll", { bubbles: true }));
-      });
-    }
-  });
+  await runMemoryScenario(
+    page, testInfo, "header-row-cell-size", exerciseHeaderRowCellAndSize,
+    90_000, exerciseHeaderRowCellAndSize, 3,
+  );
 });
 
 test("full audit keeps feature lifecycle counters within 10 percent @perf", async ({ page }, testInfo) => {

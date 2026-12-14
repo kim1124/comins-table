@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { writeIconFixture } from './icon-license-fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const checker = join(root, 'scripts', 'verify-package-artifact.mjs');
@@ -14,39 +15,17 @@ const radixName = '@radix-ui/react-icons';
 const radixVersion = '1.3.2';
 const radixIntegrity = 'sha512-fyQIhGDhzfc9pK2kH6Pl9c4BDJGfMkPqkyIgYDthyNYoNg3wVhoJMMh19WS4Up/1KMPFVpNsT2q3WmXn2N1m6g==';
 const radixRevision = 'bde33b13aa5848555f5512ac12155930fb4beb7d';
-const radixLicenseText = readFileSync(join(root, 'node_modules', radixName, 'LICENSE'), 'utf8');
-
-function radixNotice() {
-  return [
-    '# Third-Party Notices',
-    '',
-    '## Radix Icons',
-    '',
-    `- Component: ${radixName}`,
-    `- Version: ${radixVersion}`,
-    `- Revision: ${radixRevision}`,
-    '- Source: https://github.com/radix-ui/icons',
-    '- License: MIT',
-    '- Use surface: external runtime dependency; may be bundled by downstream applications',
-    '- Modified or copied by Comins: no',
-    '',
-    '<!-- radix-icons-used-exports:start -->',
-    '- `ChevronRightIcon`',
-    '<!-- radix-icons-used-exports:end -->',
-    '',
-    radixLicenseText.trimEnd(),
-    '',
-  ].join('\n');
-}
 
 function fixture({
-  files = ['dist', 'DESIGN.md', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md'],
-  dependencies = { [radixName]: radixVersion },
+  files = ['dist', 'DESIGN.md', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES'],
+  dependencies = {},
   optionalDependencies,
   includeLicense = true,
   includeNotice = true,
   indexDeclaration = 'export declare const value: number;\n',
-  indexSource = `import { ChevronRightIcon } from "${radixName}";\nexport const value = ChevronRightIcon;\n`,
+  indexSource = 'export const value = 1;\n',
+  extraDeclarations = {},
+  peerDependenciesMeta = { react: { optional: true }, 'react-dom': { optional: true } },
   mapSources = ['../src/index.ts'],
   packageName = 'comins-table',
 } = {}) {
@@ -64,10 +43,12 @@ function fixture({
     writeFileSync(join(cwd, 'dist', `${entry}.d.ts`), 'export declare const value: number;\n');
   }
   writeFileSync(join(cwd, 'dist', 'index.d.ts'), indexDeclaration);
+  for (const [name, declaration] of Object.entries(extraDeclarations)) writeFileSync(join(cwd, 'dist', `${name}.d.ts`), declaration);
   writeFileSync(join(cwd, 'DESIGN.md'), '# Design Contract\n');
   writeFileSync(join(cwd, 'README.md'), '# Fixture\n');
   writeFileSync(join(cwd, 'CHANGELOG.md'), '# Changes\n');
-  if (includeNotice) writeFileSync(join(cwd, 'THIRD_PARTY_NOTICES.md'), radixNotice());
+  writeIconFixture(cwd);
+  if (!includeNotice) rmSync(join(cwd, 'THIRD_PARTY_NOTICES.md'));
   if (includeLicense) writeFileSync(join(cwd, 'LICENSE'), 'MIT\n');
   const packageJson = {
     name: packageName,
@@ -76,6 +57,7 @@ function fixture({
     files,
     dependencies,
     optionalDependencies,
+    peerDependenciesMeta,
     scripts: {
       prepack: "node -e \"require('node:fs').writeFileSync('should-not-exist','blocked')\"",
     },
@@ -93,25 +75,11 @@ function fixture({
         license: packageJson.license,
         dependencies,
         optionalDependencies,
+        peerDependenciesMeta,
       },
-      ...(dependencies?.[radixName] === radixVersion ? {
-        [`node_modules/${radixName}`]: {
-          version: radixVersion,
-          license: 'MIT',
-          integrity: radixIntegrity,
-        },
-      } : {}),
+      ...Object.fromEntries(Object.keys(dependencies ?? {}).map((name) => [`node_modules/${name}`, { version: '1.3.2', license: 'MIT' }])),
     },
   }));
-  if (dependencies?.[radixName] === radixVersion) {
-    mkdirSync(join(cwd, 'node_modules', radixName), { recursive: true });
-    writeFileSync(join(cwd, 'node_modules', radixName, 'LICENSE'), radixLicenseText);
-    mkdirSync(join(cwd, 'src'), { recursive: true });
-    writeFileSync(
-      join(cwd, 'src', 'table-icons.tsx'),
-      `import { ChevronRightIcon } from "${radixName}";\n`,
-    );
-  }
   return cwd;
 }
 
@@ -129,7 +97,7 @@ test('creates one ignored-script artifact covered by the files allow-list', () =
     const result = run(cwd);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '');
-    assert.match(result.stdout, /^[a-z0-9._-]+\.tgz\n$/i);
+    assert.match(result.stdout, /^\.local\/package-artifacts\/candidate-[a-z0-9]+\/[a-z0-9._-]+\.tgz\n$/i);
     assert.equal(existsSync(join(cwd, result.stdout.trim())), true);
     assert.equal(existsSync(join(cwd, 'should-not-exist')), false);
   } finally {
@@ -227,8 +195,8 @@ test('fails when shipped JavaScript contains a node_modules bundle region', () =
   }
 });
 
-test('fails when the Comins bundle drops the Radix external import', () => {
-  const cwd = fixture({ indexSource: 'export const value = 1;\n' });
+test('fails when the Comins bundle retains a Radix runtime import', () => {
+  const cwd = fixture({ indexSource: `import { ChevronRightIcon } from '${radixName}';\n` });
   try {
     const result = run(cwd);
     assert.equal(result.status, 1);
@@ -240,7 +208,7 @@ test('fails when the Comins bundle drops the Radix external import', () => {
 });
 
 test('fails when a public declaration exposes Radix or private icon primitives', () => {
-  for (const leaked of [radixName, 'CominsTableIconButton']) {
+  for (const leaked of [radixName, 'CominsTableIconButton', 'NeutralIcon', 'iconData']) {
     const cwd = fixture({ indexDeclaration: `export declare const leaked: typeof import("${leaked}");\n` });
     try {
       const result = run(cwd);
@@ -251,4 +219,43 @@ test('fails when a public declaration exposes Radix or private icon primitives',
       rmSync(cwd, { recursive: true, force: true });
     }
   }
+});
+
+test('fails when private icon types leak through a transitive declaration', () => {
+  const cwd = fixture({ indexDeclaration: 'export * from "./hidden";\n', extraDeclarations: { hidden: 'export declare const NeutralIcon: unknown;\n' } });
+  try { assert.equal(run(cwd).stderr, failure); }
+  finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('accepts private emitted declarations outside the public import closure', () => {
+  const cwd = fixture({ extraDeclarations: { 'table-icons': 'export declare const NeutralIcon: unknown;\n' } });
+  try { const result = run(cwd); assert.equal(result.status, 0, result.stderr); }
+  finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('fails when copied license text or optional framework metadata is missing', () => {
+  for (const mutate of [
+    (cwd) => rmSync(join(cwd, 'THIRD_PARTY_LICENSES/radix-icons-MIT.txt')),
+    (cwd) => writeFileSync(join(cwd, 'THIRD_PARTY_LICENSES/radix-icons-MIT.txt'), 'MIT\n'),
+    (cwd) => {
+      const manifest = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
+      manifest.peerDependenciesMeta.react.optional = false;
+      writeFileSync(join(cwd, 'package.json'), JSON.stringify(manifest));
+    },
+  ]) {
+    const cwd = fixture();
+    try { mutate(cwd); const result = run(cwd); assert.equal(result.status, 1); assert.equal(result.stderr, failure); }
+    finally { rmSync(cwd, { recursive: true, force: true }); }
+  }
+});
+
+test('retains an existing root tarball and creates each candidate in its own directory', () => {
+  const cwd = fixture();
+  writeFileSync(join(cwd, 'comins-table-1.0.0.tgz'), 'user-owned placeholder');
+  try {
+    const first = run(cwd); const second = run(cwd);
+    assert.equal(first.status, 0, first.stderr); assert.equal(second.status, 0, second.stderr);
+    assert.notEqual(first.stdout, second.stdout);
+    assert.equal(readFileSync(join(cwd, 'comins-table-1.0.0.tgz'), 'utf8'), 'user-owned placeholder');
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

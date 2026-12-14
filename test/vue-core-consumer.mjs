@@ -60,7 +60,7 @@ try {
       noUncheckedIndexedAccess: true, skipLibCheck: false, types: [], lib: ["ES2022", "DOM", "DOM.Iterable"], noEmit: true },
     files: ["consumer.ts", "styles.d.ts"],
   }));
-  const tsc = resolve(repository, "node_modules/.bin/tsc");
+  const tsc = resolve(repository, "node_modules/typescript/bin/tsc");
   await check("Vue + packed Core strict types without React", () => run(tsc, ["-p", "tsconfig.json"]));
   const declaration = resolve(consumer, "node_modules/comins-table/dist/core.d.ts");
   renameSync(declaration, `${declaration}.held`);

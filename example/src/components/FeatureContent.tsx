@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
+import { getPlaygroundFramework } from "../docs/playgroundFramework";
 import { findFeature } from "../features/featureRegistry";
 import type { FeatureId } from "../features/types";
 import { defineLocalizedText, usePlaygroundLocale } from "../i18n/playground-locale";
 
+const VueFeatureHost = lazy(() => import("../../vue/VueFeatureHost"));
 let mountCounter = 0;
 
 export function FeatureContent({ featureId }: { featureId: FeatureId }) {
@@ -44,7 +46,11 @@ export function FeatureContent({ featureId }: { featureId: FeatureId }) {
       <span className="sr-only" data-testid="mount-id">
         {mountId}
       </span>
-      <FeatureComponent />
+      {getPlaygroundFramework() === "vue" ? (
+        <Suspense fallback={<p role="status">{text(defineLocalizedText("Vue 예제 준비 중", "Loading Vue example"))}</p>}>
+          <VueFeatureHost featureId={featureId} locale={locale} />
+        </Suspense>
+      ) : <FeatureComponent />}
     </section>
   );
 }

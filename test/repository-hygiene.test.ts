@@ -95,6 +95,7 @@ describe('repository hygiene', () => {
       'styles.css',
       'CHANGELOG.md',
       'THIRD_PARTY_NOTICES.md',
+      'THIRD_PARTY_LICENSES',
     ]);
     for (const path of ['scripts', 'test', 'reports', '.githooks', '.local']) {
       expect(packageJson.files).not.toContain(path);

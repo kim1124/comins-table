@@ -1,10 +1,21 @@
-import {
-  CaretSortIcon,
-  ChevronRightIcon,
-  DragHandleDots2Icon,
-  MagnifyingGlassIcon,
-} from "@radix-ui/react-icons";
 import * as React from "react";
+
+import { iconData } from "./shared/icon-data";
+
+// Private renderer shared by the React library and Playground. Geometry and
+// license provenance stay independent from the framework in src/shared/.
+export const NeutralIcon = React.forwardRef<
+  SVGSVGElement,
+  React.SVGProps<SVGSVGElement> & { name: keyof typeof iconData }
+>(function NeutralIcon({ name, color = "currentColor", ...props }, ref) {
+  const { paths, ...svg } = iconData[name];
+
+  return (
+    <svg {...svg} {...props} ref={ref}>
+      {paths.map((path, index) => <path {...path} fill={color} key={index} />)}
+    </svg>
+  );
+});
 
 export type CominsTableIconName =
   | "columnMove"
@@ -16,24 +27,23 @@ export type CominsTableIconName =
   | "sortUnsorted";
 
 const icons = {
-  columnMove: DragHandleDots2Icon,
-  disclosureCollapsed: ChevronRightIcon,
-  disclosureExpanded: ChevronRightIcon,
-  filter: MagnifyingGlassIcon,
-  sortAscending: ChevronRightIcon,
-  sortDescending: ChevronRightIcon,
-  sortUnsorted: CaretSortIcon,
+  columnMove: "DragHandleDots2Icon",
+  disclosureCollapsed: "ChevronRightIcon",
+  disclosureExpanded: "ChevronRightIcon",
+  filter: "MagnifyingGlassIcon",
+  sortAscending: "ChevronRightIcon",
+  sortDescending: "ChevronRightIcon",
+  sortUnsorted: "CaretSortIcon",
 } as const;
 
 export function CominsTableIcon({ className, name }: { className?: string; name: CominsTableIconName }) {
-  const Icon = icons[name];
-
   return (
-    <Icon
+    <NeutralIcon
       aria-hidden="true"
       className={["comins-table-icon", className].filter(Boolean).join(" ")}
       data-comins-icon={name}
       focusable="false"
+      name={icons[name]}
     />
   );
 }

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { iconEvidence, iconLicense, iconNotice, writeIconFixture } from './icon-license-fixture.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const checker = join(repositoryRoot, 'scripts', 'check-licenses.mjs');
@@ -53,7 +54,7 @@ const radixVersion = '1.3.2';
 const radixIntegrity = 'sha512-fyQIhGDhzfc9pK2kH6Pl9c4BDJGfMkPqkyIgYDthyNYoNg3wVhoJMMh19WS4Up/1KMPFVpNsT2q3WmXn2N1m6g==';
 const radixRevision = 'bde33b13aa5848555f5512ac12155930fb4beb7d';
 const radixSource = 'https://github.com/radix-ui/icons';
-const radixLicenseText = readFileSync(join(repositoryRoot, 'node_modules', radixName, 'LICENSE'), 'utf8');
+const radixLicenseText = iconLicense;
 const radixCoreExports = [
   'CaretSortIcon',
   'ChevronLeftIcon',
@@ -62,8 +63,6 @@ const radixCoreExports = [
   'DoubleArrowRightIcon',
   'DragHandleDots2Icon',
   'MagnifyingGlassIcon',
-  'ThickArrowDownIcon',
-  'ThickArrowUpIcon',
 ];
 const reservedFontNames = [
   'Spoqa Han Sans',
@@ -162,46 +161,16 @@ function fixture({
 }
 
 function radixNotice(exports = radixCoreExports) {
-  return [
-    '# Third-Party Notices',
-    '',
-    '## Radix Icons',
-    '',
-    `Component: ${radixName}`,
-    `Version: ${radixVersion}`,
-    `Revision: ${radixRevision}`,
-    `Source: ${radixSource}`,
-    'License: MIT',
-    'Use surface: external runtime dependency; may be bundled by downstream applications',
-    'Modified or copied by Comins: no',
-    '',
-    '<!-- radix-icons-used-exports:start -->',
-    ...exports.slice().sort().map((name) => `- \`${name}\``),
-    '<!-- radix-icons-used-exports:end -->',
-    '',
-    radixLicenseText.trimEnd(),
-    '',
-  ].join('\n');
+  return iconNotice.replace(/<!-- radix-icons-used-exports:start -->[\s\S]*?<!-- radix-icons-used-exports:end -->/,
+    ['<!-- radix-icons-used-exports:start -->', ...exports.slice().sort().map((name) => `- \`${name}\``), '<!-- radix-icons-used-exports:end -->'].join('\n'));
 }
 
 function radixFixture() {
   const root = fixture({
     packageName: 'comins-table',
-    entries: [{
-      name: radixName,
-      version: radixVersion,
-      license: 'MIT',
-      integrity: radixIntegrity,
-      dev: false,
-    }],
+    entries: [],
   });
-  write(root, `node_modules/${radixName}/LICENSE`, radixLicenseText);
-  write(
-    root,
-    'src/table-icons.tsx',
-    `import { ${radixCoreExports.join(', ')} } from "${radixName}";\n`,
-  );
-  write(root, 'THIRD_PARTY_NOTICES.md', radixNotice());
+  writeIconFixture(root);
   return root;
 }
 
@@ -503,6 +472,22 @@ test('rejects an unsafe artifact path without echoing it', () => {
   }
 });
 
+test('rejects artifact optional peer metadata drift', () => {
+  const root = fixture();
+  const manifest = readJson(root, 'package.json');
+  manifest.peerDependenciesMeta = { react: { optional: true } };
+  writeJson(root, 'package.json', manifest);
+  const lock = readJson(root, 'package-lock.json');
+  lock.packages[''].peerDependenciesMeta = manifest.peerDependenciesMeta;
+  writeJson(root, 'package-lock.json', lock);
+  const packageRoot = join(root, 'artifact', 'package');
+  write(root, 'artifact/package/LICENSE', 'MIT\n');
+  writeJson(root, 'artifact/package/package.json', { ...manifest, peerDependenciesMeta: { react: { optional: false } } });
+  execFileSync('tar', ['-czf', 'fixture.tgz', '-C', 'artifact', 'package'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  try { expectStructuralFailure(run(root, '--artifact', 'fixture.tgz')); }
+  finally { remove(root); }
+});
+
 test('rejects an artifact without the Comins license', () => {
   const root = fixture();
   const packageRoot = join(root, 'artifact', 'package');
@@ -723,7 +708,7 @@ test('blocks the exact current non-automatic dependencies without approvals', ()
   }
 });
 
-test('accepts the exact Radix icon dependency, upstream license, notice, and source inventory', () => {
+test('accepts exact copied icon source, geometry, license, notice and inventory without a runtime dependency', () => {
   const root = radixFixture();
   try {
     expectSuccess(run(root));
@@ -732,24 +717,76 @@ test('accepts the exact Radix icon dependency, upstream license, notice, and sou
   }
 });
 
-test('rejects Radix version, integrity, license, notice, and source inventory drift', () => {
+test('requires the Vue renderer using registered icon data to appear in the use inventory', () => {
+  const root = radixFixture();
+  const path = 'src/vue/icons.ts';
+  try {
+    expectSuccess(run(root));
+    const evidence = readJson(root, 'test/fixtures/icon-license/provenance.json');
+    evidence.uses = evidence.uses.filter((use) => use.path !== path);
+    writeJson(root, 'test/fixtures/icon-license/provenance.json', evidence);
+    write(root, path, `import { iconData } from '../shared/icon-data';\nexport const renderIcon = () => iconData.CaretSortIcon;\n`);
+    expectStructuralFailure(run(root));
+    evidence.uses.push({ path, exports: ['CaretSortIcon'] });
+    writeJson(root, 'test/fixtures/icon-license/provenance.json', evidence);
+    expectSuccess(run(root));
+  } finally { remove(root); }
+});
+
+for (const block of ['script', 'script setup']) {
+  test(`requires an inline Vue SFC ${block} icon importer to appear in the use inventory`, () => {
+    const root = radixFixture();
+    const path = 'src/vue/InlineIcon.vue';
+    try {
+      expectSuccess(run(root));
+      write(root, path, `<${block} lang="ts">\nimport { iconData } from '../shared/icon-data';\nconst icon = iconData.CaretSortIcon;\n</${block.split(' ')[0]}>\n<template><span /></template>\n`);
+      expectStructuralFailure(run(root));
+      const evidence = readJson(root, 'test/fixtures/icon-license/provenance.json');
+      evidence.uses.push({ path, exports: ['CaretSortIcon'] });
+      writeJson(root, 'test/fixtures/icon-license/provenance.json', evidence);
+      expectSuccess(run(root));
+    } finally { remove(root); }
+  });
+}
+
+test('rejects an unregistered duplicate of the known copied SVG module', () => {
+  const root = radixFixture();
+  try {
+    expectSuccess(run(root));
+    write(root, 'src/unregistered-icon-data.ts', readFileSync(join(root, iconEvidence.sourceModule.path)));
+    expectStructuralFailure(run(root));
+  } finally { remove(root); }
+});
+
+test('rejects a known copied SVG path embedded in an unregistered JSX source', () => {
+  const root = radixFixture();
+  const shapes = readJson(root, iconEvidence.shapeFixture.path);
+  try {
+    expectSuccess(run(root));
+    write(root, 'example/src/unregistered-icon.tsx', `export const Unregistered = () => <svg><path d=${JSON.stringify(shapes.CaretSortIcon.paths[0].d)} /></svg>;\n`);
+    expectStructuralFailure(run(root));
+  } finally { remove(root); }
+});
+
+test('rejects copied icon provenance, source, shape, license, notice and runtime boundary drift', () => {
   const cases = [
     (root) => {
       const manifest = readJson(root, 'package.json');
       const lockfile = readJson(root, 'package-lock.json');
-      manifest.dependencies[radixName] = '^1.3.2';
-      lockfile.packages[''].dependencies[radixName] = '^1.3.2';
+      manifest.dependencies[radixName] = '1.3.2';
+      lockfile.packages[''].dependencies[radixName] = '1.3.2';
+      lockfile.packages[`node_modules/${radixName}`] = { version: '1.3.2', license: 'MIT' };
       writeJson(root, 'package.json', manifest);
       writeJson(root, 'package-lock.json', lockfile);
     },
     (root) => {
-      const lockfile = readJson(root, 'package-lock.json');
-      lockfile.packages[`node_modules/${radixName}`].integrity = 'sha512-invalid';
-      writeJson(root, 'package-lock.json', lockfile);
+      const evidence = readJson(root, 'test/fixtures/icon-license/provenance.json');
+      evidence.sourceIntegrity = 'sha512-invalid';
+      writeJson(root, 'test/fixtures/icon-license/provenance.json', evidence);
     },
     (root) => write(
       root,
-      `node_modules/${radixName}/LICENSE`,
+      iconEvidence.licenseFile.path,
       radixLicenseText.replace('Copyright (c) 2022 WorkOS', 'Copyright removed'),
     ),
     (root) => write(
@@ -759,9 +796,19 @@ test('rejects Radix version, integrity, license, notice, and source inventory dr
     ),
     (root) => write(
       root,
-      'src/table-icons.tsx',
-      `import { ${radixCoreExports.slice(1).join(', ')} } from "${radixName}";\n`,
+      iconEvidence.sourceModule.path,
+      readFileSync(join(root, iconEvidence.sourceModule.path), 'utf8').replace('width: 15', 'width: 16'),
     ),
+    (root) => write(root, iconEvidence.shapeFixture.path, '{}\n'),
+    (root) => write(root, iconEvidence.sourceFixture.path, 'changed upstream source\n'),
+    (root) => write(root, 'src/table-icons.tsx', `export { CaretSortIcon } from '${radixName}';\n`),
+    (root) => write(root, 'src/table-icons.tsx', `const load = () => import('${radixName}');\n`),
+    (root) => write(root, 'THIRD_PARTY_NOTICES.md', radixNotice(radixCoreExports.slice(1))),
+    (root) => {
+      const evidence = readJson(root, 'test/fixtures/icon-license/provenance.json');
+      evidence.uses = [];
+      writeJson(root, 'test/fixtures/icon-license/provenance.json', evidence);
+    },
   ];
 
   for (const mutate of cases) {

@@ -1,7 +1,11 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
   collectDocumentationContractEvidence,
+  collectTypeScriptExports,
   loadDocumentationManifest,
   validateDocumentationContract,
 } from "../scripts/check-documentation-contract.mjs";
@@ -17,6 +21,131 @@ function validate(nextManifest: typeof manifest) {
 describe("documentation contract", () => {
   it("matches the current feature, route, evidence, and public export inventory", () => {
     expect(validate(manifest)).toEqual([]);
+  });
+
+  it("requires a framework classification for every public API entry", () => {
+    const nextManifest = structuredClone(manifest);
+    delete nextManifest.publicApi.entrypoints["comins-table/vue"].framework;
+    expect(validate(nextManifest)).toContain(
+      "entrypoint comins-table/vue has invalid or missing framework classification",
+    );
+  });
+
+  it("rejects unknown framework classifications", () => {
+    const nextManifest = structuredClone(manifest);
+    nextManifest.publicApi.entrypoints["comins-table/core"].framework = "shared";
+    expect(validate(nextManifest)).toContain(
+      "entrypoint comins-table/core has invalid or missing framework classification",
+    );
+  });
+
+  it.each([
+    ["comins-table", "neutral", "react"],
+    ["comins-table/clipboard", "neutral", "react"],
+    ["comins-table/selection", "neutral", "react"],
+    ["comins-table/core", "react", "neutral"],
+    ["comins-table/vue", "react", "vue"],
+  ])("rejects an incorrect framework for %s", (specifier, incorrect, expected) => {
+    const nextManifest = structuredClone(manifest);
+    nextManifest.publicApi.entrypoints[specifier].framework = incorrect;
+    expect(validate(nextManifest)).toContain(`entrypoint ${specifier} must use framework ${expected}`);
+  });
+
+  it("checks all package API entries even when React consumers omit Vue", () => {
+    const nextManifest = structuredClone(manifest);
+    delete nextManifest.publicApi.entrypoints["comins-table/vue"];
+    expect(validate(nextManifest)).toContain(
+      "package API entrypoint inventory has unclassified values: comins-table/vue",
+    );
+    const nextEvidence = structuredClone(evidence);
+    nextEvidence.packageApiEntrypoints.push("comins-table/unrecorded");
+    expect(validateDocumentationContract(root, manifest, nextEvidence)).toContain(
+      "package API entrypoint inventory has unclassified values: comins-table/unrecorded",
+    );
+  });
+
+  it("detects missing and unrecorded Vue exports independently from root exports", () => {
+    const nextManifest = structuredClone(manifest);
+    nextManifest.publicApi.entrypoints["comins-table/vue"].exports = ["CominsMissingVueApi"];
+    const violations = validate(nextManifest);
+    expect(violations).toContain(
+      "entrypoint comins-table/vue has unclassified values: CominsCellComponent, CominsCellEventPayload, CominsCellRenderPayload, CominsCellSlotPayload, CominsColumnLayout, CominsColumnPinned, CominsContentSlotPayload, CominsCopyTarget, CominsHeaderComponent, CominsHeaderRenderPayload, CominsHeaderSlotPayload, CominsInputCommitEvent, CominsRowEventPayload, CominsSelectedCell, CominsTable, CominsTableColumn, CominsTableColumnGroup, CominsTableComponentOption, CominsTableMenuItem, CominsTableProps, CominsTableRef, CominsTableTheme, CominsTreeSlotPayload, CominsVirtualListItem, createCominsTableTransferCoordinator, useCominsViewport", "CominsVirtualListItem",
+    );
+    expect(violations).toContain("entrypoint comins-table/vue has stale values: CominsMissingVueApi");
+  });
+
+  it("collects the explicit generic SFC facade exports from source without dist", () => {
+    // This fixture has source files only. The stock TS7 API owns export-name
+    // inventory; vue-tsc separately verifies the generic SFC's actual types.
+    const sourceOnlyRoot = mkdtempSync(resolve(tmpdir(), "comins-docs-vue-source-"));
+    try {
+      writeFileSync(resolve(sourceOnlyRoot, "tsconfig.json"), JSON.stringify({
+        compilerOptions: { module: "ESNext", moduleResolution: "Bundler", noEmit: true, types: [] },
+        include: ["*.ts"],
+      }));
+      writeFileSync(resolve(sourceOnlyRoot, "vue.ts"),
+        readFileSync(resolve(root, "src/vue.ts"), "utf8")
+          .replace("./vue/CominsTable.vue", "./CominsTable.vue")
+          .replace("./vue/types", "./types"));
+      writeFileSync(resolve(sourceOnlyRoot, "types.ts"), [
+        "export type CominsTableColumn<TData extends object> = { field: keyof TData };",
+        "export type CominsTableProps<TData extends object> = { data: readonly TData[] };",
+        "export type CominsCellSlotPayload<TData extends object> = { row: TData };",
+        "export type CominsContentSlotPayload = { defaultContent: unknown };",
+        "export type CominsCellEventPayload<TData extends object> = { row: TData; event: MouseEvent };",
+        "export type CominsCellRenderPayload<TData extends object> = { row: TData; value: unknown };",
+        "export type CominsHeaderRenderPayload<TData extends object> = { field: keyof TData };",
+        "export type CominsHeaderSlotPayload<TData extends object> = { field: keyof TData; defaultContent: unknown };",
+        "export type CominsRowEventPayload<TData extends object> = { row: TData; event: MouseEvent };",
+        "export type CominsTableRef<TData extends object> = { getSelectedRows: () => TData[] };",
+        "export type CominsSelectedCell = { rowId: string | number; columnId: string; value: unknown };",
+        "export type CominsTableTheme = { density: string };",
+      ].join("\n"));
+      writeFileSync(resolve(sourceOnlyRoot, "CominsTable.vue"),
+        '<script setup lang="ts" generic="TData extends object">\n'
+        + "defineProps<{ data: readonly TData[] }>();\n</script>\n<template><table /></template>\n");
+      expect(collectTypeScriptExports(sourceOnlyRoot, {
+        "comins-table/vue": { source: "vue.ts", framework: "vue" },
+      })).toEqual({
+        "comins-table/vue": ["CominsCellComponent", "CominsCellEventPayload", "CominsCellRenderPayload", "CominsCellSlotPayload", "CominsColumnLayout", "CominsColumnPinned", "CominsContentSlotPayload", "CominsCopyTarget", "CominsHeaderComponent", "CominsHeaderRenderPayload", "CominsHeaderSlotPayload", "CominsInputCommitEvent", "CominsRowEventPayload", "CominsSelectedCell", "CominsTable", "CominsTableColumn", "CominsTableColumnGroup", "CominsTableComponentOption", "CominsTableMenuItem", "CominsTableProps", "CominsTableRef", "CominsTableTheme", "CominsTreeSlotPayload", "CominsVirtualListItem", "createCominsTableTransferCoordinator", "useCominsViewport"],
+      });
+    } finally {
+      rmSync(sourceOnlyRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the React shipped inventory separate from the experimental Vue subset", () => {
+    expect(manifest.features.filter((feature) => feature.status === "shipped")).toHaveLength(28);
+    expect(manifest.frameworkSupport.react).toEqual({ status: "shipped", featureInventory: "features" });
+    const nextManifest = structuredClone(manifest);
+    nextManifest.frameworkSupport.vue.status = "shipped";
+    nextManifest.frameworkSupport.vue.shippedFeatureIds = ["basic"];
+    expect(validate(nextManifest)).toContain(
+      "Vue minimal Table preview must remain experimental with no shipped features",
+    );
+  });
+
+  it("rejects a stale Vue stage, full parity claims and missing preview guides", () => {
+    const nextManifest = structuredClone(manifest);
+    nextManifest.frameworkSupport.vue.stage = "build-type-scaffold";
+    nextManifest.frameworkSupport.vue.fullParity = "shipped";
+    delete nextManifest.frameworkSupport.vue.guides.ko;
+    expect(validate(nextManifest)).toEqual(expect.arrayContaining([
+      "Vue minimal Table preview must remain experimental with no shipped features",
+      "Vue full React feature parity must remain deferred",
+      "Vue preview must have its ko guide: docs/ko/28-vue-preview.md",
+    ]));
+  });
+
+  it("rejects missing, invented and duplicate Vue preview capabilities", () => {
+    const nextManifest = structuredClone(manifest);
+    nextManifest.frameworkSupport.vue.capabilities = ["sorting", "sorting", "tree-grid"];
+    expect(validate(nextManifest)).toEqual(expect.arrayContaining([
+      "Vue preview capabilities has unclassified values: tree-grid",
+      "Vue preview capabilities contains duplicate values",
+    ]));
+    expect(validate(nextManifest).some((violation: string) =>
+      violation.startsWith("Vue preview capabilities has stale values:") && violation.includes("row-selection"))).toBe(true);
   });
 
   it("fails when a public export loses its documentation classification", () => {

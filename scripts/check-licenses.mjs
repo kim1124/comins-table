@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
-import {
-  isImportDeclaration,
-  isNamedImports,
-  isStringLiteral,
-} from 'typescript/unstable/ast';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { parse } from '@vue/compiler-sfc';
+import { SyntaxKind } from 'typescript/unstable/ast';
 import { API } from 'typescript/unstable/sync';
 
 const STRUCTURAL_FAILURE = 'license-check: failed\n';
@@ -124,8 +122,6 @@ const RADIX_ICON_EXPORT_ALLOWLIST = new Set([
   'DoubleArrowRightIcon',
   'DragHandleDots2Icon',
   'MagnifyingGlassIcon',
-  'ThickArrowDownIcon',
-  'ThickArrowUpIcon',
 ]);
 const RADIX_NOTICE_START = '<!-- radix-icons-used-exports:start -->';
 const RADIX_NOTICE_END = '<!-- radix-icons-used-exports:end -->';
@@ -456,11 +452,11 @@ function collectSourceFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = resolve(directory, entry.name);
     if (entry.isDirectory()) return collectSourceFiles(path);
-    return /\.[cm]?[jt]sx?$/.test(entry.name) ? [path] : [];
+    return /(?:\.[cm]?[jt]sx?|\.vue)$/.test(entry.name) ? [path] : [];
   });
 }
 
-function collectRadixImports(root) {
+function inspectIconSource(root, evidence) {
   const sourceRoot = resolve(root, 'src');
   const exampleRoot = resolve(root, 'example', 'src');
   const files = [
@@ -468,44 +464,86 @@ function collectRadixImports(root) {
     ...collectSourceFiles(exampleRoot),
   ];
   if (files.length === 0) throw new Error('missing source inventory');
+  const registeredModule = resolve(root, evidence.sourceModule.path);
+  const registeredUses = new Set(evidence.uses.map((use) => resolve(root, use.path)));
+  const shapes = readJson(resolve(root, evidence.shapeFixture.path));
+  const knownPaths = new Set(Object.values(shapes).flatMap((shape) => shape.paths.map((path) => path.d)));
 
+  const temporary = mkdtempSync(resolve(tmpdir(), 'comins-icon-source-'));
   const api = new API();
-  const snapshot = api.updateSnapshot({ openFiles: files });
-  const imports = new Set();
-
+  let snapshot;
   try {
-    for (const file of files) {
-      const sourceFile = snapshot.getDefaultProjectForFile(file)?.program.getSourceFile(file);
+    const syntaxFiles = files.flatMap((file, index) => {
+      if (!file.endsWith('.vue')) return [{ file, syntaxPath: file }];
+      const { descriptor, errors } = parse(readFileSync(file, 'utf8'), { filename: file });
+      if (errors.length) throw new Error('invalid SFC icon source');
+      return [descriptor.script, descriptor.scriptSetup].filter(Boolean).map((block, blockIndex) => {
+        if (block.src || !['js', 'ts', 'jsx', 'tsx'].includes(block.lang ?? 'js')) throw new Error('unsupported SFC icon script');
+        const syntaxPath = resolve(temporary, `${index}-${blockIndex}.${block.lang ?? 'js'}`);
+        writeFileSync(syntaxPath, block.content);
+        return { file, syntaxPath };
+      });
+    });
+    snapshot = api.updateSnapshot({ openFiles: syntaxFiles.map(({ syntaxPath }) => syntaxPath) });
+    for (const { file, syntaxPath } of syntaxFiles) {
+      const project = snapshot.getDefaultProjectForFile(syntaxPath);
+      const sourceFile = project?.program.getSourceFile(syntaxPath);
       if (!sourceFile) throw new Error('missing source file');
+      if (file.endsWith('.vue') && project.program.getSyntacticDiagnostics(syntaxPath).length) throw new Error('invalid SFC icon script');
 
-      for (const statement of sourceFile.statements) {
-        if (!isImportDeclaration(statement) || !isStringLiteral(statement.moduleSpecifier)) continue;
-        const specifier = statement.moduleSpecifier.text;
-        if (file.startsWith(exampleRoot) && /(?:^|\/)table-icons(?:\.[jt]sx?)?$/.test(specifier)) {
-          throw new Error('private icon boundary');
+      function rejectRadix(literal) {
+        if (literal && [SyntaxKind.StringLiteral, SyntaxKind.NoSubstitutionTemplateLiteral].includes(literal.kind)
+          && literal.text.startsWith(RADIX_ICONS.name)) throw new Error('Radix runtime import');
+      }
+      function inspectIconDependency(literal) {
+        rejectRadix(literal);
+        if (!literal || ![SyntaxKind.StringLiteral, SyntaxKind.NoSubstitutionTemplateLiteral].includes(literal.kind)
+          || !literal.text.startsWith('.')) return;
+        const target = resolve(dirname(file), literal.text).replace(/\.js$/, '.ts');
+        if ((target === registeredModule || `${target}.ts` === registeredModule) && !registeredUses.has(file)) {
+          throw new Error('missing copied icon use provenance');
         }
-        if (!specifier.startsWith(RADIX_ICONS.name)) continue;
-        if (specifier !== RADIX_ICONS.name) throw new Error('invalid Radix module specifier');
-
-        const clause = statement.importClause;
-        const bindings = clause?.namedBindings;
-        if (clause?.name || !bindings || !isNamedImports(bindings)) {
-          throw new Error('invalid Radix import style');
+      }
+      function walk(node) {
+        // Detect exact copies of these recorded glyphs, not arbitrary third-party material.
+        if (file !== registeredModule && [SyntaxKind.StringLiteral, SyntaxKind.NoSubstitutionTemplateLiteral].includes(node.kind)
+          && knownPaths.has(node.text)) throw new Error('unregistered copied SVG geometry');
+        if ([SyntaxKind.ImportDeclaration, SyntaxKind.ExportDeclaration].includes(node.kind)) inspectIconDependency(node.moduleSpecifier);
+        else if (node.kind === SyntaxKind.ImportType) inspectIconDependency(node.argument?.literal);
+        else if (node.kind === SyntaxKind.ExternalModuleReference) inspectIconDependency(node.expression);
+        else if (node.kind === SyntaxKind.CallExpression && (node.expression.kind === SyntaxKind.ImportKeyword
+          || (node.expression.kind === SyntaxKind.Identifier && node.expression.text === 'require'))) inspectIconDependency(node.arguments[0]);
+        node.forEachChild((child) => { walk(child); });
+      }
+      walk(sourceFile);
+      if (file === registeredModule) {
+        const declarations = sourceFile.statements.flatMap((statement) => statement.declarationList?.declarations ?? []);
+        const declaration = declarations.find((item) => item.name.text === 'iconData');
+        function data(node) {
+          if (!node) throw new Error('missing icon data');
+          if ([SyntaxKind.AsExpression, SyntaxKind.SatisfiesExpression, SyntaxKind.ParenthesizedExpression].includes(node.kind)) return data(node.expression);
+          if (node.kind === SyntaxKind.StringLiteral) return node.text;
+          if (node.kind === SyntaxKind.NumericLiteral) return Number(node.text);
+          if (node.kind === SyntaxKind.ArrayLiteralExpression) return node.elements.map(data);
+          if (node.kind === SyntaxKind.ObjectLiteralExpression) {
+            const result = {};
+            for (const property of node.properties) {
+              if (property.kind !== SyntaxKind.PropertyAssignment || !property.name?.text || Object.hasOwn(result, property.name.text)) throw new Error('invalid static icon data');
+              result[property.name.text] = data(property.initializer);
+            }
+            return result;
+          }
+          throw new Error('non-data icon source');
         }
-        for (const element of bindings.elements) {
-          const name = element.propertyName?.text ?? element.name.text;
-          if (!RADIX_ICON_EXPORT_ALLOWLIST.has(name)) throw new Error('unapproved Radix export');
-          imports.add(name);
-        }
+        if (JSON.stringify(data(declaration?.initializer)) !== JSON.stringify(shapes)) throw new Error('copied geometry drift');
       }
     }
   } finally {
-    snapshot.dispose();
+    snapshot?.dispose();
     api.close();
+    rmSync(temporary, { recursive: true, force: true });
   }
 
-  if (imports.size === 0) throw new Error('empty Radix inventory');
-  return [...imports].sort();
 }
 
 function parseRadixNoticeInventory(notice) {
@@ -536,26 +574,52 @@ function inspectRadixIcons(root, manifest, lockfile) {
   if (!mustInspect) return;
 
   if (
-    declaredSections.length !== 1
-    || declaredSections[0] !== 'dependencies'
-    || manifest.dependencies[RADIX_ICONS.name] !== RADIX_ICONS.version
-    || lockfile.packages['']?.dependencies?.[RADIX_ICONS.name] !== RADIX_ICONS.version
+    declaredSections.length !== 0
+    || Object.keys(lockfile.packages).some((path) => path.endsWith(`node_modules/${RADIX_ICONS.name}`))
   ) {
     throw new Error('invalid Radix dependency boundary');
   }
-
-  const locked = lockfile.packages[`node_modules/${RADIX_ICONS.name}`];
-  if (
-    !locked
-    || locked.version !== RADIX_ICONS.version
-    || locked.license !== RADIX_ICONS.license
-    || locked.integrity !== RADIX_ICONS.integrity
-  ) {
-    throw new Error('invalid Radix lock evidence');
+  const evidence = readJson(resolve(root, 'test/fixtures/icon-license/provenance.json'));
+  const keys = ['schemaVersion', 'id', 'component', 'version', 'revision', 'source', 'sourceArtifact', 'sourceIntegrity', 'sourceArtifactFile', 'license', 'useSurface', 'modified', 'modifications', 'repositoryDistributed', 'packageDistributed', 'obligations', 'sourceModule', 'sourceFixture', 'shapeFixture', 'licenseFile', 'noticeFile', 'exports', 'shapes', 'uses'];
+  const exports = [...RADIX_ICON_EXPORT_ALLOWLIST].sort();
+  if (!exactKeys(evidence, keys) || evidence.schemaVersion !== 1 || evidence.id !== 'radix-icons-svg'
+    || evidence.component !== RADIX_ICONS.name || evidence.version !== RADIX_ICONS.version
+    || evidence.revision !== RADIX_ICONS.revision || evidence.source !== RADIX_ICONS.source
+    || evidence.sourceArtifact !== 'https://registry.npmjs.org/@radix-ui/react-icons/-/react-icons-1.3.2.tgz'
+    || evidence.sourceIntegrity !== RADIX_ICONS.integrity || evidence.sourceArtifactFile !== 'dist/react-icons.esm.js'
+    || evidence.license !== 'MIT' || evidence.useSurface !== 'copied-svg-geometry' || evidence.modified !== true
+    || !nonEmptyString(evidence.modifications) || evidence.repositoryDistributed !== true || evidence.packageDistributed !== true
+    || !uniqueStringList(evidence.obligations) || JSON.stringify(evidence.exports) !== JSON.stringify(exports)
+    || evidence.noticeFile !== 'THIRD_PARTY_NOTICES.md') throw new Error('invalid copied icon evidence');
+  const pinned = {
+    sourceModule: ['src/shared/icon-data.ts', null],
+    sourceFixture: ['test/fixtures/icon-license/radix-1.3.2-source.txt', '86d4e941c894b7d65bcff153daf79897b056b5322a0dcb41e2878c9e667cfea2'],
+    shapeFixture: ['test/fixtures/icon-license/radix-1.3.2-shapes.json', '586b3b0c553db8e8046d202629586fa52ba34b058a27ffd9fb3bc6690427fef3'],
+    licenseFile: ['THIRD_PARTY_LICENSES/radix-icons-MIT.txt', '0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138'],
+  };
+  for (const [key, [path, sha256]] of Object.entries(pinned)) {
+    const record = evidence[key];
+    if (!exactKeys(record, ['path', 'sha256']) || record.path !== path || !/^[a-f0-9]{64}$/.test(record.sha256)
+      || (sha256 !== null && record.sha256 !== sha256)
+      || createHash('sha256').update(readFileSync(resolve(root, path))).digest('hex') !== record.sha256) throw new Error('copied icon file drift');
   }
-
-  const upstreamLicensePath = resolve(root, 'node_modules', RADIX_ICONS.name, 'LICENSE');
-  if (!existsSync(upstreamLicensePath)) throw new Error('missing Radix license');
+  const shapes = readJson(resolve(root, evidence.shapeFixture.path));
+  if (JSON.stringify(Object.keys(shapes)) !== JSON.stringify(exports) || !Array.isArray(evidence.shapes)
+    || evidence.shapes.length !== exports.length || evidence.shapes.some((record, index) => !exactKeys(record, ['name', 'sha256'])
+      || record.name !== exports[index] || record.sha256 !== createHash('sha256').update(JSON.stringify(shapes[record.name])).digest('hex'))) throw new Error('shape inventory drift');
+  if (!Array.isArray(evidence.uses) || evidence.uses.length === 0) throw new Error('missing icon uses');
+  const used = new Set();
+  for (const use of evidence.uses) {
+    if (!exactKeys(use, ['path', 'exports']) || !/^(src|example\/src)\/[\w/.-]+\.(?:tsx?|vue)$/.test(use.path)
+      || use.path.split('/').includes('..') || !uniqueStringList(use.exports)) throw new Error('invalid icon use');
+    const source = readFileSync(resolve(root, use.path), 'utf8');
+    for (const name of use.exports) {
+      if (!RADIX_ICON_EXPORT_ALLOWLIST.has(name) || !source.includes(name)) throw new Error('icon use drift');
+      used.add(name);
+    }
+  }
+  if (JSON.stringify([...used].sort()) !== JSON.stringify(exports)) throw new Error('incomplete icon use inventory');
+  const upstreamLicensePath = resolve(root, evidence.licenseFile.path);
   const upstreamLicense = readFileSync(upstreamLicensePath, 'utf8').replace(/\r\n/g, '\n').trimEnd();
   if (upstreamLicense !== RADIX_LICENSE_TEXT) throw new Error('invalid Radix license');
 
@@ -569,16 +633,17 @@ function inspectRadixIcons(root, manifest, lockfile) {
     `Source: ${RADIX_ICONS.source}`,
     `License: ${RADIX_ICONS.license}`,
     RADIX_ICONS.copyright,
-    'Use surface: external runtime dependency; may be bundled by downstream applications',
-    'Modified or copied by Comins: no',
+    'Use surface: copied SVG geometry in the library and Playground; distributed in generated library JavaScript and Playground bundles',
+    'Modified or copied by Comins: yes;',
+    'THIRD_PARTY_LICENSES/radix-icons-MIT.txt',
     RADIX_LICENSE_TEXT,
   ]) {
     if (!notice.includes(evidence)) throw new Error('incomplete Radix notice');
   }
 
-  const sourceImports = collectRadixImports(root);
+  inspectIconSource(root, evidence);
   const noticeImports = parseRadixNoticeInventory(notice);
-  if (JSON.stringify(sourceImports) !== JSON.stringify(noticeImports)) {
+  if (JSON.stringify(exports) !== JSON.stringify(noticeImports)) {
     throw new Error('Radix inventory drift');
   }
 }
@@ -613,6 +678,7 @@ function inspectDependencies(root) {
       throw new Error('stale lock root');
     }
   }
+  if (JSON.stringify(manifest.peerDependenciesMeta ?? {}) !== JSON.stringify(lockRoot.peerDependenciesMeta ?? {})) throw new Error('stale optional peer metadata');
   const directNames = new Set(
     dependencySections.flatMap((section) => Object.keys(dependencyRecord(manifest[section]))),
   );
@@ -664,8 +730,7 @@ function safeArtifactPath(value) {
     || isAbsolute(value)
     || value.split(/[\\/]/).includes('..')
     || /[*?[\]]/.test(value)
-    || basename(value) !== value
-    || !/^[A-Za-z0-9._-]+\.tgz$/.test(value)
+    || !/^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.tgz$/.test(value)
   ) {
     throw new Error('invalid artifact path');
   }
@@ -734,12 +799,18 @@ function inspectArtifact(root, value) {
       throw new Error('packed dependency drift');
     }
   }
+  if (JSON.stringify(packedManifest.peerDependenciesMeta ?? {}) !== JSON.stringify(repositoryManifest.peerDependenciesMeta ?? {})) throw new Error('packed optional peer drift');
   if (
     Array.isArray(repositoryManifest.files)
     && repositoryManifest.files.includes('THIRD_PARTY_NOTICES.md')
     && !paths.includes('package/THIRD_PARTY_NOTICES.md')
   ) {
     throw new Error('missing packed notice');
+  }
+  if (repositoryManifest.name === 'comins-table') {
+    const licensePath = 'THIRD_PARTY_LICENSES/radix-icons-MIT.txt';
+    if (!paths.includes(`package/${licensePath}`) || readPackedFile(filename, licensePath) !== readFileSync(resolve(root, licensePath), 'utf8')) throw new Error('copied license drift');
+    if (readPackedFile(filename, 'THIRD_PARTY_NOTICES.md') !== readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.md'), 'utf8')) throw new Error('packed notice drift');
   }
 }
 

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { FeatureId } from "../features/types";
 import type { LocalizedText } from "../i18n/types";
 
-export type DocsCodeLanguage = "bash" | "css" | "ts" | "tsx";
+export type DocsCodeLanguage = "bash" | "css" | "ts" | "tsx" | "vue";
 
 export interface DocsCodeSample {
   code: string;
