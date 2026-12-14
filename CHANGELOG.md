@@ -2,6 +2,10 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
+## Unreleased
+
+- Update the XLSX ZIP dependency `@zip.js/zip.js` from 2.23.0 to 2.25.1.
+
 ## 0.2.5 - 2026-12-13
 
 ### Fixed
