@@ -10,7 +10,7 @@
 
 hook이 조회 결과와 편집을 Table에 연결하므로 일반적인 사용에서는 snapshot과 reducer를 직접 관리할 필요가 없습니다. 여기서 snapshot은 전체 건수·로딩된 block·요청 상태를 담은 하나의 객체이며 reducer helper는 이벤트에 따라 다음 객체를 반환하는 함수입니다. `tableProps`에는 `virtualized: true`가 자동으로 포함됩니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: viewport -->
 ```tsx
 const viewport = useCominsViewport<Person>({
   rowCount,

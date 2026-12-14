@@ -4,7 +4,7 @@
 
 The core helpers are framework-independent functions for row, sort, layout, pagination, selection, clipboard, and export work.
 
-<!-- comins-doc-example: compile=core-state -->
+<!-- comins-doc-example: core-state -->
 ```ts
 import {
   applyCominsColumnLayout,
@@ -15,19 +15,32 @@ import {
   setCominsSortModel,
   setCominsSortState,
 } from "comins-table/core";
+
+type Row = { id: string; name: string; age: number };
+
+const state = createCominsTableState<Row>({
+  columns: [
+    { field: "name", label: "Name", sort: true },
+    { field: "age", label: "Age", sort: true },
+  ],
+  getRowId: (row) => row.id,
+  rows: [{ age: 31, id: "a", name: "Alpha" }],
+});
+
+const paged = setCominsPagination(state, { pageIndex: 0, pageSize: 25 });
+const sorted = setCominsSortState(paged, { columnId: "age", direction: "asc" });
+const multiSorted = setCominsSortModel(sorted, [
+  { columnId: "name", direction: "asc" },
+  { columnId: "age", direction: "desc" },
+]);
+const layout = serializeCominsColumnLayout(multiSorted);
+const restored = applyCominsColumnLayout(multiSorted, layout);
+const nextRows = queryCominsRows(restored);
 ```
 
 `createCominsTableState` creates a normalized state object from rows and columns. `queryCominsRows` reads the current row order after state transitions.
 
 `setCominsPagination` updates page state. `setCominsSortState` replaces sorting with one rule, while `setCominsSortModel` applies an ordered `CominsSortModel` for lexicographic multi-column sorting. Invalid, duplicate, missing, and non-sortable Column rules are normalized away. `serializeCominsColumnLayout` and `applyCominsColumnLayout` are the persistence pair for Column order and the supported Column/Group runtime state: visibility, Column width, and `pinned` placement.
-
-<!-- comins-doc-example: fragment -->
-```ts
-const sorted = setCominsSortModel(state, [
-  { columnId: "role", direction: "asc" },
-  { columnId: "age", direction: "desc" },
-]);
-```
 
 Core helpers do not own React state. They return the next state, and the application decides where to store it.
 
@@ -42,7 +55,7 @@ For ordinary array-backed Tables, `setSelectedRow`, `setSelectedRows`, and `setM
 
 `releaseFocus(): boolean` explicitly calls native `blur()` on the active HTMLElement contained by this Table's DOM root. Call it before a consumer-driven route change or conditional removal, while the Table is still mounted. It returns whether focus left that element after blur callbacks, and returns `false` when focus is outside the Table or the root has unmounted. It does not navigate, unmount, or automatically run during cleanup. Native blur callbacks still run and may commit an editor value or redirect focus; the Table does not change the value itself. Content portaled outside the Table root is outside this method's scope.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: release-focus -->
 ```ts
 // In the consumer, after transition approval and before removing the Table:
 tableRef.current?.releaseFocus();
@@ -63,7 +76,7 @@ See the [complete migration guide](26-migration-0.2.0.md) for entry-point select
 
 `comins-table/core` now exposes framework-neutral runtime and types. Column and Group labels are strings; Core state has no theme or renderer metadata. Core cell policies use `cell.disabled`, `cell.copyable`, and `cell.pasteable` directly, alongside `cell.parseClipboard` and `cell.validateFill`.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: core-paste -->
 ```ts
 import { createCominsTableState, pasteCominsText } from "comins-table/core";
 

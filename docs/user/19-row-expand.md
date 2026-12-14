@@ -14,7 +14,7 @@ Detail examples. Each sample demonstrates one expanded owner at a time.
 
 ## Public Types
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: detail-types -->
 ```ts
 export type CominsRowDetailParams<TData> = {
   row: CominsEventRow<TData>;
@@ -41,18 +41,25 @@ Detail props remain inert.
 
 ## Controlled State
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: detail-controlled -->
 ```tsx
-const [expandedRowIds, setExpandedRowIds] = useState<readonly string[]>([]);
+import { useState } from "react";
+import { CominsTable, type CominsRowId } from "comins-table";
 
-<CominsTable
-  columns={columns}
-  data={rows}
-  expandedRowIds={expandedRowIds}
-  getRowId={(row) => row.id}
-  onChangeExpandedRowIds={setExpandedRowIds}
-  rowDetail={{ render: ({ row }) => <Detail row={row.data} /> }}
-/>;
+function ExpandableTable() {
+  const [expandedRowIds, setExpandedRowIds] = useState<readonly CominsRowId[]>([]);
+
+  return (
+    <CominsTable
+      columns={columns}
+      data={rows}
+      expandedRowIds={expandedRowIds}
+      getRowId={(row) => row.id}
+      onChangeExpandedRowIds={setExpandedRowIds}
+      rowDetail={{ render: ({ row }) => <Detail row={row.data} /> }}
+    />
+  );
+}
 ```
 
 `expandedRowIds` defaults to an empty array. A disclosure calls
@@ -66,14 +73,25 @@ The library accepts multiple IDs so applications can keep several Details open.
 To use an accordion-style single expansion policy, normalize the callback before
 writing the controlled state:
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: single-detail -->
 ```tsx
-const [expandedRowIds, setExpandedRowIds] = useState<readonly CominsRowId[]>([]);
+import { useState } from "react";
+import { CominsTable, type CominsRowId } from "comins-table";
 
-<CominsTable
-  expandedRowIds={expandedRowIds}
-  onChangeExpandedRowIds={(nextIds) => setExpandedRowIds(nextIds.slice(-1))}
-/>
+function AccordionTable() {
+  const [expandedRowIds, setExpandedRowIds] = useState<readonly CominsRowId[]>([]);
+
+  return (
+    <CominsTable
+      columns={columns}
+      data={rows}
+      getRowId={(row) => row.id}
+      expandedRowIds={expandedRowIds}
+      onChangeExpandedRowIds={(nextIds) => setExpandedRowIds(nextIds.slice(-1))}
+      rowDetail={{ render: ({ row }) => <div>{row.data.name}</div> }}
+    />
+  );
+}
 ```
 
 An empty callback value still collapses the current Detail. The Row Expand
@@ -94,9 +112,12 @@ Only a finite positive number is fixed: its Detail keeps that inline height.
 Missing values, invalid numeric values, and `"auto"` use automatic measurement,
 so the rendered Detail has no inline height.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: detail-height -->
 ```tsx
 <CominsTable
+  columns={columns}
+  data={rows}
+  getRowId={(row) => row.id}
   estimatedRowDetailHeight={300}
   getRowDetailHeight={({ row }) => (row.id === "large" ? 480 : "auto")}
   rowDetail={{ render: ({ row }) => <Detail row={row.data} /> }}

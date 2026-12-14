@@ -13,7 +13,7 @@
 | `estimatedRowHeight` | 자동 높이의 초기 추정값이며 기본값은 유효한 `rowHeight` |
 | `virtualized` | 화면 주변 Row만 렌더링하며, 생략해도 자동 측정은 사용 가능 |
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: auto-height -->
 ```tsx
 <CominsTable
   columns={columns}

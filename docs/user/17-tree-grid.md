@@ -10,18 +10,20 @@ Starting with 0.2.2, `.render` is the standard UI customization entry point. Leg
 
 Tree Grid renders controlled nested rows while preserving the existing column model. Put the business row in `item`; existing columns such as `{ field: "name" }` and cell formatters continue to receive that object.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-grid -->
 ```tsx
 import { useRef, useState } from "react";
-import { CominsTable, type CominsTableRef, type CominsTreeNode } from "comins-table";
+import { CominsTable, type CominsTableColumn, type CominsTableRef, type CominsTreeNode } from "comins-table";
 
-const columns = [
+type PersonRow = { id: string; name: string; age: number; role: string };
+
+const columns: CominsTableColumn<PersonRow>[] = [
   { field: "name", label: "Name", sort: true },
   { field: "age", label: "Age", sort: true },
   { field: "role", label: "Role" },
 ];
 
-const initialData: Array<CominsTreeNode<{ id: string; name: string; age: number; role: string }>> = [
+const initialData: CominsTreeNode<PersonRow>[] = [
   {
     item: { id: "engineering", name: "Engineering", age: 60, role: "Owner" },
     expand: false,
@@ -35,7 +37,7 @@ const initialData: Array<CominsTreeNode<{ id: string; name: string; age: number;
 
 export function DepartmentTable() {
   const [data, setData] = useState(initialData);
-  const tableRef = useRef<CominsTableRef<(typeof initialData)[number]["item"]>>(null);
+  const tableRef = useRef<CominsTableRef<PersonRow>>(null);
 
   return (
     <>
@@ -74,7 +76,7 @@ Tree sorting is recursive: each sibling set is sorted while a parent remains bef
 
 `CominsTableRef` exposes `expand(nodeIds?)` and `fold(nodeIds?)`. Pass a readonly id array to update multiple branches in one controlled `onChangeData` emission. Omitting the argument targets every branch; an empty array is a no-op. Duplicate, unknown, and leaf ids are ignored.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-ref -->
 ```tsx
 tableRef.current?.expand(["engineering", "platform"]);
 tableRef.current?.fold(["platform"]);
@@ -104,7 +106,7 @@ Column Filtering is also a flat-data projection and cannot be combined with the 
 
 Tree dragging is disabled when `treeRowDrag` is omitted. Set `treeRowDrag={{}}` to reorder siblings at every depth. `allowReparent` defaults to `false`. `allowReparent: true` also permits moving an entire subtree into another parent or back to the root. `rowProps.draggable` and `rowProps.disabled` further constrain individual sources. `onChangeData` is required; the original tree and items are not mutated.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-drag -->
 ```tsx
 <CominsTable
   tree
@@ -136,7 +138,7 @@ Content that exceeds the available width is clipped so it cannot overlap the tra
 
 `CominsTreeSlots<TData>` callbacks receive `CominsTreeSlotParams<TData>`: `item`, `rowId`, `depth`, `path`, `expanded`, `hasChildren`, and `defaultContent`. Node fields follow `CominsVisibleTreeRow`; `expanded` reflects the configured expansion state, including on leaves, so use `hasChildren` to distinguish branches. `defaultContent` is the existing cell renderer, built-in component, or formatted value. Omitting `content` preserves it; returning `null` intentionally hides it. Read the payload without mutating the application-owned item or path.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: tree-slots -->
 ```tsx
 <CominsTable
   tree

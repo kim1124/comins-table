@@ -6,12 +6,35 @@ Starting with 0.2.2, `.render` is the standard UI customization entry point. Leg
 
 Columns can enable sorting, width constraints, resizing, and custom header content.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: layout-ref -->
 ```tsx
-const columns: Array<CominsTableColumn<PersonRow>> = [
-  { field: "name", id: "name", label: "Name", sort: true, width: 160 },
-  { field: "age", id: "age", label: "Age", sort: true, width: 120 },
-];
+const tableRef = useRef<CominsTableRef<Row>>(null);
+
+<CominsTable
+  ref={tableRef}
+  columns={[
+    {
+      field: "name",
+      header: { props: { className: "name-header", title: "Full name" } },
+      label: "Full Name",
+      sort: true,
+    },
+    { field: "age", label: "Age", sort: true },
+  ]}
+  data={data}
+  getRowId={(row) => row.id}
+  onChangeColumnLayout={setLayout}
+  onChangeSort={setSort}
+  showHeader={showHeader}
+/>
+
+function saveLayout() {
+  return tableRef.current?.getColumnLayout();
+}
+
+function restoreLayout(saved: ReturnType<typeof saveLayout>) {
+  if (saved) tableRef.current?.setColumnLayout(saved);
+}
 ```
 
 Use `onChangeSort` to observe the primary sort rule and `onChangeColumnLayout` for width, order, and visibility persistence.
@@ -20,10 +43,14 @@ Use `onChangeSort` to observe the primary sort rule and `onChangeColumnLayout` f
 
 Single-column sorting remains the default. Enable ordered multi-column sorting explicitly with `multiSort` and observe the complete model through `onChangeSortModel`.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: multi-sort -->
 ```tsx
-const [sortModel, setSortModel] = useState<CominsSortModel>([]);
+const [, setSortModel] = useState<CominsSortModel>([]);
 const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+const columns: CominsTableColumn<PersonRow>[] = [
+  { field: "name", label: "Name", sort: true },
+  { field: "age", label: "Age", sort: true },
+];
 
 <CominsTable
   ref={tableRef}
@@ -31,12 +58,14 @@ const tableRef = useRef<CominsTableRef<PersonRow>>(null);
   data={rows}
   multiSort
   onChangeSortModel={setSortModel}
-/>
+/>;
 
-tableRef.current?.setSortModel([
-  { columnId: "department", direction: "asc" },
-  { columnId: "salary", direction: "desc" },
-]);
+function sortByNameAndAge() {
+  tableRef.current?.setSortModel([
+    { columnId: "name", direction: "asc" },
+    { columnId: "age", direction: "desc" },
+  ]);
+}
 ```
 
 - A normal click or `Enter`/`Space` keeps the existing single-column `none -> asc -> desc -> none` cycle.
@@ -72,18 +101,100 @@ When the `columns` prop changes, a mounted Table remembers the positions of its 
 
 Two-level headers use `columnGroups`.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: column-groups -->
 ```tsx
 <CominsTable
-  columns={columns}
+  columns={[
+    { id: "name", field: "name", label: "Name", sort: true },
+    { id: "age", field: "age", label: "Age", sort: true },
+    { id: "role", field: "role", label: "Role" },
+  ]}
   columnGroups={[
-    { id: "profile", label: "Profile", children: ["name", "age"], lockPosition: true },
+    {
+      id: "profile",
+      label: "Profile",
+      children: ["name", "age"],
+      lockPosition: true,
+    },
   ]}
   data={data}
 />
 ```
 
 Parent groups resize their child columns proportionally and move as a block. Nested groups are not part of the first public release.
+
+## Custom Header rendering
+
+<!-- comins-doc-example: header-render -->
+```tsx
+{
+  field: "name",
+  label: "Name",
+  header: {
+    render: ({ column }) => <span>{column.label}</span>,
+  },
+}
+```
+
+## Header controls
+
+Use a select control to update application state.
+
+<!-- comins-doc-example: header-select -->
+```tsx
+import { useState } from "react";
+
+function RoleTable({ data }: { data: Row[] }) {
+  const [headerFilter, setHeaderFilter] = useState("Owner");
+
+  return (
+    <CominsTable
+      data={data}
+      columns={[{
+        field: "role",
+        label: "Role",
+        header: {
+          components: [{
+            type: "select",
+            direction: "right",
+            options: [
+              { label: "Owner", value: "Owner" },
+              { label: "Viewer", value: "Viewer" },
+            ],
+            props: { value: headerFilter },
+            onValueChange: ({ value }) => setHeaderFilter(value),
+          }],
+        },
+      }]}
+    />
+  );
+}
+```
+
+Use a menu to run actions from the Header.
+
+<!-- comins-doc-example: header-menu -->
+```tsx
+{
+  field: "status",
+  label: "Status",
+  header: {
+    components: [
+      {
+        type: "menu",
+        direction: "right",
+        items: [
+          { label: "Check status", value: "status-check" },
+          { type: "divider" },
+          { label: "Help", type: "label" },
+        ],
+        onOpenChange: ({ open }) => setMenuOpen(open),
+        onSelect: ({ value }) => handleHeaderMenu(value),
+      },
+    ],
+  },
+}
+```
 
 ## Column Filter
 

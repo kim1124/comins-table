@@ -912,48 +912,6 @@
       "docs/ko/09-clipboard.md"
     ]
   },
-  "documentationExamples": {
-    "quick-start": {
-      "guide": "docs/user/01-quick-start.md",
-      "fixture": "test/typecheck/docs/quick-start.tsx"
-    },
-    "core-state": {
-      "guide": "docs/user/03-core-state.md",
-      "fixture": "test/typecheck/docs/core-state.ts"
-    },
-    "row-grouping": {
-      "guide": "docs/user/20-row-grouping.md",
-      "fixture": "test/typecheck/docs/row-grouping.tsx"
-    },
-    "column-filtering": {
-      "guide": "docs/user/21-column-filtering.md",
-      "fixture": "test/typecheck/docs/column-filtering.tsx"
-    },
-    "column-pinning": {
-      "guide": "docs/user/22-column-pinning.md",
-      "fixture": "test/typecheck/docs/column-pinning.tsx"
-    },
-    "cross-table-drag": {
-      "guide": "docs/user/23-cross-table-drag.md",
-      "fixture": "test/typecheck/docs/cross-table-drag.tsx"
-    },
-    "csv-import": {
-      "guide": "docs/user/14-export.md",
-      "fixture": "test/typecheck/docs/csv-import.ts"
-    },
-    "structured-export": {
-      "guide": "docs/user/14-export.md",
-      "fixture": "test/typecheck/docs/structured-export.ts"
-    },
-    "render-api": {
-      "guide": "docs/user/27-migration-0.2.2.md",
-      "fixture": "test/typecheck/docs/render-api.tsx"
-    },
-    "xlsx-files": {
-      "guide": "docs/user/14-export.md",
-      "fixture": "test/typecheck/docs/xlsx-files.ts"
-    }
-  },
   "publicApi": {
     "classifications": {
       "documented": [

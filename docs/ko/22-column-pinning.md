@@ -7,8 +7,10 @@
 Column Pinning은 Body, Header와 Summary가 수평 Scroll될 때 configured Column을 계속 표시합니다. Column 또는 2단계 Header Group에 `pinned: "left"` 또는 `pinned: "right"`를 지정합니다.
 Export된 `CominsColumnPinned` type은 Column 정의, Group 정의와 저장된 runtime layout state에서 사용하는 `"left" | "right"` union입니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: column-pinning -->
 ```tsx
+import { CominsTable, type CominsTableColumn, type CominsTableColumnGroup } from "comins-table";
+
 const columns = [
   { field: "name", label: "Name", pinned: "left", width: 180 },
   { field: "amount", label: "Amount", width: 140 },
@@ -17,7 +19,7 @@ const columns = [
 
 const columnGroups = [
   { children: ["name"], id: "identity", label: "Identity", pinned: "left" },
-];
+] satisfies CominsTableColumnGroup[];
 
 <CominsTable columns={columns} columnGroups={columnGroups} data={rows} />;
 ```

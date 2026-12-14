@@ -4,12 +4,16 @@
 
 Pass `pagination` to control page index and page size.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: pagination -->
 ```tsx
 <CominsTable
-  columns={columns}
-  data={data}
-  pagination={{ pageIndex, pageSize }}
+  columns={[{ field: "name", label: "Name" }]}
+  data={Array.from({ length: 25 }, (_value, index) => ({
+    id: `row-${index}`,
+    name: `Row ${index}`,
+  }))}
+  getRowId={(row) => row.id}
+  pagination={{ pageIndex: 0, pageSize: 10 }}
 />
 ```
 

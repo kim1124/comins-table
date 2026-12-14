@@ -4,19 +4,22 @@
 
 Lazy Load delegates request timing to Comins Table while the application owns rows and remote state.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: lazy-load -->
 ```tsx
+import { useCallback, useState } from "react";
+import { CominsTable, type CominsLazyLoadRequest } from "comins-table";
+
 const [rows, setRows] = useState<PersonRow[]>([]);
 const [total, setTotal] = useState(0);
 const [loading, setLoading] = useState(false);
 const [loadingMore, setLoadingMore] = useState(false);
 
-const loadRows = useCallback(async ({ offset, limit, reason, signal }) => {
+const loadRows = useCallback(async ({ offset, limit, reason, signal }: CominsLazyLoadRequest) => {
   reason === "scroll" ? setLoadingMore(true) : setLoading(true);
 
   try {
     const response = await fetch(`/api/rows?offset=${offset}&limit=${limit}`, { signal });
-    const result = await response.json();
+    const result: { rows: PersonRow[]; total: number } = await response.json();
     setRows((current) => reason === "scroll" ? [...current, ...result.rows] : result.rows);
     setTotal(result.total);
   } finally {
@@ -31,11 +34,14 @@ const loadRows = useCallback(async ({ offset, limit, reason, signal }) => {
   lazyLoad
   lazyLoadBatchSize={30}
   lazyLoadMode="append"
-  lazyLoadThreshold={180}
+  lazyLoadThreshold={140}
   loading={loading}
   loadingMore={loadingMore}
   onLazyLoad={loadRows}
-/>
+  pagination={{ pageIndex: 0, pageSize: 90 }}
+  skeletonRowCount={5}
+  virtualized
+/>;
 ```
 
 `onLazyLoad` receives `offset`, `limit`, `reason`, and `AbortSignal` and returns `void | Promise<void>`. The callback fetches data and updates the controlled `data` array; Comins Table never stores callback results.

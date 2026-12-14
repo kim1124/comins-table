@@ -12,7 +12,7 @@ Text, number, UTC date, boolean, Summary Row, 정렬과 Row Grouping 결합 예�
 
 ## Controlled 모델
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: column-filter -->
 ```tsx
 type Row = {
   active: boolean;
@@ -68,7 +68,7 @@ Date Filter는 UTC calendar day를 사용합니다. Model 값은 정확한 `YYYY
 
 일반 nested `field` 값과 비교 값이 다르면 `filter.getValue`를 사용합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: custom-filter-value -->
 ```tsx
 {
   field: "owner",
@@ -121,7 +121,7 @@ Server-side filtering, custom Filter editor renderer, OR group, Column별 multi-
 
 0.2.2는 `filter.mode: "values"`를 추가한다. 기본값은 기존 `"condition"`이며 kind는 text/number/boolean/UTC 날짜의 비교 타입으로 유지한다. 같은 열의 선택값은 OR, 다른 열은 AND다. 체크마다 전체 application-owned model을 onChangeModel로 제안한다. 로컬 상태를 즉시 갱신하고 원격 저장은 별도로 처리한다. 콜백이 없으면 선택·Clear는 readonly이며 검색은 가능하다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: value-filter -->
 ```tsx
 const model: CominsColumnFilterModel = [
   { columnId: "status", operator: "in", values: ["Ready", "Blocked"] },
@@ -129,6 +129,7 @@ const model: CominsColumnFilterModel = [
 const columns: CominsTableColumn<{ status: string }>[] = [{
   field: "status", label: "상태", filter: {
     kind: "text", mode: "values",
+    getOptionLabel: (value) => value === null ? "Empty" : String(value),
     option: { props: { className: "status-option" }, render: ({ option }) => <strong>{option.label}</strong> },
     panel: { render: p => <section>
       <input {...p.getSearchInputProps()} />

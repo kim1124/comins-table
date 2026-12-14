@@ -5,34 +5,38 @@
 `createCominsTableState`는 column, data, pagination, selection, layout, sort 계산의 중심 상태를 만든다.
 React 컴포넌트는 애플리케이션이 데이터를 소유하는 controlled data 계약을 사용한다. 외부 `useState`, Zustand, Redux 같은 store의 배열 state를 `data` prop에 직접 연결하고, 테이블 내부 편집 결과는 `onChangeData`에서 외부 state에 반영한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: core-state -->
 ```ts
 import {
   applyCominsColumnLayout,
   createCominsTableState,
+  queryCominsRows,
   serializeCominsColumnLayout,
   setCominsPagination,
   setCominsSortModel,
   setCominsSortState,
 } from "comins-table/core";
 
-const state = createCominsTableState({
+type Row = { id: string; name: string; age: number };
+
+const state = createCominsTableState<Row>({
   columns: [
     { field: "name", label: "Name", sort: true },
     { field: "age", label: "Age", sort: true },
   ],
-  getRowId: (row: { id: string }) => row.id,
+  getRowId: (row) => row.id,
   rows: [{ age: 31, id: "a", name: "Alpha" }],
 });
 
 const paged = setCominsPagination(state, { pageIndex: 0, pageSize: 25 });
 const sorted = setCominsSortState(paged, { columnId: "age", direction: "asc" });
 const multiSorted = setCominsSortModel(sorted, [
-  { columnId: "role", direction: "asc" },
+  { columnId: "name", direction: "asc" },
   { columnId: "age", direction: "desc" },
 ]);
-const layout = serializeCominsColumnLayout(sorted);
-const restored = applyCominsColumnLayout(sorted, layout);
+const layout = serializeCominsColumnLayout(multiSorted);
+const restored = applyCominsColumnLayout(multiSorted, layout);
+const nextRows = queryCominsRows(restored);
 ```
 
 Column layout persistence는 Column 순서와 지원되는 Column/Group runtime state인 표시/숨김, Column 너비, `pinned` 위치를 저장한다.
@@ -49,7 +53,7 @@ Column layout persistence는 Column 순서와 지원되는 Column/Group runtime 
 
 `releaseFocus(): boolean`은 Table DOM root에 포함된 현재 활성 HTMLElement의 native `blur()`를 명시적으로 호출합니다. 소비자가 경로를 바꾸거나 조건부로 Table을 제거하기 **전에**, Table이 Mount된 상태에서 호출합니다. blur callback 이후 해당 요소에서 포커스가 떠났는지를 반환하며, 외부 요소가 활성 상태이거나 Table root가 Unmount됐다면 `false`입니다. 이동·Unmount를 실행하거나 cleanup에서 자동 호출되는 메서드는 아닙니다. 기존 native blur callback은 실행되어 편집 값을 저장하거나 포커스를 옮길 수 있으며 메서드 자체는 값을 변경하지 않습니다. Table root 바깥으로 Portal된 내용은 대상에 포함하지 않습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: release-focus -->
 ```ts
 // 소비자에서 이동 승인을 확인한 뒤 Table을 제거하기 전에 호출합니다.
 tableRef.current?.releaseFocus();
@@ -70,7 +74,7 @@ Table이 Unmount된 뒤에 보관한 Ref 객체나 메서드는 더 이상 Table
 
 `comins-table/core`는 프레임워크 중립 런타임과 타입을 제공합니다. Column·Group label은 문자열이며 Core state에는 theme이나 renderer 메타데이터가 없습니다. Core 셀 정책은 `cell.disabled`, `cell.copyable`, `cell.pasteable`에 직접 지정하며, `cell.parseClipboard`와 `cell.validateFill`도 함께 사용할 수 있습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: core-paste -->
 ```ts
 import { createCominsTableState, pasteCominsText } from "comins-table/core";
 

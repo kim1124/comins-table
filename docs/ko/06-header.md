@@ -6,7 +6,7 @@
 
 Header는 표시/숨김, DOM props, label, column boundary resize, column move, keyboard sort, `aria-sort`, animated sort indicator, layout save/load를 제공한다. Layout save/load는 ref method로 처리한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: layout-ref -->
 ```tsx
 const tableRef = useRef<CominsTableRef<Row>>(null);
 
@@ -23,37 +23,47 @@ const tableRef = useRef<CominsTableRef<Row>>(null);
   ]}
   data={data}
   getRowId={(row) => row.id}
-  onChangeColumnLayout={(layout) => setLayout(layout)}
-  onChangeSort={(sort) => setSort(sort)}
+  onChangeColumnLayout={setLayout}
+  onChangeSort={setSort}
   showHeader={showHeader}
 />
 
-const saved = tableRef.current?.getColumnLayout();
-tableRef.current?.setColumnLayout(saved);
-tableRef.current?.setSortState({ columnId: "age", direction: "desc" });
-tableRef.current?.clearSort();
+function saveLayout() {
+  return tableRef.current?.getColumnLayout();
+}
+
+function restoreLayout(saved: ReturnType<typeof saveLayout>) {
+  if (saved) tableRef.current?.setColumnLayout(saved);
+}
 ```
 
 ## Multi-column Sort
 
 기본값은 기존 단일 정렬이다. `multiSort`를 명시하면 `Shift` 조작으로 우선순위가 있는 복수 정렬 조건을 만들 수 있고 `onChangeSortModel`로 전체 모델을 확인할 수 있다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: multi-sort -->
 ```tsx
-const [sortModel, setSortModel] = useState<CominsSortModel>([]);
+const [, setSortModel] = useState<CominsSortModel>([]);
+const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+const columns: CominsTableColumn<PersonRow>[] = [
+  { field: "name", label: "Name", sort: true },
+  { field: "age", label: "Age", sort: true },
+];
 
 <CominsTable
   ref={tableRef}
   columns={columns}
-  data={data}
+  data={rows}
   multiSort
   onChangeSortModel={setSortModel}
-/>
+/>;
 
-tableRef.current?.setSortModel([
-  { columnId: "department", direction: "asc" },
-  { columnId: "salary", direction: "desc" },
-]);
+function sortByNameAndAge() {
+  tableRef.current?.setSortModel([
+    { columnId: "name", direction: "asc" },
+    { columnId: "age", direction: "desc" },
+  ]);
+}
 ```
 
 동작 기준:
@@ -73,7 +83,7 @@ Multi-column Sort 중에는 첫 번째 조건에만 `aria-sort="ascending" | "de
 
 2 Depth Header는 기존 flat `columns`를 유지하고, 별도 `columnGroups`로 부모 header를 정의한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: column-groups -->
 ```tsx
 <CominsTable
   columns={[
@@ -86,6 +96,7 @@ Multi-column Sort 중에는 첫 번째 조건에만 `aria-sort="ascending" | "de
       id: "profile",
       label: "프로필",
       children: ["name", "age"],
+      lockPosition: true,
     },
   ]}
   data={data}
@@ -108,7 +119,7 @@ Multi-column Sort 중에는 첫 번째 조건에만 `aria-sort="ascending" | "de
 
 Header custom UI는 `header.render` 또는 `header.components`로 렌더링한다. `renderer`가 있으면 label과 components를 모두 대체한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: header-render -->
 ```tsx
 {
   field: "name",
@@ -119,25 +130,34 @@ Header custom UI는 `header.render` 또는 `header.components`로 렌더링한�
 }
 ```
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: header-select -->
 ```tsx
-{
-  field: "role",
-  label: "Role",
-  header: {
-    components: [
-      {
-        type: "select",
-        direction: "right",
-        options: [
-          { label: "Owner", value: "Owner" },
-          { label: "Viewer", value: "Viewer" },
-        ],
-        props: { value: "Owner" },
-        onValueChange: ({ value }) => setHeaderFilter(value),
-      },
-    ],
-  },
+import { useState } from "react";
+
+function RoleTable({ data }: { data: Row[] }) {
+  const [headerFilter, setHeaderFilter] = useState("Owner");
+
+  return (
+    <CominsTable
+      data={data}
+      columns={[{
+        field: "role",
+        label: "Role",
+        header: {
+          components: [{
+            type: "select",
+            direction: "right",
+            options: [
+              { label: "Owner", value: "Owner" },
+              { label: "Viewer", value: "Viewer" },
+            ],
+            props: { value: headerFilter },
+            onValueChange: ({ value }) => setHeaderFilter(value),
+          }],
+        },
+      }]}
+    />
+  );
 }
 ```
 
@@ -145,7 +165,7 @@ Header components는 배열 순서대로 렌더링되며 `direction`으로 label
 
 Phase 2 Header components는 `button`, `input`, `checkbox`, `radio`, `select`, `toggle`, `progress`, `menu`를 지원한다. `menu`는 Header 전용이며 `document.body` portal과 fixed position으로 버튼 바로 아래에 popover를 표시한다. `popup`은 built-in으로 제공하지 않는다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: header-menu -->
 ```tsx
 {
   field: "status",
@@ -160,7 +180,6 @@ Phase 2 Header components는 `button`, `input`, `checkbox`, `radio`, `select`, `
           { type: "divider" },
           { label: "도움말", type: "label" },
         ],
-        onBeforeChange: ({ open }) => open,
         onOpenChange: ({ open }) => setMenuOpen(open),
         onSelect: ({ value }) => handleHeaderMenu(value),
       },

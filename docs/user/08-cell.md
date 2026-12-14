@@ -6,24 +6,80 @@ Starting with 0.2.2, `.render` is the standard UI customization entry point. Leg
 
 Cells support formatting, custom rendering, event callbacks, props, and component slots. For the DOM of default text Cells, see [Default Cell markup](04-styling.md#default-cell-markup).
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: cell-events -->
 ```tsx
-const columns: Array<CominsTableColumn<PersonRow>> = [
-  {
-    field: "name",
-    label: "Name",
-    cell: {
-      format: ({ value }) => String(value).toUpperCase(),
-      props: ({ row }) => ({ className: row.selected ? "selected" : "normal" }),
-      render: ({ value }) => <strong>{String(value)}</strong>,
+<CominsTable
+  cellSelection={false}
+  columns={[
+    { field: "name", label: "Name" },
+    {
+      field: "profile.age",
+      label: "Age",
+      cell: {
+        format: ({ value }) => <strong>{String(value)} years</strong>,
+        tooltip: ({ row, value }) => `${row.id}: ${String(value)}`,
+        props: {
+          className: ({ value }) => (Number(value) > 40 ? "cell-age-format" : "cell-role-muted"),
+          disabled: ({ row }) => row.data.locked === true,
+        },
+      },
     },
-  },
-];
+  ]}
+  data={data}
+  getRowId={(row) => row.id}
+  onClickCell={({ column, row, value }) => console.log(row.index, column.id, value)}
+  onContextMenuCell={({ event, row, column }) => {
+    event.preventDefault();
+    openCellMenu(row.id, column.id);
+  }}
+  onKeyDownCell={({ event, row, column }) => console.log(event.key, row.id, column.id)}
+/>
 ```
 
 Use `onClickCell` for click payloads and `onContextMenuCell` for context menu workflows.
 
 Clipboard guards are configured through column `props.copyable`, `props.pasteable`, and disabled state callbacks.
+
+## Custom Cell rendering
+
+<!-- comins-doc-example: cell-render -->
+```tsx
+{
+  field: "name",
+  label: "Name",
+  cell: {
+    render: ({ row, column, value }) => (
+      <MyCell row={row} column={column} value={value} />
+    ),
+  },
+}
+```
+
+## Cell checkbox
+
+<!-- comins-doc-example: cell-checkbox -->
+```tsx
+{
+  field: "enabled",
+  label: "Enabled",
+  cell: {
+    components: [
+      {
+        type: "checkbox",
+        direction: "left",
+        props: ({ value }) => ({ checked: Boolean(value) }),
+        onCheckedChange: ({ row, checked }) => {
+          setData((prev) =>
+            prev.map((item) =>
+              item.id === row.id ? { ...item, enabled: checked } : item
+            )
+          );
+        },
+      },
+    ],
+  },
+}
+```
 
 ## Input commit timing
 
@@ -32,6 +88,39 @@ A built-in `input` edits a local draft while typing. A changed value calls `onCh
 ## Selection composition
 
 Extending a Cell range does not clear the owning Row selection. Row selection background remains visible on selected Rows while range Cells add their inset range outline, so both states are represented at the same time. Application-owned custom Row backgrounds keep their existing precedence.
+
+## Virtual List configuration
+
+<!-- comins-doc-example: cell-virtual-list -->
+```tsx
+{
+  field: "items",
+  label: "Items",
+  cell: {
+    components: [
+      {
+        type: "virtual-list",
+        items: ({ row }) => row.data.items,
+        props: {
+          limit: 5,
+          itemHeight: 28,
+          more: true,
+          searchable: true,
+        },
+        searchFilter: ({ item, itemIndex, value }) =>
+          itemIndex === 0 || String(item.label).includes(value),
+        onClickItem: ({ item, itemIndex, value }) => {
+          console.log(itemIndex, item.value, value);
+        },
+        onContextMenuItem: ({ event, item }) => {
+          event.preventDefault();
+          console.log(item.value);
+        },
+      },
+    ],
+  },
+}
+```
 
 ## Virtual List row selection
 

@@ -10,7 +10,7 @@ Use `useCominsViewport<TData>` with `rowCount`, a string or numeric `queryKey`, 
 
 The hook connects request results and edits to the Table, so most consumers do not need to manage the snapshot or reducer directly. Here, a snapshot is one object containing the total count, loaded blocks, and request state; a reducer helper returns the next object after an event. `tableProps` sets `virtualized: true` automatically.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: viewport -->
 ```tsx
 const viewport = useCominsViewport<Person>({
   rowCount,

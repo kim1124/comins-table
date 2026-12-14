@@ -6,7 +6,7 @@ Selection supports Row selection, single and discontiguous Cell selection, and r
 
 In 0.2.x, the root and `/selection` use React state. For neutral state, import selection helpers from `/core` instead. See the [0.2.0 migration](26-migration-0.2.0.md); state creation and selection operations must use the same contract.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: selection-helpers -->
 ```ts
 import {
   getCominsSelectedCellRange,
@@ -24,14 +24,30 @@ React users can subscribe to `onChangeSelection` on `CominsTable`.
 
 The callback also reports selection cleared during input synchronization. For flat and Tree tables, changing the row ID sequence (including Tree collapse/expand) clears selection; updating values with the same IDs in the same order preserves it. An already empty selection does not emit another change notification when rows change.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: selection-control -->
 ```tsx
-<CominsTable
-  cellSelection
-  columns={columns}
-  data={data}
-  onChangeSelection={(selection) => setSelection(selection)}
-/>
+function SelectionTable() {
+  const tableRef = useRef<CominsTableRef<Row>>(null);
+
+  return (
+    <>
+      <button type="button" onClick={() => tableRef.current?.setSelectedRow(1)}>
+        Select second row
+      </button>
+      <button type="button" onClick={() => tableRef.current?.setSelectedRows([0, 2])}>
+        Select first and third rows
+      </button>
+      <CominsTable
+        ref={tableRef}
+        cellSelection
+        columns={[{ field: "name", label: "Name" }]}
+        data={data}
+        getRowId={(row) => row.id}
+        onChangeSelection={setSelection}
+      />
+    </>
+  );
+}
 ```
 
 With the default `rowSelectionOnClick={true}`, plain click replaces the selected Row and Cell. Ctrl/Cmd+click toggles both the Row and the addressed Cell, while Shift+click selects the visible Row range and rectangular Cell range from the last anchors. Dragging between Cells creates a rectangular range when `cellSelection` is enabled. A drag ends if its starting row or column leaves the selection projection or if the table disconnects. A Viewport drag can only extend across loaded rows.
@@ -52,27 +68,40 @@ Set `rowSelectionOnClick={false}` to keep Cell clicks, Ctrl/Cmd clicks, Shift ra
 
 Only loaded Rows are returned; these methods never issue Viewport requests. `getSelection().rowIds` is the selected ID snapshot, distinct from available Row data. Call range/value getters when needed rather than on each render, as a large selection must be enumerated.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: independent-selection -->
 ```tsx
-const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+function IndependentSelectionTable() {
+  const tableRef = useRef<CominsTableRef<PersonRow>>(null);
 
-<CominsTable
-  ref={tableRef}
-  columns={columns}
-  data={rows}
-  getRowId={(row) => row.id}
-  onChangeData={setRows}
-  cellSelection
-  rowSelectionOnClick={false}
-  clipboard
-/>;
+  function inspectSelection() {
+    const table = tableRef.current;
+    if (!table) return;
+    console.log({
+      selectedRows: table.getSelectedRows(),
+      selectedCells: table.getSelectedCells(),
+      selection: table.getSelection(),
+    });
+  }
 
-// An application action selects five Rows independently of Cell interaction.
-tableRef.current?.setSelectedRows([0, 1, 2, 3, 4]);
-// After the user selects three Cells, these return five Rows and three Cells.
-const selectedRows = tableRef.current?.getSelectedRows();
-const selectedCells = tableRef.current?.getSelectedCells();
-const selection = tableRef.current?.getSelection();
+  return (
+    <>
+      <button type="button" onClick={() => tableRef.current?.setSelectedRows([0, 1, 2, 3, 4])}>
+        Select five rows
+      </button>
+      <button type="button" onClick={inspectSelection}>Inspect selection</button>
+      <CominsTable
+        ref={tableRef}
+        columns={columns}
+        data={rows}
+        getRowId={(row) => row.id}
+        onChangeData={setRows}
+        cellSelection
+        rowSelectionOnClick={false}
+        clipboard
+      />
+    </>
+  );
+}
 ```
 
 In this fully loaded example, selecting three Cells does not remove the five selected Rows. `copySelection()` chooses the Cells; `copySelection("rows")` explicitly chooses the Rows. See [Clipboard](09-clipboard.md) for user-gesture requirements and error handling. In Viewport mode, selection setters accept absolute indexes and skip unloaded Rows, and getters return only the selected data currently loaded.

@@ -8,9 +8,18 @@ Playground의 **CSV 파일 가져오기·내보내기** 예제(0.2.1)는 Core �
 
 예제는 다운로드할 ID·이름이 공백 뒤 수식 접두사로 시작하거나 첫 문자가 탭·줄바꿈이면 작은따옴표를 앞에 추가합니다. 다시 가져오면 이 문자도 보존됩니다. 이는 예제의 애플리케이션 정책이며 Core Export는 수식을 자동으로 escape하지 않습니다. CSV 해석은 스프레드시트 애플리케이션에 따라 다를 수 있습니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: flat-export -->
 ```ts
-const exportColumns = [
+import {
+  exportCominsRowsToCsv,
+  exportCominsRowsToJson,
+  type CominsExportColumn,
+} from "comins-table/core";
+
+type Row = { name: string; age: number; salary: number };
+const rows: Row[] = [{ name: "Alpha", age: 31, salary: 4200 }];
+
+const exportColumns: CominsExportColumn<Row>[] = [
   { id: "name", label: "Column1", value: (row) => row.name },
   { id: "age", label: "Column2", value: (_row, index) => `Data ${index + 1}` },
   {
@@ -45,7 +54,7 @@ Export helper는 현재 화면의 sort, filter, selection 상태를 자동으로
 
 `importCominsRowsFromCsv<TData>`는 `comins-table/core`와 `comins-table`에서 제공합니다. CSV 문자열을 일반 업무 행 배열로 반환하며 Table 갱신, ID 생성, Tree·Group 구조 복원과 파일 읽기는 수행하지 않습니다. 파일은 애플리케이션에서 읽고 디코딩한 문자열을 Core로 전달합니다.
 
-<!-- comins-doc-example: compile=csv-import -->
+<!-- comins-doc-example: csv-import -->
 ```ts
 import { importCominsRowsFromCsv } from "comins-table/core";
 
@@ -78,26 +87,46 @@ Playground의 **Tree·Group 내보내기** 카드에서 원본 구조와 CSV/JSO
 
 `columnOrder`, `headerOverrides`, `valueSource`는 업무 열에 적용됩니다. 관리 헤더는 `__` 접두사와 고정 이름을 유지하며 format 콜백으로 메타데이터를 바꾸지 않습니다. CSV는 기존 escaping 규칙을 적용하고 null 부모를 빈 셀로 출력합니다. JSON은 null과 숫자·문자열 ID 타입을 보존합니다. CSV는 이러한 타입 구분을 보존할 수 없으므로 필요하면 JSON이나 앱의 매핑 규칙을 사용합니다. metadata를 생략하면 기존 Export 동작을 유지합니다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: structured-export -->
 ```ts
-import { createCominsTreeExportOptions, createCominsGroupedExportOptions, exportCominsRowsToCsv } from "comins-table/core";
+import {
+  createCominsTreeExportOptions,
+  createCominsGroupedExportOptions,
+  exportCominsRowsToCsv,
+  exportCominsRowsToJson,
+  type CominsExportColumn,
+} from "comins-table/core";
 
-const treeCsv = exportCominsRowsToCsv(createCominsTreeExportOptions({
-  columns: exportColumns,
-  nodes: treeNodes,
+type Item = { id: string; name: string; group: string };
+const parent: Item = { id: "folder", name: "Documents", group: "files" };
+const child: Item = { id: "guide", name: "Guide", group: "files" };
+const columns: CominsExportColumn<Item>[] = [
+  { id: "name", label: "Name", value: row => row.name },
+];
+const tree = createCominsTreeExportOptions({
+  columns,
+  nodes: [{ item: parent, expand: false, children: [{ item: child }] }],
   getRowId: item => item.id,
-}));
-// 업무 열 뒤에 __rowId,__parentId,__depth
+});
+const treeCsv = exportCominsRowsToCsv(tree);
+// Name,__rowId,__parentId,__depth
+// Documents,folder,,0
+// Guide,guide,folder,1
 
-const groupedCsv = exportCominsRowsToCsv(createCominsGroupedExportOptions({
-  columns: exportColumns,
-  rows,
-  groups,
+const grouped = createCominsGroupedExportOptions({
+  columns,
+  rows: [parent, child],
+  groups: [{ id: "files" }],
   getGroupId: group => group.id,
-  getRowGroupId: item => item.groupId,
+  getRowGroupId: item => item.group,
   getRowId: item => item.id,
-}));
-// 업무 열 뒤에 __rowId,__groupId
+});
+const groupedCsv = exportCominsRowsToCsv(grouped);
+// Name,__rowId,__groupId
+// Documents,folder,files
+// Guide,guide,files
+const groupedJson = exportCominsRowsToJson(grouped);
+void [treeCsv, groupedCsv, groupedJson];
 ```
 
 `createCominsTreeExportOptions`는 `CominsExportTreeOptions<TData>`를 받아 접힌 자식까지 포함한 전체 입력 노드를 전위 순회합니다. 루트의 `__parentId`는 null, `__depth`는 0입니다. `getRowId`의 인덱스도 전체 전위 순서를 따릅니다. 중복 ID와 순환 참조는 거부하며, 접힌 노드를 제외하는 UI의 visible-row projection을 사용하지 않습니다.
@@ -110,7 +139,7 @@ const groupedCsv = exportCominsRowsToCsv(createCominsGroupedExportOptions({
 
 `comins-table/xlsx`는 `inspectCominsXlsx`, `importCominsRowsFromXlsx`, `exportCominsRowsToXlsx`를 제공합니다. 엔진은 기본 설치에 포함되지만 이 진입점에서만 로딩합니다. 0.2.2부터 지원하는 API이며 0.2.1 API에는 포함되지 않습니다. 일반 값과 수식 캐시의 문자열·숫자·boolean·null 타입을 유지하며 날짜는 파일 서식을 사용하고 기본 날짜 서식 14는 `yyyy-mm-dd`로 고정합니다. 수식 재계산과 Tree/Group 계층 복원은 지원하지 않습니다.
 
-<!-- comins-doc-example: compile=xlsx-files -->
+<!-- comins-doc-example: xlsx-files -->
 ```ts
 import { CominsXlsxError, inspectCominsXlsx, importCominsRowsFromXlsx, exportCominsRowsToXlsx } from "comins-table/xlsx";
 type Row = { id: string; score: number; active: boolean };

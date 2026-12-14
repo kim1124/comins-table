@@ -12,7 +12,7 @@ npm install comins-table react react-dom
 
 Import the component and the optional default stylesheet.
 
-<!-- comins-doc-example: compile=quick-start -->
+<!-- comins-doc-example: quick-start -->
 ```tsx
 import { useState } from "react";
 import { CominsTable, type CominsTableColumn } from "comins-table";
@@ -53,14 +53,14 @@ export function PeopleTable() {
 
 React 18/19 can render the initial Table HTML with `renderToString` and hydrate it with `hydrateRoot`. Import the packaged CSS on the client. This supports conventional React SSR; Next.js App Router, React Server Components and streaming SSR integrations are not validated.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: ssr-server -->
 ```tsx
 // Server: App includes the Table and the application's initial data.
 import { renderToString } from "react-dom/server";
 const html = renderToString(<App />, { identifierPrefix: "table-page-" });
 ```
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: ssr-client -->
 ```tsx
 // Client: use the same App, initial data and identifierPrefix.
 import { hydrateRoot } from "react-dom/client";

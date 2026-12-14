@@ -5,54 +5,73 @@
 Infinite Scroll은 body viewport가 하단 threshold에 가까워졌을 때 다음 row batch를 요청해 append하는 UX다.
 Playground 예제는 소비자가 `rows`, 원격 요청, offset, 취소를 직접 소유하는 controlled 흐름을 사용한다.
 
-<!-- comins-doc-example: fragment -->
+애플리케이션의 `fetchNextBatch` 함수는 `{ rows, total }`을 반환하고 `AbortSignal`을 받습니다.
+
+<!-- comins-doc-example: infinite-scroll -->
 ```tsx
-function InfiniteUsersTable() {
-  const [rows, setRows] = useState([]);
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CominsTable, type CominsTableColumn } from "comins-table";
+
+type PersonRow = { id: string; name: string };
+const columns: CominsTableColumn<PersonRow>[] = [{ field: "name", label: "Name" }];
+
+function InfiniteUsersTable({ refreshKey = 0 }: { refreshKey?: number }) {
+  const [rows, setRows] = useState<PersonRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
-  const pendingRequestRef = useRef(false);
+  const [error, setError] = useState("");
+  const pendingRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  const loadBatch = useCallback(async (offset: number) => {
+    if (pendingRequest.current) return;
+
     const controller = new AbortController();
-
-    void fetchNextBatch({ offset: 0, limit: 40, signal: controller.signal }).then((result) => {
-      setRows(result.rows);
-      setTotal(result.total);
-    });
-
-    return () => controller.abort();
-  }, []);
-
-  const appendRows = async () => {
-    if (pendingRequestRef.current || rows.length >= total) return;
-
-    pendingRequestRef.current = true;
+    pendingRequest.current = controller;
     setLoadingMore(true);
+    setError("");
 
     try {
-      const result = await fetchNextBatch({ offset: rows.length, limit: 40 });
-      setRows((current) => [...current, ...result.rows]);
+      const result = await fetchNextBatch({ offset, limit: 40, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setRows((current) => offset === 0 ? result.rows : [...current, ...result.rows]);
       setTotal(result.total);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(String(error));
     } finally {
-      pendingRequestRef.current = false;
-      setLoadingMore(false);
+      if (pendingRequest.current === controller) {
+        pendingRequest.current = null;
+        setLoadingMore(false);
+      }
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    setRows([]);
+    setTotal(0);
+    void loadBatch(0);
+    return () => {
+      pendingRequest.current?.abort();
+      pendingRequest.current = null;
+    };
+  }, [loadBatch, refreshKey]);
 
   return (
-    <CominsTable
-      columns={columns}
-      data={rows}
-      getRowId={(row) => row.id}
-      hasMoreRows={rows.length < total}
-      infiniteScroll
-      infiniteScrollThreshold={140}
-      loadingMore={loadingMore}
-      onLoadMore={() => void appendRows()}
-      pagination={{ pageIndex: 0, pageSize: Math.max(rows.length, 40) }}
-      virtualized
-    />
+    <>
+      {error && <p role="alert">{error}</p>}
+      <CominsTable
+        key={refreshKey}
+        columns={columns}
+        data={rows}
+        getRowId={(row) => row.id}
+        hasMoreRows={rows.length < total}
+        infiniteScroll
+        infiniteScrollThreshold={140}
+        loadingMore={loadingMore}
+        onLoadMore={() => { if (rows.length < total) void loadBatch(rows.length); }}
+        pagination={{ pageIndex: 0, pageSize: Math.max(rows.length, 40) }}
+        virtualized
+      />
+    </>
   );
 }
 ```
@@ -67,7 +86,7 @@ function InfiniteUsersTable() {
 | `loadingMore` | 중복 요청을 막고 body 하단 loading row를 표시한다. |
 | `onLoadMore` | threshold에 도달했을 때 소비자의 append callback을 호출한다. |
 
-Promise를 시작하기 전에 동기식 ref guard를 설정해야 React가 `loadingMore`를 반영하기 전 반복 scroll event가 요청을 중복 생성하지 않는다. 갱신과 unmount 시에는 진행 중인 application 요청을 취소한다.
+Promise를 시작하기 전에 동기식 ref guard를 설정해야 React가 `loadingMore`를 반영하기 전 반복 scroll event가 요청을 중복 생성하지 않는다. `refreshKey`를 바꾸면 Table을 다시 마운트하고 offset 0부터 로드한다. 갱신과 unmount 시에는 진행 중인 application 요청을 취소한다.
 
 ## Infinite Scroll과 Lazy Load
 

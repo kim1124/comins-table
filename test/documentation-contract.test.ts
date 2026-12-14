@@ -78,15 +78,15 @@ describe("documentation contract", () => {
     expect(validate(nextManifest)).toContain(`CSS token classification has unclassified values: ${token}`);
   });
 
-  it("fails when a TypeScript documentation block loses its annotation", () => {
+  it("fails when a TypeScript documentation block loses its example ID", () => {
     const nextEvidence = structuredClone(evidence);
-    const example = nextEvidence.docExamples.find((candidate) => candidate.kind === "compile");
+    const example = nextEvidence.docExamples.find((candidate) => candidate.path === "README.md");
 
-    expect(example).toBeDefined();
-    example!.kind = "missing";
+    expect(example?.id).toBe("readme");
+    delete example!.id;
 
     expect(validateDocumentationContract(root, manifest, nextEvidence)).toContain(
-      `TypeScript example is missing annotation: ${example!.path}:${example!.line}`,
+      `${example!.path}:${example!.line} DOC001 Missing example ID immediately above fence`,
     );
   });
 

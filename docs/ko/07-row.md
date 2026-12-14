@@ -4,7 +4,7 @@
 
 Row interaction은 React event prop으로 받는다. 이벤트 payload는 `event`, `row`, `index`를 포함한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: row-events -->
 ```tsx
 <CominsTable
   columns={[{ field: "name", label: "Name" }]}
@@ -45,7 +45,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 `rowProps.disabled`는 row와 cell interaction 전체를 차단하고, `rowProps.draggable`은 row 이동 gesture만 차단한다.
 비활성 row의 기본 배경과 글자색은 theme CSS 변수 `--comins-table-row-disabled-background`, `--comins-table-row-disabled-color`로 조정한다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: row-availability -->
 ```tsx
 <CominsTable
   columns={columns}
@@ -64,11 +64,27 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 sort가 적용된 상태에서는 sort를 해제한 뒤 이동 결과를 data 순서에 반영한다.
 pagination을 사용하는 비가상 테이블에서 두 index는 현재 페이지 기준으로 0부터 시작하며 다른 페이지의 Row 순서는 유지한다. 가상화 테이블은 정렬된 전체 Row의 위치를 사용한다. 어느 한쪽이라도 이 범위를 벗어나면 아무 동작도 하지 않는다.
 
-<!-- comins-doc-example: fragment -->
+<!-- comins-doc-example: move-row -->
 ```tsx
-const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+function MovableTable({ rows }: { rows: PersonRow[] }) {
+  const tableRef = useRef<CominsTableRef<PersonRow>>(null);
+  const [data, setData] = useState(rows);
 
-tableRef.current?.setMoveTargetRow(2, 0);
+  return (
+    <>
+      <button type="button" onClick={() => tableRef.current?.setMoveTargetRow(2, 0)}>
+        첫 번째 행을 세 번째 위치로 이동
+      </button>
+      <CominsTable
+        ref={tableRef}
+        columns={[{ field: "name", label: "Name" }]}
+        data={data}
+        getRowId={(row) => row.id}
+        onChangeData={setData}
+      />
+    </>
+  );
+}
 ```
 
 [`/api/ref`](http://127.0.0.1:4002/api/ref) live 예제는 `setMoveTargetRow(2, 0)`이 active sort를 해제하고 visible Row 이동 결과를 controlled `onChangeData`로 반영하는 흐름을 보여준다.
