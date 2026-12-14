@@ -48,7 +48,8 @@ jobs:
             head_sha="$PUSH_HEAD_SHA"
           fi
 
-          git diff --name-only "$base_sha" "$head_sha" \
+          # List both sides of a rename.
+          git diff --no-renames --name-only "$base_sha" "$head_sha" \
             | COMINS_DIFF_BASE_SHA="$base_sha" COMINS_DIFF_HEAD_SHA="$head_sha" \
               node scripts/classify-verification-scope.mjs \
             >> "$GITHUB_OUTPUT"
