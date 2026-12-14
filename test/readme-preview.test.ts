@@ -419,24 +419,24 @@ describe("README preview contract", () => {
       const moduleCache = mkdtempSync(join(tmpdir(), "comins-table-readme-swift-cache-"));
 
       try {
-        for (const gifPath of gifPaths) {
-          const metadata = JSON.parse(execFileSync(
-            "swift",
-            ["scripts/inspect-readme-gif.swift", gifPath],
-            {
-              encoding: "utf8",
-              env: {
-                ...process.env,
-                CLANG_MODULE_CACHE_PATH: join(moduleCache, "clang"),
-                SWIFT_MODULECACHE_PATH: join(moduleCache, "swift"),
-              },
-            },
-          ));
+        const output = execFileSync("swift", ["scripts/inspect-readme-gif.swift", ...gifPaths], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            CLANG_MODULE_CACHE_PATH: join(moduleCache, "clang"),
+            SWIFT_MODULECACHE_PATH: join(moduleCache, "swift"),
+          },
+        });
+        const inspected = output.trim().split("\n").map((line) => JSON.parse(line));
 
-          expect(metadata).toMatchObject({ height: 655, loopCount: 0, width: 960 });
-          expect(metadata.frameCount).toBeGreaterThan(1);
-          expect(metadata.duration).toBeGreaterThan(0);
-          expect(metadata.duration).toBeLessThanOrEqual(12);
+        expect(inspected).toHaveLength(gifPaths.length);
+        for (const [index, metadata] of inspected.entries()) {
+          const gifPath = gifPaths[index];
+
+          expect(metadata, gifPath).toMatchObject({ height: 655, loopCount: 0, width: 960 });
+          expect(metadata.frameCount, gifPath).toBeGreaterThan(1);
+          expect(metadata.duration, gifPath).toBeGreaterThan(0);
+          expect(metadata.duration, gifPath).toBeLessThanOrEqual(12);
         }
       } finally {
         rmSync(moduleCache, { force: true, recursive: true });
