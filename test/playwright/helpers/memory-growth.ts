@@ -64,14 +64,17 @@ export function findMemoryThresholdFailures(points: readonly MemoryPoint[]): Mem
 
 /** 카운터를 잰 V8 설정. */
 export type MemoryV8Mode = "no-optimizer" | "default";
-export type MemoryRetentionStatus = "PASS" | "FAIL" | "INVALID" | "NOT_RUN";
+/** REVIEW: 후반 두 구간 중 하나만 기준을 넘었고 10→300회 평균이나 마지막 구간이 기준을 넘었다. 소유자를 밝히기 전까지 출시를 막는다. */
+export type MemoryRetentionStatus = "PASS" | "FAIL" | "REVIEW" | "INVALID" | "NOT_RUN";
 export const maxRetainedBytesPerCycle = 50;
+/** 지속 증가를 보는 후반 구간. 두 구간이 모두 기준을 넘어야 반복할수록 커지는 보유로 판정한다. */
+export const retentionSegments = [[100, 200], [200, 300]] as const;
 export const noOptimizerArgs = ["--js-flags=--max-opt=1"];
 
 /** 바이트는 배포 빌드에서 최적화 컴파일러를 끈 실행만 판정한다. 개발 빌드의 힙은 배포 결과를 대표하지 않는다.
  * 같은 화면 상태의 10회 시점과 비교해 반복할수록 커지는 개수와 바이트를 찾는다. */
 export function assessMemoryRetention(points: readonly MemoryPoint[], judgeBytes: boolean): {
-  status: MemoryRetentionStatus; judgeBytes: boolean; failures: MemoryGrowth[]; errors: string[];
+  status: MemoryRetentionStatus; judgeBytes: boolean; failures: MemoryGrowth[]; reviews: MemoryGrowth[]; errors: string[];
 } {
   const groups = new Map<string, Map<number, MemoryPoint>>();
   for (const point of points) {
@@ -81,7 +84,7 @@ export function assessMemoryRetention(points: readonly MemoryPoint[], judgeBytes
     group.set(Number(match[2]), point);
     groups.set(match[1]!, group);
   }
-  const failures: MemoryGrowth[] = [], errors: string[] = [];
+  const failures: MemoryGrowth[] = [], reviews: MemoryGrowth[] = [], errors: string[] = [];
   if (!groups.size) errors.push("Retention checkpoints are missing");
   for (const [name, group] of groups) {
     const missing = [10, 50, 100, 200, 300].filter(index => !group.has(index));
@@ -92,14 +95,32 @@ export function assessMemoryRetention(points: readonly MemoryPoint[], judgeBytes
       return value === undefined || !Number.isFinite(value) || value < 0;
     }).map(key => `Invalid or missing ${key} at ${point.step}`));
     if (invalid.length) { errors.push(...invalid); continue; }
-    const compare = (from: number, to: MemoryPoint, metric: typeof memoryCounterKeys[number], limit: number) => {
+    const growthOf = (from: number, to: MemoryPoint, metric: typeof memoryCounterKeys[number]) => {
       const reference = group.get(from)!;
       const before = reference.metrics[metric]!, after = to.metrics[metric]!;
-      if (after - before > limit) failures.push({ step: to.step, reference: reference.step, metric, before, after, delta: after - before });
+      return { step: to.step, reference: reference.step, metric, before, after, delta: after - before };
     };
-    for (const point of measured) for (const metric of ["nodes", "jsEventListeners"] as const) compare(10, point, metric, 0);
-    // 초반에 한 번 줄어든 힙이 이후의 증가를 가리지 않도록 100회 이후도 따로 본다.
-    if (judgeBytes) for (const from of [10, 100]) compare(from, group.get(300)!, "jsHeapUsedSize", (300 - from) * maxRetainedBytesPerCycle);
+    for (const point of measured) for (const metric of ["nodes", "jsEventListeners"] as const) {
+      const growth = growthOf(10, point, metric);
+      if (growth.delta > 0) failures.push(growth);
+    }
+    if (judgeBytes) {
+      // 한 시점의 측정이 튀거나 한 번만 늘고 멈춘 증가를 누수로 세지 않도록, 후반 두 구간이 모두 늘어야 FAIL이다.
+      const segments = retentionSegments.map(([from, to]) => growthOf(from, group.get(to)!, "jsHeapUsedSize"));
+      const exceeded = segments.filter((item, index) => {
+        const [from, to] = retentionSegments[index]!;
+        return item.delta > (to - from) * maxRetainedBytesPerCycle;
+      });
+      if (exceeded.length === segments.length) failures.push(...exceeded);
+      else {
+        // 늦게 시작하거나 드물게 쌓이는 보유를 놓치지 않도록, 전체 증가나 마지막 구간이 기준을 넘으면 사람의 판단으로 넘긴다.
+        const overall = growthOf(10, group.get(300)!, "jsHeapUsedSize");
+        const lastExceeded = exceeded.includes(segments[segments.length - 1]!);
+        if (overall.delta > 290 * maxRetainedBytesPerCycle || lastExceeded) {
+          reviews.push(...(overall.delta > 290 * maxRetainedBytesPerCycle ? [overall] : []), ...exceeded);
+        }
+      }
+    }
   }
   // 이탈 후 안정화 시점도 Table 없는 첫 반복 시점 또는 최초 free 기준과 개수를 비교한다.
   const free = points.filter(point => point.expectedState === "free");
@@ -111,8 +132,8 @@ export function assessMemoryRetention(points: readonly MemoryPoint[], judgeBytes
       else if (after! > before!) failures.push({ step: point.step, reference: freeReference!.step, metric, before: before!, after: after!, delta: after! - before! });
     }
   }
-  const status = failures.length ? "FAIL" : errors.length ? "INVALID" : judgeBytes ? "PASS" : "NOT_RUN";
-  return { status, judgeBytes, failures, errors };
+  const status = failures.length ? "FAIL" : errors.length ? "INVALID" : reviews.length ? "REVIEW" : judgeBytes ? "PASS" : "NOT_RUN";
+  return { status, judgeBytes, failures, reviews, errors };
 }
 
 /** mounted/free 각각의 최초 동일 상태 기준을 모든 후속 측정에 유지한다. */

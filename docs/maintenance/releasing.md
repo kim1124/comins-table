@@ -32,7 +32,7 @@
 1. **출시 브랜치:** `main`에서 `release/X.Y.Z`를 만든다. 출시 후보(RC)는 항상 이 브랜치의 커밋 SHA로 지정한다. 커밋하지 않은 작업 폴더나 그 사본으로 검증하지 않는다.
 2. **의존성 동결:** 출시 브랜치가 열려 있는 동안 Dependabot PR을 `main`에 병합하지 않는다. 보안 수정처럼 꼭 넣어야 하면 `main`에 병합한 뒤 출시 브랜치에 `main`을 한 번 병합하고, 그 커밋으로 아래 검증을 다시 실행한다.
 3. **버전과 문서:** `package.json` 버전, `CHANGELOG.md`의 버전·날짜, README와 한·영 가이드, Playground API 참조를 갱신한다. 위 버전 정책으로 MINOR/PATCH를 다시 확인한다.
-4. **검증:** `npm run verify`, 배포 빌드 Playground E2E, `AGENTS.md`의 메모리 기준(RC마다 장시간 시험 포함)을 RC SHA로 실행하고 결과에 SHA를 적는다.
+4. **검증:** `npm run verify`, 배포 빌드 Playground E2E, `AGENTS.md`의 메모리 기준을 RC SHA로 실행하고 결과에 SHA를 적는다. 장시간 시험은 `AGENTS.md`의 장시간 조건에 해당할 때 실행하고, 해당하지 않으면 그 사실과 마지막 장시간 시험 버전을 적는다. 직전 배포 버전의 같은 조건 비교 측정도 함께 적는다.
 5. **출시 PR:** `release/X.Y.Z` → `main` PR을 열고 CI가 모두 통과한 뒤 메인테이너가 병합한다.
 
 ## npm 배포

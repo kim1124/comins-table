@@ -13,6 +13,8 @@ export function createMemoryArtifactKey(evidence: {
 }
 
 export type NumericBudget = "PASS" | "FAIL" | "INVALID" | "NOT_RUN";
+/** 보유 판정 결과. REVIEW는 소유자를 밝히기 전까지 출시를 막는다. */
+export type RetentionBudget = NumericBudget | "REVIEW";
 export type LifetimeObservation = "RELEASED_IN_SCOPE" | "SURVIVOR_OBSERVED" | "NOT_ASSESSED" | "INVALID";
 export type DefectAttribution = "CONFIRMED_DEFECT" | "UNATTRIBUTED" | "NO_DEFECT_FOUND_IN_SCOPE";
 export type CoverageResult = {
@@ -28,7 +30,7 @@ export type MemoryVerdictInput = {
   /** Frozen, approved inventory; never derive these lists from successful results. */
   requiredNumeric: readonly string[]; requiredCoverage: CoverageRequirement[];
   numeric: { id: string; artifact: string; status: NumericBudget; evidence?: string;
-    /** 2%를 넘은 지표와, 힙 초과의 원인을 스냅샷으로 나눈 근거. */
+    /** 2%를 넘은 지표. 조사 신호로만 기록하며 출시를 막지 않는다. heapAttribution은 이전 결과와의 호환을 위해 받기만 한다. */
     failedMetrics?: readonly string[]; heapAttribution?: { cause: "V8_CODE" | "UNCONFIRMED"; evidence: string } }[];
   /** requiredNumeric의 각 실행에 대응하는 보유 판정과 주입 대조 결과. */
   retention: { id: string; artifact: string; status: MemoryRetentionStatus; control: "DETECTED" | "MISSED" | "NOT_RUN"; evidence?: string }[];
@@ -54,32 +56,35 @@ export function evaluateMemoryVerdict(input: MemoryVerdictInput) {
   for (const [name, ids] of [["numeric", input.requiredNumeric], ["coverage", input.requiredCoverage.map(item => item.id)]] as const) {
     if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !validText(id))) blockers.push(`${name} manifest invalid`);
   }
-  const numericStates: NumericBudget[] = [];
+  // 2% 결과는 조사 신호다. 실행 증거가 있는지만 확인하고, 초과 여부는 출시 판정에 쓰지 않는다.
+  const signalStates: NumericBudget[] = [];
   for (const id of input.requiredNumeric) {
     const matches = input.numeric.filter(item => item.id === id);
-    if (matches.length !== 1) { blockers.push(`numeric ${id}: missing or duplicate`); numericStates.push(matches.some(item => item.status === "FAIL") ? "FAIL" : "NOT_RUN"); continue; }
+    if (matches.length !== 1) { blockers.push(`numeric ${id}: missing or duplicate`); signalStates.push(matches.some(item => item.status === "FAIL") ? "FAIL" : "NOT_RUN"); continue; }
     const item = matches[0]!;
     const valid = item.artifact === input.artifact && validText(item.evidence);
-    const status = item.status === "FAIL" ? "FAIL" : valid ? item.status : "INVALID";
     if (!valid) blockers.push(`numeric ${id}: invalid evidence or artifact`);
-    numericStates.push(status);
-    // 힙만 2%를 넘고 V8 코드로 확인된 실행은 FAIL 기록을 남기되 출시를 막지 않는다.
-    const explained = valid && status === "FAIL" && item.failedMetrics?.length === 1 && item.failedMetrics[0] === "jsHeapUsedSize"
-      && item.heapAttribution?.cause === "V8_CODE" && validText(item.heapAttribution.evidence);
-    if (status !== "PASS" && !explained) blockers.push(`numeric ${id}: ${status}`);
+    signalStates.push(item.status === "FAIL" ? "FAIL" : valid ? item.status : "INVALID");
   }
+  // 출시 수치 판정은 보유 기준(DOM·리스너 증가 0, 지속 증가 50B/회)과 주입 대조로 한다.
+  const retentionStates: RetentionBudget[] = [];
   for (const id of input.requiredNumeric) {
     const matches = input.retention.filter(item => item.id === id);
-    if (matches.length !== 1) { blockers.push(`retention ${id}: missing or duplicate`); continue; }
+    if (matches.length !== 1) { blockers.push(`retention ${id}: missing or duplicate`); retentionStates.push(matches.some(item => item.status === "FAIL") ? "FAIL" : "NOT_RUN"); continue; }
     const item = matches[0]!;
-    if (item.artifact !== input.artifact || !validText(item.evidence)) blockers.push(`retention ${id}: invalid evidence or artifact`);
-    if (item.status !== "PASS") blockers.push(`retention ${id}: ${item.status}`);
+    const valid = item.artifact === input.artifact && validText(item.evidence);
+    if (!valid) blockers.push(`retention ${id}: invalid evidence or artifact`);
+    const status: RetentionBudget = item.status === "FAIL" ? "FAIL" : valid ? item.status : "INVALID";
+    retentionStates.push(status);
+    if (status !== "PASS") blockers.push(`retention ${id}: ${status}`);
     if (item.control !== "DETECTED") blockers.push(`retention ${id}: injected control ${item.control}`);
   }
   // Preserve a recorded failure even when another required execution is missing or invalid.
-  const numericBudget: NumericBudget = numericStates.includes("FAIL") ? "FAIL"
-    : numericStates.includes("INVALID") ? "INVALID"
-    : !numericStates.length || numericStates.includes("NOT_RUN") ? "NOT_RUN" : "PASS";
+  const aggregate = <T extends string>(states: readonly T[]) => (states.includes("FAIL" as T) ? "FAIL"
+    : states.includes("INVALID" as T) ? "INVALID" : states.includes("REVIEW" as T) ? "REVIEW"
+    : !states.length || states.includes("NOT_RUN" as T) ? "NOT_RUN" : "PASS") as RetentionBudget;
+  const numericBudget = aggregate(retentionStates);
+  const investigationSignal = aggregate(signalStates) as NumericBudget;
   const calibrations = new Map<string, { held: number; released: number }>();
   for (const { layer, phase, target } of input.requiredCoverage) {
     if (phase !== "calibration-held" && phase !== "calibration-released") continue;
@@ -116,5 +121,5 @@ export function evaluateMemoryVerdict(input: MemoryVerdictInput) {
       blockers.push(`defect ${defect.id}: unresolved for current artifact`);
     }
   }
-  return { ...input, numericBudget, releaseMemoryGate: blockers.length ? "BLOCKED" as const : "PASS" as const, blockers };
+  return { ...input, numericBudget, investigationSignal, releaseMemoryGate: blockers.length ? "BLOCKED" as const : "PASS" as const, blockers };
 }

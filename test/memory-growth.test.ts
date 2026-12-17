@@ -141,16 +141,45 @@ describe("retention criteria", () => {
   it("accepts one-time growth before cycle 10 and up to 50 bytes per cycle", () => {
     expect(assessMemoryRetention(series(50), true)).toMatchObject({ status: "PASS", failures: [] });
   });
-  it("rejects more than 50 bytes per cycle", () => {
-    expect(assessMemoryRetention(series(51), true)).toMatchObject({ status: "FAIL",
-      failures: [expect.objectContaining({ metric: "jsHeapUsedSize", reference: "cycle-10", step: "cycle-300" }),
-        expect.objectContaining({ metric: "jsHeapUsedSize", reference: "cycle-100", step: "cycle-300" })] });
+  it("rejects more than 50 bytes per cycle in both late segments", () => {
+    expect(assessMemoryRetention(series(51), true)).toMatchObject({ status: "FAIL", reviews: [],
+      failures: [expect.objectContaining({ metric: "jsHeapUsedSize", reference: "cycle-100", step: "cycle-200" }),
+        expect.objectContaining({ metric: "jsHeapUsedSize", reference: "cycle-200", step: "cycle-300" })] });
   });
   it("does not let an early drop hide later growth", () => {
     const points = series(100).map(point => point.step === "cycle-10"
       ? { ...point, metrics: { ...point.metrics, jsHeapUsedSize: 9_000_000 } } : point);
     expect(assessMemoryRetention(points, true)).toMatchObject({ status: "FAIL",
-      failures: [expect.objectContaining({ reference: "cycle-100", step: "cycle-300" })] });
+      failures: [expect.objectContaining({ reference: "cycle-100", step: "cycle-200" }),
+        expect.objectContaining({ reference: "cycle-200", step: "cycle-300" })] });
+  });
+  const withHeap = (points: ReturnType<typeof series>, heap: Record<number, number>) => points.map(point => {
+    const index = Number(point.step.split("-")[1]);
+    return index in heap ? { ...point, metrics: { ...point.metrics, jsHeapUsedSize: point.metrics.jsHeapUsedSize + heap[index]! } } : point;
+  });
+  it("accepts a one-time step that stops growing", () => {
+    // 50→100회 사이에 13KB가 한 번 늘고 멈춘 실제 계열과 같은 형태다.
+    expect(assessMemoryRetention(withHeap(series(0), { 100: 13_200, 200: 13_200, 300: 13_200 }), true))
+      .toMatchObject({ status: "PASS", failures: [], reviews: [] });
+  });
+  it("does not fail one low reading at cycle 100", () => {
+    expect(assessMemoryRetention(withHeap(series(0), { 100: -13_304 }), true))
+      .toMatchObject({ status: "PASS", failures: [], reviews: [] });
+  });
+  it("sends growth that starts after cycle 200 to review instead of passing it", () => {
+    const result = assessMemoryRetention(withHeap(series(0), { 300: 6_000 }), true);
+    expect(result).toMatchObject({ status: "REVIEW", failures: [],
+      reviews: [expect.objectContaining({ reference: "cycle-200", step: "cycle-300", delta: 6_000 })] });
+  });
+  it("sends overall growth above the limit to review when only one segment grows", () => {
+    const result = assessMemoryRetention(withHeap(series(0), { 200: 15_000, 300: 15_000 }), true);
+    expect(result).toMatchObject({ status: "REVIEW", failures: [],
+      reviews: [expect.objectContaining({ reference: "cycle-10", step: "cycle-300" }),
+        expect.objectContaining({ reference: "cycle-100", step: "cycle-200" })] });
+  });
+  it("keeps count failures ahead of a byte review", () => {
+    const points = withHeap(series(0, index => ({ nodes: index === 300 ? 101 : 100 })), { 300: 6_000 });
+    expect(assessMemoryRetention(points, true).status).toBe("FAIL");
   });
   it.each(["nodes", "jsEventListeners"] as const)("rejects a single extra %s even when it later recovers", metric => {
     const result = assessMemoryRetention(series(0, index => ({ [metric]: index === 100 ? 101 : 100 })), true);

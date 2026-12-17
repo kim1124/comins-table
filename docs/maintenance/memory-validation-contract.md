@@ -2,6 +2,16 @@
 
 2026-11-07 사용자 승인 재설계안 적용. 이 문서는 모듈의 실행·보고 계약이다. 과거 FAIL은 바꾸지 않는다.
 
+## 2026-12-17 판정 방식 보완
+
+2026-12-13 기준의 운영 결함을 고쳤다. 기준값(DOM·리스너 0, 반복당 50B, 장시간 1%·10%)은 그대로다.
+
+- **바이트 판정:** 10→300회와 100→300회의 끝점 비교는 한 시점의 측정이 낮거나 높으면 결과가 바뀌었다. 2026-12-15 0.2.6 측정의 배포 빌드 원시 계열 172개 중 3개가 이 이유로만 FAIL이었다. 이제 100→200회와 200→300회 두 구간이 모두 기준을 넘어야 FAIL이다. 같은 원시에서 정상 계열의 FAIL은 0개, 주입 계열 12개는 모두 FAIL(최소 144.5B/회)이었다. 한 구간만 넘거나 전체 평균이 넘는 계열은 REVIEW로 출시를 막는다.
+- **2% 신호:** 판정기는 2% 초과를 출시 차단에 쓰고 있었고, 해제에는 수동 V8 코드 분류가 필요했다. 이제 `numericBudget`은 보유 판정 결과이고 2% 결과는 `investigationSignal`에 따로 기록한다.
+- **주입 대조:** 기존 대조는 반복당 약 800B와 DOM·리스너를 함께 남겨 개수 판정만으로도 잡혔다. 힙만 반복당 약 80B 남기는 대조를 추가해 바이트 판정의 검출력을 직접 확인한다.
+- **실행 요약:** reporter 요약은 출시 판정을 하지 않으므로 `releaseMemoryGate`를 `NOT_ASSESSED`로 기록한다.
+- **장시간 시험:** 2026-12-15 0.2.6 실행을 검토한 결과, 40분 힙 1% 기준의 검출 한계는 약 186B/주기로 300회 카운터의 50B보다 약 3.7배 둔했다. 주입 대조는 DOM·리스너도 늘려 카운터에서도 잡히는 형태였다. 과거 누수 수정은 모두 300회 카운터와 2% 신호에서 발견됐고, 장시간 시험이 찾은 결함은 측정 도구의 누수 하나였다. 따라서 장시간 힙에도 구간 기울기 판정을 더하고, 실행은 `AGENTS.md`의 장시간 조건에 해당할 때로 한정한다. 60분 지연 시험은 두 실행에서 ±1.4%와 +3.79%(동시 부하)였고 10% 기준에 닿은 적이 없다.
+
 ## 2026-12-13 합격 기준 변경
 
 `AGENTS.md`의 "메모리 검증 및 완료 기준"이 현재 기준이다. 아래 절에 남은 "2% 기준"은 조사 신호의 계산법과 과거 기록을 가리키며 합격 기준이 아니다.
@@ -10,13 +20,13 @@
 
 | 구분 | 기준 | 실행 |
 |---|---|---|
-| 정식 L3 | 10회 시점 대비 DOM Nodes·리스너 증가 0(이탈 후 안정화 포함), JS Heap 반복당 50B 이하(10→300회와 100→300회 모두) | `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:counter -- --workers=1`. 브라우저는 기본으로 `--js-flags=--max-opt=1`을 쓴다 |
-| 주입 대조 | 반복마다 작은 객체·리스너·DOM 노드를 남긴 실행이 위 기준에서 실패 | `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:instrumentation -- --workers=1` |
-| 조사 신호 | 최초 동일 상태 대비 세 지표 2% 초과 여부. `numericStatus`와 `growth`에 그대로 기록 | 기본 V8은 `MEMORY_AUDIT_V8=default`로 실행한다. 이 실행의 바이트 판정은 `NOT_RUN`이다 |
+| 정식 L3 | 10회 시점 대비 DOM Nodes·리스너 증가 0(이탈 후 안정화 포함). JS Heap은 100→200회와 200→300회가 모두 반복당 50B를 넘으면 FAIL, 한 구간만 넘거나 10→300회 평균이 넘으면 REVIEW | `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:counter -- --workers=1`. 브라우저는 기본으로 `--js-flags=--max-opt=1`을 쓴다 |
+| 주입 대조 | 반복마다 작은 객체·리스너·DOM 노드를 남긴 실행(시나리오당 1회)과 힙만 약 80B 남긴 실행(시나리오당 독립 3회)이 모두 위 기준에서 FAIL | `PLAYWRIGHT_PLAYGROUND_MODE=production npm run test:memory:instrumentation -- --workers=1` |
+| 조사 신호 | 최초 동일 상태 대비 세 지표 2% 초과 여부. `numericStatus`, `growth`, 판정기의 `investigationSignal`에 기록하며 출시를 막지 않는다 | 기본 V8은 `MEMORY_AUDIT_V8=default`로 실행한다. 이 실행의 바이트 판정은 `NOT_RUN`이다 |
 | 퇴역 객체 | 종료·교체 뒤 남은 객체 0 | L1 명령 |
-| 장시간 | 최적화 컴파일러를 끈 40분 이상 복합 사용의 힙 평탄, 기본 V8 60분 이상 사용의 지연 p95 | 아직 저장소 명령이 없다. 별도 실행의 조건과 원시 결과를 작업 기록에 남긴다 |
+| 장시간(조건부) | 최적화 컴파일러를 끈 40분 이상 복합 사용의 힙(구간 기울기 50B/주기, 첫·마지막 10분 중앙값 1%), 기본 V8 60분 이상 사용의 지연 p95 10% | `AGENTS.md`의 장시간 조건에 해당할 때만 실행한다. 아직 저장소 명령이 없으므로 실행 스크립트·조건·원시 결과를 작업 기록에 남긴다 |
 
-- 종합 판정기는 2% 초과 FAIL을 지우지 않는다. JS Heap만 초과했고 스냅샷 분류로 V8 코드임을 확인한 근거가 연결된 경우에만 출시 차단에서 제외한다. DOM·리스너 초과나 근거 없는 힙 초과는 계속 차단한다.
+- 종합 판정기는 2% 초과 FAIL을 지우지 않고 `investigationSignal`에 보존한다. 출시 차단은 보유 판정(`numericBudget`)과 주입 대조가 맡는다. DOM·리스너 증가는 보유 판정의 증가 0 기준에서 차단된다. 2026-12-13~16의 `heapAttribution` 입력은 이전 결과와의 호환을 위해 받기만 하고 판정에 쓰지 않는다.
 - legacy 검사는 한 번 방문하므로 최초 사용 비용과 누적을 구분하지 못한다. DOM·리스너 2% 초과는 실패로 유지하고 힙 초과는 `numericBudgets`에 FAIL로 기록한다. 기록된 힙 초과는 배포 빌드에서 같은 동작을 반복해 계속 느는지 확인한다.
 - 바이트 기준은 배포 빌드에서만 판정한다. 개발 빌드에서는 가상 스크롤이 반복당 약 5KB씩 늘었으나 같은 소스의 배포 빌드는 30B 이하였다. 개발 빌드 증가의 소유자는 추적하지 않았다. 개발 빌드 실행은 DOM·리스너 개수만 판정하고 바이트는 `NOT_RUN`으로 남긴다.
 - 카운터 명령의 통과만으로는 주입 대조가 확인되지 않는다. 종합 판정에는 대조 결과를 함께 연결한다.
@@ -78,7 +88,7 @@ N/A는 실행 전에 근거를 남긴 승인 목록에서 필수 제외로 선�
 ## 실행 결과 저장
 
 - sustained `result.json`의 기존 numericStatus/growth/raw measurements를 보존하고 독립 `verdict`를 추가한다. 수치 실행은 L1/L2 NOT_ASSESSED, 진단 실행은 numeric NOT_RUN이다. 단일 프로필 verdict는 전체 독립 3회 gate가 아니다.
-- 기본 Playwright reporter는 `reports/artifacts/memory-layers.json`에 층별 **실행 결과**를 저장한다. `MEMORY_LAYER_REPORT`로 경로를 지정한다. 첨부된 numeric FAIL은 보존한다. 전체 승인 inventory/교정/coverage를 입증하지 않은 실행 요약은 출시 BLOCKED, 수명 NOT_ASSESSED다. 수치 PASS 첨부가 있어도 선택 실행만으로 전체 numeric PASS를 만들지 않는다. legacy 원시 증거는 기존 파일로 확인한다.
+- 기본 Playwright reporter는 `reports/artifacts/memory-layers.json`에 층별 **실행 결과**를 저장한다. `MEMORY_LAYER_REPORT`로 경로를 지정한다. 첨부된 numeric FAIL은 보존한다. 실행 요약은 출시 판정을 하지 않으므로 `releaseMemoryGate`와 수명 모두 NOT_ASSESSED다. 수치 PASS 첨부가 있어도 선택 실행만으로 전체 numeric PASS를 만들지 않는다. legacy 원시 증거는 기존 파일로 확인한다.
 - 테스트 제목 태그는 실행 분류다. 양성 대조·관측 성공과 제품 해제 성공을 같은 의미로 취급하지 않는다. L1 명령에는 기존 양성 대조 회귀도 포함된다.
 - 새 판정기의 gate PASS를 실제 출시 근거로 사용하려면 승인된 **전체** numeric/coverage inventory, 각 실제 결과, 현재 artifact SHA, 정리 source와 회귀 근거를 제공해야 한다. 현재 누락 범위는 미검증으로 남아 있어 출시 승인이 불가능하다.
 
