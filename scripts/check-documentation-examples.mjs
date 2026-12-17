@@ -2,8 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 
-import { SyntaxKind, createScanner, isTokenKind, skipTrivia } from "typescript/unstable/ast";
-import { API, DiagnosticCategory } from "typescript/unstable/sync";
+import { SyntaxKind, createScanner, isTokenKind, skipTrivia } from "typescript/ast";
+import { API, DiagnosticCategory } from "typescript/sync";
 
 import { exampleContexts, exampleParityExceptions } from "./documentation-example-contexts.mjs";
 
@@ -165,8 +165,8 @@ function compileExamples(root, examples, entrypoints, violations) {
       include: [],
     }));
 
-    snapshot = api.updateSnapshot({ openProjects: [configPath] });
-    const project = snapshot.getProject(configPath);
+    snapshot = api.createSnapshot({ openProjects: [configPath] });
+    const project = snapshot.getConfiguredProject(configPath);
     if (!project) throw new Error("Could not load documentation examples TypeScript project");
 
     const diagnostics = [

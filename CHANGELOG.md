@@ -4,7 +4,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 
 ## Unreleased
 
-- Update the XLSX ZIP dependency `@zip.js/zip.js` from 2.23.0 to 2.25.1.
+- Update the XLSX ZIP dependency `@zip.js/zip.js` from 2.23.0 to 2.27.0. `comins-table/xlsx` uses only its reader, and XLSX import behavior is unchanged.
 
 ## 0.2.5 - 2026-12-13
 

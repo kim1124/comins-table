@@ -6,8 +6,8 @@ import {
   isImportDeclaration,
   isNamedImports,
   isStringLiteral,
-} from 'typescript/unstable/ast';
-import { API } from 'typescript/unstable/sync';
+} from 'typescript/ast';
+import { API } from 'typescript/sync';
 
 const STRUCTURAL_FAILURE = 'license-check: failed\n';
 const AUTOMATIC_LICENSES = new Set([
@@ -470,7 +470,7 @@ function collectRadixImports(root) {
   if (files.length === 0) throw new Error('missing source inventory');
 
   const api = new API();
-  const snapshot = api.updateSnapshot({ openFiles: files });
+  const snapshot = api.createSnapshot({ openFiles: files });
   const imports = new Set();
 
   try {

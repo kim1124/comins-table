@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { API } from "typescript/unstable/sync";
+import { API } from "typescript/sync";
 
 import { checkDocumentationExamples, extractDocumentationExamples } from "./check-documentation-examples.mjs";
 
@@ -221,8 +221,8 @@ function collectTypeScriptExports(root, entrypoints) {
 
   try {
     const configPath = resolve(root, "tsconfig.json");
-    snapshot = api.updateSnapshot({ openProjects: [configPath] });
-    const project = snapshot.getProject(configPath) ?? snapshot.getProjects()[0];
+    snapshot = api.createSnapshot({ openProjects: [configPath] });
+    const project = snapshot.getConfiguredProject(configPath) ?? snapshot.getProjects()[0];
 
     if (!project) throw new Error("TypeScript project could not be loaded");
 
