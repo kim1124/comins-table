@@ -23,8 +23,9 @@ export function summarizeMemoryExecutions(executions: Execution[], runnerStatus:
     lifetimeObservation: "NOT_ASSESSED", defectAttribution: "UNATTRIBUTED",
     requiredCoverage: "NOT_ASSESSED: execution success alone does not establish required coverage",
     numericBudget: executions.some(item => item.numericBudget === "FAIL") ? "FAIL" : executions.some(item => item.numericBudget === "INVALID") ? "INVALID" : "NOT_RUN",
-    releaseMemoryGate: "BLOCKED",
-    blockers: ["Complete approved coverage and numeric inventory must be evaluated with evaluateMemoryVerdict; this execution summary cannot approve release"],
+    // 일상 실행 요약은 출시 판정을 하지 않는다. 출시 판정은 evaluateMemoryVerdict에 전체 inventory를 넣어 얻는다.
+    releaseMemoryGate: "NOT_ASSESSED",
+    notAssessedReason: "Complete approved coverage and numeric inventory must be evaluated with evaluateMemoryVerdict; this execution summary cannot approve release",
   };
 }
 

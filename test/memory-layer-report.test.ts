@@ -12,7 +12,8 @@ it("groups executions without promoting passed diagnostics into lifetime or rele
   expect(report.executionsByLayer.counter).toEqual({ failed: 1 });
   expect(report.executionsByLayer.legacy).toEqual({ skipped: 1 });
   expect(report.executionsByLayer.other).toEqual({ passed: 1 });
-  expect(report.releaseMemoryGate).toBe("BLOCKED");
+  expect(report.releaseMemoryGate).toBe("NOT_ASSESSED");
+  expect(report.releaseMemoryGate).not.toBe("PASS");
   expect(report.lifetimeObservation).toBe("NOT_ASSESSED");
   expect(report.numericBudget).toBe("NOT_RUN");
 });
@@ -42,7 +43,7 @@ it("writes a legacy numeric FAIL attachment separately from the failed test exec
     const output = JSON.parse(readFileSync(process.env.MEMORY_LAYER_REPORT, "utf8"));
     expect(output.numericBudget).toBe("FAIL");
     expect(output.executionsByLayer.legacy).toEqual({ failed: 1 });
-    expect(output.releaseMemoryGate).toBe("BLOCKED");
+    expect(output.releaseMemoryGate).toBe("NOT_ASSESSED");
     const ordinary = new Reporter();
     ordinary.onEnd({ status: "passed" } as any);
     expect(JSON.parse(readFileSync(process.env.MEMORY_LAYER_REPORT, "utf8"))).toEqual(output);

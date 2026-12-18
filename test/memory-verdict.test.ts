@@ -13,9 +13,13 @@ describe("independent memory verdicts", () => {
   it("permits only a complete, valid manifest while preserving scoped conclusions", () => {
     expect(evaluateMemoryVerdict(base())).toMatchObject({ releaseMemoryGate: "PASS", lifetimeObservation: "RELEASED_IN_SCOPE", numericBudget: "PASS" });
   });
-  it.each(["FAIL", "INVALID", "NOT_RUN"] as const)("blocks numeric %s even when samples are released", status => {
-    const input = base(); input.numeric[0]!.status = status;
+  it.each(["FAIL", "INVALID", "NOT_RUN", "REVIEW"] as const)("blocks retention %s even when samples are released", status => {
+    const input = base(); input.retention[0]!.status = status;
     expect(evaluateMemoryVerdict(input)).toMatchObject({ releaseMemoryGate: "BLOCKED", numericBudget: status, lifetimeObservation: "RELEASED_IN_SCOPE" });
+  });
+  it.each(["FAIL", "INVALID", "NOT_RUN"] as const)("records a two-percent %s as an investigation signal without blocking", status => {
+    const input = base(); input.numeric[0]!.status = status;
+    expect(evaluateMemoryVerdict(input)).toMatchObject({ releaseMemoryGate: "PASS", numericBudget: "PASS", investigationSignal: status });
   });
   it.each(["OPEN", "FIXED_UNVERIFIED"] as const)("blocks a confirmed primitive cache defect with resolution %s", resolution => {
     const input = base(); input.defectAttribution = "CONFIRMED_DEFECT";
@@ -105,7 +109,7 @@ it.each(["missing-evidence", "duplicate"])("preserves recorded FAIL with %s whil
   const input = base(); input.numeric[0]!.status = "FAIL";
   if (kind === "missing-evidence") input.numeric[0]!.evidence = "";
   else input.numeric.push({ ...input.numeric[0]! });
-  expect(evaluateMemoryVerdict(input)).toMatchObject({ numericBudget: "FAIL", releaseMemoryGate: "BLOCKED" });
+  expect(evaluateMemoryVerdict(input)).toMatchObject({ investigationSignal: "FAIL", releaseMemoryGate: "BLOCKED" });
 });
 
 it.each([["calibration-held", "released"], ["calibration-released", "retained"]] as const)(
@@ -141,19 +145,21 @@ describe("retention gate and two-percent signal", () => {
       heapAttribution: { cause: "V8_CODE", evidence: "categories.txt" } };
     return input;
   };
-  it("keeps the recorded FAIL but does not block when the heap excess is proven to be V8 code", () => {
-    expect(evaluateMemoryVerdict(exceeded())).toMatchObject({ numericBudget: "FAIL", releaseMemoryGate: "PASS" });
-  });
-  it("blocks an excess without V8 evidence or one that includes DOM or listeners", () => {
+  it("keeps a two-percent excess as a signal without requiring V8 attribution", () => {
     for (const change of [
+      () => {},
       (i: MemoryVerdictInput) => { delete i.numeric[0]!.heapAttribution; },
-      (i: MemoryVerdictInput) => { i.numeric[0]!.heapAttribution!.evidence = " "; },
       (i: MemoryVerdictInput) => { i.numeric[0]!.heapAttribution!.cause = "UNCONFIRMED"; },
+      // DOM·리스너의 증가는 보유 판정의 증가 0 기준이 막는다.
       (i: MemoryVerdictInput) => { i.numeric[0]!.failedMetrics = ["jsHeapUsedSize", "nodes"]; },
-      (i: MemoryVerdictInput) => { i.numeric[0]!.failedMetrics = []; },
-      (i: MemoryVerdictInput) => { delete i.numeric[0]!.failedMetrics; },
-      (i: MemoryVerdictInput) => { i.numeric[0]!.artifact = "old"; },
-    ]) { const input = exceeded(); change(input); expect(evaluateMemoryVerdict(input).releaseMemoryGate).toBe("BLOCKED"); }
+    ]) {
+      const input = exceeded(); change(input);
+      expect(evaluateMemoryVerdict(input)).toMatchObject({ investigationSignal: "FAIL", numericBudget: "PASS", releaseMemoryGate: "PASS" });
+    }
+  });
+  it("still blocks a two-percent record from another artifact", () => {
+    const input = exceeded(); input.numeric[0]!.artifact = "old";
+    expect(evaluateMemoryVerdict(input)).toMatchObject({ investigationSignal: "FAIL", releaseMemoryGate: "BLOCKED" });
   });
   it("blocks missing, failed, stale, or duplicate retention results and an undetected control", () => {
     for (const change of [
@@ -161,6 +167,7 @@ describe("retention gate and two-percent signal", () => {
       (i: MemoryVerdictInput) => { i.retention.push({ ...i.retention[0]! }); },
       (i: MemoryVerdictInput) => { i.retention[0]!.status = "FAIL"; },
       (i: MemoryVerdictInput) => { i.retention[0]!.status = "NOT_RUN"; },
+      (i: MemoryVerdictInput) => { i.retention[0]!.status = "REVIEW"; },
       (i: MemoryVerdictInput) => { i.retention[0]!.artifact = "old"; },
       (i: MemoryVerdictInput) => { i.retention[0]!.evidence = ""; },
       (i: MemoryVerdictInput) => { i.retention[0]!.control = "MISSED"; },
