@@ -4,7 +4,7 @@
 
 [문서 홈](../README.md) · [한글 가이드](README.md) · [English](../user/21-column-filtering.md) · [Playground](http://127.0.0.1:4002/examples/column-filtering)
 
-![Controlled Column Filtering에 따른 Group Row와 Summary 갱신](../assets/comins-table-column-filtering.gif)
+![Controlled Column Filtering에 따른 Group Row와 Summary 갱신](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-column-filtering.gif)
 
 Comins Table은 application-owned flat `data`를 대상으로 controlled client-side Column Filtering을 제공합니다. 각 Column은 `columns[].filter`로 값 kind를 정의하고 application은 전체 `columnFiltering.model`과 현재 열린 Header Filter popover를 모두 소유합니다.
 

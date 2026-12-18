@@ -105,8 +105,8 @@ export function getCominsColumnFilterOperators(kind: CominsColumnFilterKind) {
   return [...operatorsByKind[kind]];
 }
 
-function getNestedFieldValue(value: unknown, field: string): unknown {
-  return field.split(".").reduce<unknown>((current, key) => {
+function getNestedFieldValue(value: unknown, path: string[]): unknown {
+  return path.reduce<unknown>((current, key) => {
     if (current === null || current === undefined || typeof current !== "object") {
       return undefined;
     }
@@ -267,8 +267,9 @@ function comparePrimitive(
 function matchesRule<TData>(
   sourceRow: CominsColumnFilteringSourceRow<TData>,
   rule: CominsNormalizedColumnFilterRule<TData>,
+  path: string[],
 ) {
-  const defaultValue = getNestedFieldValue(sourceRow.data, rule.column.field);
+  const defaultValue = getNestedFieldValue(sourceRow.data, path);
   const value = rule.config.getValue
     ? rule.config.getValue({
         column: rule.column,
@@ -352,5 +353,13 @@ export function getCominsFilteredRowIndexes<TData>({
     return rows.map((row) => row.dataIndex);
   }
 
-  return rows.flatMap((row) => rules.every((rule) => matchesRule(row, rule)) ? [row.dataIndex] : []);
+  const paths = rules.map(rule => rule.column.field.split("."));
+  const indexes: number[] = [];
+  rows.forEach(row => {
+    for (let i = 0; i < rules.length; i++) {
+      if (!matchesRule(row, rules[i]!, paths[i]!)) return;
+    }
+    indexes.push(row.dataIndex);
+  });
+  return indexes;
 }

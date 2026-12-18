@@ -1,6 +1,6 @@
 # Row 자동 높이
 
-![Renderer 확장과 너비 변경에 반응하는 자동 높이](../assets/comins-table-auto-row-height.gif)
+![Renderer 확장과 너비 변경에 반응하는 자동 높이](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-auto-row-height.gif)
 
 [한글 가이드](README.md) · [English](../user/24-auto-row-height.md) · [Playground](http://127.0.0.1:4002/performance/auto-row-height)
 

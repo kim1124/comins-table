@@ -1009,7 +1009,8 @@ type CominsCommittedDetailObserverSnapshot<TData> = Readonly<{
 }>;
 
 type CominsVirtualProjection = {
-  keys: readonly string[];
+  keys: readonly string[] | null;
+  fixedIds?: readonly CominsRowId[];
   mixed: false;
   rowHeight: number;
   visibleRowCount: number;
@@ -1021,7 +1022,8 @@ type CominsVirtualProjection = {
 
 type CominsPendingVirtualAnchor = {
   anchor: CominsScrollAnchor;
-  previousKeys: readonly string[];
+  previousKeys: readonly string[] | null;
+  previousIds?: readonly CominsRowId[];
   previousLogicalScrollTop: number;
   previousPhysicalScrollTop: number;
   previousViewportHeight: number;
@@ -1072,12 +1074,28 @@ type CominsTableInnerProps<TData, TGroup = unknown> = CominsFlatTableBaseProps<T
   treeContext?: CominsTreeRenderContext<TData>;
 };
 
-function getCominsVirtualProjectionKeys(projection: CominsVirtualProjection) {
-  if (projection.mixed) {
-    return projection.keys;
+// A fixed-height table can restore its anchor from the existing ID projection.
+// Only deletion fallback or a switch to mixed heights needs every encoded key.
+function resolveVirtualAnchorTarget(
+  pending: CominsPendingVirtualAnchor,
+  projection: CominsVirtualProjection,
+) {
+  const { anchor, previousIds, previousKeys } = pending;
+  if (previousIds && !projection.mixed && projection.fixedIds) {
+    const id = previousIds[anchor.previousIndex]!;
+    const index = Number.isNaN(id)
+      ? projection.fixedIds.findIndex(value => Number.isNaN(value))
+      : projection.fixedIds.indexOf(id);
+    if (index !== -1) {
+      return { index, offsetWithinSlot: Math.min(Math.max(0, anchor.offsetWithinSlot), projection.rowHeight) };
+    }
   }
-
-  return projection.keys;
+  return resolveCominsAnchorTarget({
+    anchor,
+    getNextHeight: index => projection.mixed ? projection.heightIndex.getHeight(index) : projection.rowHeight,
+    nextKeys: projection.mixed ? projection.keys : projection.keys ?? projection.fixedIds!.map(getCominsDataSlotKey),
+    previousKeys: previousKeys ?? previousIds!.map(getCominsDataSlotKey),
+  });
 }
 
 function captureCominsVirtualAnchor(input: {
@@ -1086,7 +1104,7 @@ function captureCominsVirtualAnchor(input: {
   projection: CominsVirtualProjection;
   viewportHeight: number;
 }): CominsPendingVirtualAnchor | undefined {
-  const previousKeys = getCominsVirtualProjectionKeys(input.projection);
+  const previousIds = input.projection.mixed ? undefined : input.projection.fixedIds;
   const previousLogicalScrollTop =
     input.logicalScrollTop ??
     (input.projection.mixed
@@ -1110,7 +1128,7 @@ function captureCominsVirtualAnchor(input: {
   const anchor = input.projection.mixed
     ? captureCominsScrollAnchor({
         heightIndex: input.projection.heightIndex,
-        keys: previousKeys,
+        keys: input.projection.keys,
         logicalScrollTop: previousLogicalScrollTop,
       })
     : (() => {
@@ -1122,7 +1140,9 @@ function captureCominsVirtualAnchor(input: {
           input.projection.visibleRowCount - 1,
           Math.floor(previousLogicalScrollTop / input.projection.rowHeight),
         );
-        const key = previousKeys[previousIndex];
+        const key = previousIds
+          ? getCominsDataSlotKey(previousIds[previousIndex]!)
+          : input.projection.keys?.[previousIndex];
 
         return key === undefined
           ? undefined
@@ -1137,7 +1157,8 @@ function captureCominsVirtualAnchor(input: {
   return anchor
     ? {
         anchor,
-        previousKeys,
+        previousKeys: input.projection.keys,
+        previousIds,
         previousLogicalScrollTop,
         previousPhysicalScrollTop: input.physicalScrollTop,
         previousViewportHeight: input.viewportHeight,
@@ -2722,6 +2743,7 @@ function CominsTableInner<TData, TGroup>(
   }, [virtualized]);
 
   useEffect(() => {
+    if (detailMeasurementsRef.current.size === 0) return;
     reconcileCominsDetailMeasurements(
       detailMeasurementsRef.current,
       new Set(state.rowIds),
@@ -3395,14 +3417,9 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    const visibleRowIds = new Set(
-      groupingProjection?.visibleLeafRowIds ?? projectedDataIndexes.flatMap((dataIndex) => {
-        const rowId = state.rowIds[dataIndex];
-
-        return rowId === undefined ? [] : [rowId];
-      }),
-    );
     const current = stateRef.current;
+    if (!current.selection.cell && !current.selection.range && !current.selection.cells?.length && !current.selection.rowIds.length) return;
+    const visibleRowIds = new Set(groupingProjection?.visibleLeafRowIds ?? selectionRowIds);
     const cellHidden = current.selection.cell !== null && !visibleRowIds.has(current.selection.cell.rowId);
     const selectedCells = current.selection.cells;
     const visibleSelectedCells = selectedCells?.filter((cell) => visibleRowIds.has(cell.rowId));
@@ -3430,7 +3447,7 @@ function CominsTableInner<TData, TGroup>(
         range: rangeHidden || cellHidden ? null : current.selection.range,
       },
     });
-  }, [filteringRequested, groupingProjection, projectedDataIndexes, state.rowIds]);
+  }, [filteringRequested, groupingProjection, selectionRowIds]);
   const effectiveExpandedRowIdSet = useMemo(() => {
     if (!rowDetailEnabled) {
       return new Set<CominsRowId>();
@@ -3702,20 +3719,29 @@ function CominsTableInner<TData, TGroup>(
       requestScrollTop(element.scrollTop);
     }
   }, [viewportHeightIndex, viewportAnchorLogical, viewportAnchor?.previousPhysicalScrollTop, viewportHeight, detailLayoutVersion]);
+  const autoRowSlots = useMemo(() => {
+    const slots = new Map<CominsRowId, CominsDataVirtualSlot<TData>>();
+    if (getRowHeight) {
+      for (const slot of fullProjectionSlots) {
+        if (slot.kind === "data" && slot.autoHeight) slots.set(slot.rowId, slot);
+      }
+    }
+    return slots;
+  }, [fullProjectionSlots, getRowHeight]);
   const detailObserverSnapshotCandidate = useMemo<
     CominsCommittedDetailObserverSnapshot<TData>
   >(
     () => ({
       rowLayoutKey,
       rowContentRevision,
-      rowSlots: new Map(getRowHeight ? fullProjectionSlots.flatMap(slot => slot.kind === "data" && slot.autoHeight ? [[slot.rowId, slot] as const] : []) : []),
+      rowSlots: autoRowSlots,
       contentWidth: detailContentWidth,
       projection: mixedProjection,
       viewportRetainRange: viewportContext?.data.retainRange ?? null,
       viewportHeight:
         containerHeight || Math.max(1, rowHeight) * 12,
     }),
-    [containerHeight, detailContentWidth, mixedProjection, rowHeight, rowLayoutKey, rowContentRevision, fullProjectionSlots, getRowHeight, viewportContext?.data.retainRange],
+    [containerHeight, detailContentWidth, mixedProjection, rowHeight, rowLayoutKey, rowContentRevision, autoRowSlots, viewportContext?.data.retainRange],
   );
 
   useCominsLayoutEffect(() => {
@@ -3889,9 +3915,8 @@ function CominsTableInner<TData, TGroup>(
               mixed: true,
             }
           : {
-              keys: fixedVirtualRows
-                ? selectionRowIds.map(getCominsDataSlotKey)
-                : fullProjectionSlots.map((slot) => slot.key),
+              keys: fixedVirtualRows ? null : fullProjectionSlots.map(slot => slot.key),
+              fixedIds: fixedVirtualRows ? selectionRowIds : undefined,
               mixed: false,
               rowHeight: Math.max(1, rowHeight),
               visibleRowCount: visibleSlotCount,
@@ -4005,16 +4030,7 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    const nextKeys = getCominsVirtualProjectionKeys(currentVirtualProjection);
-    const target = resolveCominsAnchorTarget({
-      anchor: pendingAnchorTransaction.anchor,
-      getNextHeight: (index) =>
-        currentVirtualProjection.mixed
-          ? currentVirtualProjection.heightIndex.getHeight(index)
-          : currentVirtualProjection.rowHeight,
-      nextKeys,
-      previousKeys: pendingAnchorTransaction.previousKeys,
-    });
+    const target = resolveVirtualAnchorTarget(pendingAnchorTransaction, currentVirtualProjection);
     const anchorLogicalScrollTop = target
       ? (currentVirtualProjection.mixed
           ? currentVirtualProjection.heightIndex.getPrefixHeight(target.index)
@@ -5093,7 +5109,10 @@ function CominsTableInner<TData, TGroup>(
     }
   };
   const getClipboardState = (current: CominsTableState<TData>): CominsTableState<TData> => {
-    const visibleIndexes = new Map(projectedDataIndexes.map((index, visibleIndex) => [current.rowIds[index], visibleIndex]));
+    const visibleIndexes = new Map<CominsRowId | undefined, number>();
+    if (!viewportContext && typeof effectiveRowProps?.disabled === "function") {
+      projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
+    }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
       const index = viewportContext ? viewportIndexById?.get(payload.row.id) ?? -1 : payload.row.dataIndex;
       const visibleIndex = viewportContext ? index : visibleIndexes.get(payload.row.id) ?? payload.row.index;
@@ -6388,9 +6407,8 @@ function CominsTableInner<TData, TGroup>(
   };
 
   const editingRowIds = useMemo(() => {
-    const indexes = virtualized || groupingActive ? projectedDataIndexes : projectedDataIndexes.slice(pageStartIndex, pageStartIndex + pageSize);
-    return indexes.map(index => state.rowIds[index]!);
-  }, [projectedDataIndexes, state.rowIds, virtualized, groupingActive, pageStartIndex, pageSize]);
+    return virtualized || groupingActive ? selectionRowIds : selectionRowIds.slice(pageStartIndex, pageStartIndex + pageSize);
+  }, [selectionRowIds, virtualized, groupingActive, pageStartIndex, pageSize]);
   const editingColumnIds = useMemo(() => visibleColumns.map(column => column.id), [visibleColumns]);
   const editingEnabled = cellSelection && Boolean(onChangeData) && !resolvedLoading && !resolvedLoadingMore;
   const reportClipboardError = (error: unknown) => onClipboardError?.(error instanceof Error ? error : new Error("Cell editing failed."));
@@ -6533,7 +6551,7 @@ function CominsTableInner<TData, TGroup>(
       orderedGroupModel,
       expandedGroupIdSet,
       lastProjectionSlotKey: fixedVirtualRows
-        ? currentVirtualProjection?.keys.at(-1)
+        ? (selectionRowIds.length ? getCominsDataSlotKey(selectionRowIds.at(-1)!) : undefined)
         : fullProjectionSlots.at(-1)?.key,
       rangeMembership,
       containerHeight,

@@ -6,7 +6,7 @@ Starting with 0.2.2, `.render` is the standard UI customization entry point. Leg
 
 [Documentation](../README.md) · [English guides](README.md) · [한국어](../ko/20-row-grouping.md) · [Playground](http://127.0.0.1:4002/examples/row-grouping)
 
-![Application-owned Row Grouping expands, collapses, and reorders full-width Group Rows](../assets/comins-table-row-grouping.gif)
+![Application-owned Row Grouping expands, collapses, and reorders full-width Group Rows](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-row-grouping.gif)
 
 Comins Table renders application-owned flat `data` inside an application-owned, single-depth `groups` model. The order of the `groups` array is the actual Group order, including empty Groups. Synthetic Group Rows never become `TData` or business Row IDs.
 

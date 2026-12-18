@@ -4,6 +4,8 @@
 
 Set `virtualized` for large row sets.
 
+For large fixed-height lists, use a stable `getRowId` across sorting and editing. The number `1` and the string `"1"` identify different rows. When rows change order and the anchor row remains, the table preserves the row and its scroll offset. With automatic heights, measurements of visible rows can adjust the position.
+
 <!-- comins-doc-example: virtualization -->
 ```tsx
 const data: Row[] = Array.from({ length: 100000 }, (_value, index) => ({

@@ -1,6 +1,6 @@
 # Viewport Datasource
 
-![Distant Viewport loading with a bounded cache and query reset](../assets/comins-table-viewport-datasource.gif)
+![Distant Viewport loading with a bounded cache and query reset](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-viewport-datasource.gif)
 
 [English guides](README.md) · [한국어](../ko/25-viewport-datasource.md) · [Playground](http://127.0.0.1:4002/performance/viewport-datasource)
 

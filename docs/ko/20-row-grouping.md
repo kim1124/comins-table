@@ -6,7 +6,7 @@
 
 [문서 홈](../README.md) · [한글 가이드](README.md) · [English](../user/20-row-grouping.md) · [Playground](http://127.0.0.1:4002/examples/row-grouping)
 
-![Application-owned Row Grouping의 펼침, 접기와 Group 순서 변경](../assets/comins-table-row-grouping.gif)
+![Application-owned Row Grouping의 펼침, 접기와 Group 순서 변경](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-row-grouping.gif)
 
 Comins Table은 application-owned flat `data`를 application-owned 단일 Depth `groups` 모델 안에 렌더링합니다. 빈 Group을 포함한 `groups` 배열 순서가 실제 Group 순서이며 synthetic Group Row는 `TData`나 business Row ID가 되지 않습니다.
 

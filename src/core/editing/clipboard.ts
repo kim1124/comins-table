@@ -285,16 +285,23 @@ export function pasteCominsText<TData>(
     });
 }
 
+// Text and Fill resolve duplicate IDs to the last row, unlike selection copy.
+function indexClipboardRows(ids: readonly CominsRowId[]) {
+  const indexes = new Map<CominsRowId, number>();
+  ids.forEach((id, index) => indexes.set(id, index));
+  return indexes;
+}
+
 function applyClipboardMatrix<TData>(
   state: CominsTableState<TData>, rowIds: readonly CominsRowId[], rowStart: number, columnStart: number,
   height: number, width: number,
   read: (rowOffset: number, columnOffset: number, column: CominsTableRuntimeColumn<TData>, row: TData, rowId: CominsRowId, rowIndex: number) => { value: unknown } | null,
+  sourceIndexes?: ReadonlyMap<CominsRowId, number>,
 ) {
   if (height * width > MAX_CLIPBOARD_CELLS) throw new Error("Clipboard exceeds 100000 cells.");
   const columns = getCominsVisibleColumns(state);
-  const indexes = new Map(state.rowIds.map((id, index) => [id, index]));
-  const rows = [...state.rows];
-  let changed = false;
+  const indexes = sourceIndexes ?? indexClipboardRows(state.rowIds);
+  let rows: TData[] | undefined;
   for (let y = 0; y < height && rowStart + y < rowIds.length; y++) {
     const rowId = rowIds[rowStart + y]!;
     const index = indexes.get(rowId), row = index === undefined ? undefined : state.rows[index];
@@ -303,13 +310,13 @@ function applyClipboardMatrix<TData>(
       const column = columns[columnStart + x]!;
       if (!canUseCellClipboard(state, row, rowId, column, "paste", index)) continue;
       const cell = read(y, x, column, row, rowId, index);
-      if (!cell || Object.is(getNestedFieldValue(rows[index], column.field), cell.value)) continue;
+      if (!cell || Object.is(getNestedFieldValue((rows ?? state.rows)[index], column.field), cell.value)) continue;
+      rows ??= [...state.rows];
       rows[index] = setNestedFieldValue(rows[index]!, column.field, cell.value);
-      changed = true;
     }
   }
   // Parsing and guards finish before publishing any changes; a thrown parser is atomic.
-  return changed ? withRows(state, rows) : state;
+  return rows ? withRows(state, rows) : state;
 }
 
 export function fillCominsCellRange<TData>(
@@ -322,7 +329,7 @@ export function fillCominsCellRange<TData>(
   if (!from || !to) return state;
   const height = from.rowEnd - from.rowStart + 1, width = from.columnEnd - from.columnStart + 1;
   if (height * width > MAX_CLIPBOARD_CELLS) throw new Error("Clipboard exceeds 100000 cells.");
-  const indexes = new Map(state.rowIds.map((id, index) => [id, index]));
+  const indexes = indexClipboardRows(state.rowIds);
   const pattern = Array.from({ length: height }, (_, y) => {
     const id = rowIds[from.rowStart + y]!, index = indexes.get(id), row = index === undefined ? undefined : state.rows[index];
     return Array.from({ length: width }, (_, x) => {
@@ -343,5 +350,5 @@ export function fillCominsCellRange<TData>(
         }
       }
       return cell;
-    });
+    }, indexes);
 }

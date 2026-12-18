@@ -8,6 +8,8 @@
 
 100000 rows 검증은 Chrome DevTools Performance Monitor 기준으로 JS heap, DOM Node, JS event listener 증가가 스크롤 후 안정적으로 회수되는지 확인한다. 문서 예제의 목적은 브라우저에 100000개 Row를 모두 DOM으로 그리지 않고, viewport 근처 Row만 유지하는 계약을 설명하는 것이다. 수동 성능 검증에서는 GC 이후 값을 기준으로 비교하고, 기본 예제 페이지로 이동했을 때 DOM Node와 listener 수가 비정상적으로 남지 않는지 확인한다.
 
+고정 높이로 많은 행을 표시할 때는 정렬이나 편집 뒤에도 같은 행에 같은 ID를 반환하는 `getRowId`를 사용하세요. 숫자 `1`과 문자열 `"1"`은 서로 다른 ID입니다. 행 순서가 바뀌어도 기준 행이 남아 있으면 해당 행과 행 내부의 스크롤 위치를 유지합니다. 자동 높이에서는 화면에 표시된 행의 실제 높이에 따라 위치가 조정될 수 있습니다.
+
 <!-- comins-doc-example: virtualization -->
 ```tsx
 const data: Row[] = Array.from({ length: 100000 }, (_value, index) => ({

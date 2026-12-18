@@ -235,8 +235,8 @@ describe("comins-table user documentation contract", () => {
       ["24-auto-row-height.md", "comins-table-auto-row-height.gif"],
       ["25-viewport-datasource.md", "comins-table-viewport-datasource.gif"],
     ]) {
-      expect(readWorkspaceFile(`docs/user/${guide}`)).toContain(`../assets/${asset}`);
-      expect(readWorkspaceFile(`docs/ko/${guide}`)).toContain(`../assets/${asset}`);
+      expect(readWorkspaceFile(`docs/user/${guide}`)).toContain(`https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/${asset}`);
+      expect(readWorkspaceFile(`docs/ko/${guide}`)).toContain(`https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/${asset}`);
     }
     expect(readme).not.toContain("docs/assets/comins-table-demo.gif");
     expect(readme).not.toContain("does not currently ship a browser example server");

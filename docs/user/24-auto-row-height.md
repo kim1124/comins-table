@@ -1,6 +1,6 @@
 # Automatic Row Height
 
-![Renderer expansion and width changes update automatic heights](../assets/comins-table-auto-row-height.gif)
+![Renderer expansion and width changes update automatic heights](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-auto-row-height.gif)
 
 [English guides](README.md) · [한국어](../ko/24-auto-row-height.md) · [Playground](http://127.0.0.1:4002/performance/auto-row-height)
 

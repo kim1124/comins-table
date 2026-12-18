@@ -1,6 +1,6 @@
 # Tree Grid
 
-![Tree subtree drag with parent changes](../assets/comins-table-tree-row-drag.gif)
+![Tree subtree drag with parent changes](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-tree-row-drag.gif)
 
 Starting with 0.2.2, `.render` is the standard UI customization entry point. Legacy properties remain supported throughout 0.x, with removal targeted for 1.0.0. See the [migration rules](27-migration-0.2.2.md).
 

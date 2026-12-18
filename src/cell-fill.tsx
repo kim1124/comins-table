@@ -53,7 +53,13 @@ export function useCominsCellFill<TData>(options: {
   }, [options.enabled, options.state.rows, options.state.columnOrder, options.state.selection, options.rowIds]);
 
   const previewBox = options.enabled && preview ? bounds(preview, options.rowIds, options.columnIds) : null;
-  const rowPositions = useMemo(() => options.enabled ? new Map(options.rowIds.map((id, index) => [id, index])) : null, [options.enabled, options.rowIds]);
+  const previewRows = previewBox ? options.rowIds : null;
+  const rowPositions = useMemo(() => {
+    if (!previewRows) return null;
+    const indexes = new Map<CominsRowId, number>();
+    previewRows.forEach((id, index) => indexes.set(id, index));
+    return indexes;
+  }, [previewRows]);
   const columnPositions = useMemo(() => options.enabled ? new Map(options.columnIds.map((id, index) => [id, index])) : null, [options.enabled, options.columnIds]);
 
   const fillSelection = (direction: "down" | "right") => {

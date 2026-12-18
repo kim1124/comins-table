@@ -5,6 +5,14 @@ import type {
 import { findColumn, findRowIndex } from "../state/access";
 import { getCominsCellValue, updateCominsRows } from "../state/table";
 
+function setOwnField(target: Record<string, unknown>, key: string, value: unknown) {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+  } else {
+    target[key] = value;
+  }
+}
+
 export function setNestedFieldValue<TData>(row: TData, field: string, value: unknown): TData {
   if (!row || typeof row !== "object") {
     return row;
@@ -26,20 +34,20 @@ export function setNestedFieldValue<TData>(row: TData, field: string, value: unk
 
   keys.slice(0, -1).forEach((key, index) => {
     const nextKey = keys[index + 1];
-    const existing = current[key];
+    const existing = key === "__proto__" && !Object.hasOwn(current, key) ? undefined : current[key];
     const next =
       existing && typeof existing === "object" && !Array.isArray(existing)
         ? { ...(existing as Record<string, unknown>) }
         : {};
 
-    current[key] = next;
+    setOwnField(current, key, next);
 
     if (nextKey) {
       current = next;
     }
   });
 
-  current[keys.at(-1)!] = value;
+  setOwnField(current, keys.at(-1)!, value);
 
   return root as TData;
 }
