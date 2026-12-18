@@ -14,6 +14,10 @@ A React data table backed by the framework-neutral TypeScript `comins-table/core
 · [Comins Brand](https://comins-website.vercel.app/ko/)
 · [Changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md)
 
+0.2.6 reduces repeated work when sorting, filtering,
+pasting and filling large row sets. Use stable row IDs to preserve scroll
+position across data changes. See [virtualization](https://github.com/kim1124/comins-table/blob/main/docs/user/11-virtualization.md).
+
 0.2.5 installs with the default settings of npm 12: `comins-table/xlsx` no longer depends on a package outside the npm registry.
 
 0.2.4 adds initial SSR HTML and hydration, an Excel theme, and `releaseFocus()`. It reduces main-thread work for mounting, sorting, and filtering, and fixes memory retention, drag, and clipboard issues. Many plain text cells no longer contain an inner `comins-table__cell-value` element, and row paste follows `getRowId`; check the [changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md) if you style or test those parts.

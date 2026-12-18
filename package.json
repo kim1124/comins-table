@@ -1,6 +1,6 @@
 {
   "name": "comins-table",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "keywords": [
     "react",
     "typescript",
@@ -85,6 +85,9 @@
     "README.md",
     "styles.css",
     "CHANGELOG.md",
+    "docs/README.md",
+    "docs/user",
+    "docs/ko",
     "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": [
