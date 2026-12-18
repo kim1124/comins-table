@@ -175,7 +175,35 @@ describe("retention criteria", () => {
     const result = assessMemoryRetention(withHeap(series(0), { 200: 15_000, 300: 15_000 }), true);
     expect(result).toMatchObject({ status: "REVIEW", failures: [],
       reviews: [expect.objectContaining({ reference: "cycle-10", step: "cycle-300" }),
+        expect.objectContaining({ reference: "cycle-50", step: "cycle-300", delta: 15_000 }),
         expect.objectContaining({ reference: "cycle-100", step: "cycle-200" })] });
+  });
+  it("sends a one-time step above the overall limit to review even when no late segment grows", () => {
+    const result = assessMemoryRetention(withHeap(series(0), { 50: 15_000, 100: 15_000, 200: 15_000, 300: 15_000 }), true);
+    expect(result).toMatchObject({ status: "REVIEW", failures: [],
+      reviews: [expect.objectContaining({ reference: "cycle-10", step: "cycle-300", delta: 15_000 })] });
+  });
+  it("sends growth that continues after cycle 100 to review when only the first segment exceeds", () => {
+    // 100→200회 반복당 90B, 200→300회 정확히 50B로 끝까지 늘어나는 계열이다.
+    const result = assessMemoryRetention(withHeap(series(0), { 200: 9_000, 300: 14_000 }), true);
+    expect(result).toMatchObject({ status: "REVIEW", failures: [],
+      reviews: [expect.objectContaining({ reference: "cycle-50", step: "cycle-300", delta: 14_000 }),
+        expect.objectContaining({ reference: "cycle-100", step: "cycle-200", delta: 9_000 })] });
+  });
+  it("does not let a low cycle 100 reading hide growth that continues", () => {
+    const result = assessMemoryRetention(withHeap(series(0), { 100: -6_000, 200: 9_000, 300: 14_000 }), true);
+    expect(result).toMatchObject({ status: "REVIEW", failures: [],
+      reviews: [expect.objectContaining({ reference: "cycle-50", step: "cycle-300", delta: 14_000 }),
+        expect.objectContaining({ reference: "cycle-100", step: "cycle-200" })] });
+  });
+  it("uses cycle 100 as the late reference when cycle 50 is lower", () => {
+    const result = assessMemoryRetention(withHeap(series(0), { 50: -6_000, 200: 9_000, 300: 14_000 }), true);
+    expect(result.reviews).toContainEqual(expect.objectContaining({ reference: "cycle-100", step: "cycle-300", delta: 14_000 }));
+  });
+  it("passes one low cycle 100 reading followed by growth within the limit", () => {
+    // 100회만 낮게 측정되고 마지막 구간이 반복당 49B인 계열이다. 50회 기준 증가는 4.9KB다.
+    expect(assessMemoryRetention(withHeap(series(0), { 100: -6_000, 300: 4_900 }), true))
+      .toMatchObject({ status: "PASS", failures: [], reviews: [] });
   });
   it("keeps count failures ahead of a byte review", () => {
     const points = withHeap(series(0, index => ({ nodes: index === 300 ? 101 : 100 })), { 300: 6_000 });

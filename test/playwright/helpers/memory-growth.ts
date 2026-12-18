@@ -115,9 +115,15 @@ export function assessMemoryRetention(points: readonly MemoryPoint[], judgeBytes
       else {
         // 늦게 시작하거나 드물게 쌓이는 보유를 놓치지 않도록, 전체 증가나 마지막 구간이 기준을 넘으면 사람의 판단으로 넘긴다.
         const overall = growthOf(10, group.get(300)!, "jsHeapUsedSize");
+        const overallExceeded = overall.delta > 290 * maxRetainedBytesPerCycle;
         const lastExceeded = exceeded.includes(segments[segments.length - 1]!);
-        if (overall.delta > 290 * maxRetainedBytesPerCycle || lastExceeded) {
-          reviews.push(...(overall.delta > 290 * maxRetainedBytesPerCycle ? [overall] : []), ...exceeded);
+        // 초반에 낮게 잰 값이 이후의 증가를 가리지 않도록 100회 이후의 증가도 본다.
+        // 100회 한 시점만 낮게 측정된 경우는 누수가 아니므로 50·100회 중 높은 값을 기준으로 삼는다.
+        const lateFrom = group.get(50)!.metrics.jsHeapUsedSize! >= group.get(100)!.metrics.jsHeapUsedSize! ? 50 : 100;
+        const late = growthOf(lateFrom, group.get(300)!, "jsHeapUsedSize");
+        const lateExceeded = late.delta > 200 * maxRetainedBytesPerCycle;
+        if (overallExceeded || lastExceeded || lateExceeded) {
+          reviews.push(...(overallExceeded ? [overall] : []), ...(lateExceeded ? [late] : []), ...exceeded);
         }
       }
     }
