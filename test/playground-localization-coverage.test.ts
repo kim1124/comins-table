@@ -21,8 +21,8 @@ import {
   type Node,
   type ObjectLiteralExpression,
   type SourceFile,
-} from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+} from "typescript/ast";
+import { API } from "typescript/sync";
 
 import { dataTableOptionGuide, getDataTableOptionGuide } from "../example/src/docs/dataTableOptionGuide";
 import { playgroundFeatureRouteManifest } from "../example/src/docs/featureRouteManifest";
@@ -166,7 +166,7 @@ describe("Playground localization coverage", () => {
       resolve("example/src/docs/dataTableOptionGuide.ts"),
       resolve("example/src/features/types.ts"),
     ];
-    const snapshot = api.updateSnapshot({ openFiles: files });
+    const snapshot = api.createSnapshot({ openFiles: files });
 
     try {
       const featureSource = getSourceFile(snapshot, files[0]!);
@@ -216,7 +216,7 @@ describe("Playground localization coverage", () => {
   it("keeps the exported FeatureId union in the canonical navigation order", () => {
     const api = new API();
     const file = resolve("example/src/features/types.ts");
-    const snapshot = api.updateSnapshot({ openFiles: [file] });
+    const snapshot = api.createSnapshot({ openFiles: [file] });
 
     try {
       const sourceFile = getSourceFile(snapshot, file);
@@ -496,7 +496,7 @@ describe("Playground localization coverage", () => {
     const files = [...featureFiles, ...componentFiles];
     const api = new API();
     const violations: string[] = [];
-    const snapshot = api.updateSnapshot({ openFiles: files });
+    const snapshot = api.createSnapshot({ openFiles: files });
 
     try {
       for (const file of files) {
@@ -546,7 +546,7 @@ function collectTsxFiles(directory: string): string[] {
   });
 }
 
-function getSourceFile(snapshot: ReturnType<API["updateSnapshot"]>, file: string) {
+function getSourceFile(snapshot: ReturnType<API["createSnapshot"]>, file: string) {
   const sourceFile = snapshot.getDefaultProjectForFile(file)?.program.getSourceFile(file);
   expect(sourceFile, `${file} should be available to the TypeScript compiler API`).toBeDefined();
   return sourceFile!;
@@ -557,7 +557,7 @@ function withTemporarySourceFile(sourceText: string, callback: (sourceFile: Sour
   const file = resolve(directory, "fixture.ts");
   writeFileSync(file, sourceText);
   const api = new API();
-  const snapshot = api.updateSnapshot({ openFiles: [file] });
+  const snapshot = api.createSnapshot({ openFiles: [file] });
 
   try {
     callback(getSourceFile(snapshot, file));
@@ -569,7 +569,7 @@ function withTemporarySourceFile(sourceText: string, callback: (sourceFile: Sour
 }
 
 function getArrayVariable(sourceFile: SourceFile, variableName: string) {
-  const declarations: Array<import("typescript/unstable/ast").VariableDeclaration> = [];
+  const declarations: Array<import("typescript/ast").VariableDeclaration> = [];
 
   const visit = (node: Node) => {
     if (
@@ -612,7 +612,7 @@ function getArrayProperty(sourceFile: SourceFile, object: ObjectLiteralExpressio
     isPropertyAssignment(property!) && isArrayLiteralExpression(property!.initializer),
     `${propertyName} must be an array literal.`,
   ).toBe(true);
-  return (property as import("typescript/unstable/ast").PropertyAssignment).initializer as ArrayLiteralExpression;
+  return (property as import("typescript/ast").PropertyAssignment).initializer as ArrayLiteralExpression;
 }
 
 function getStringProperty(sourceFile: SourceFile, object: ObjectLiteralExpression, propertyName: string) {
@@ -624,7 +624,7 @@ function getStringProperty(sourceFile: SourceFile, object: ObjectLiteralExpressi
     isPropertyAssignment(property!) && isStringLiteral(property!.initializer),
     `${propertyName} must be a string literal.`,
   ).toBe(true);
-  const initializer = (property as import("typescript/unstable/ast").PropertyAssignment).initializer;
+  const initializer = (property as import("typescript/ast").PropertyAssignment).initializer;
   return isStringLiteral(initializer) ? initializer.text : "";
 }
 
@@ -765,7 +765,7 @@ function assertLocalizedTextCall(
   );
   expect(property, `${propertyName} must be declared explicitly.`).toBeDefined();
   expect(isPropertyAssignment(property!), `${propertyName} must be a property assignment.`).toBe(true);
-  const initializer = (property as import("typescript/unstable/ast").PropertyAssignment).initializer;
+  const initializer = (property as import("typescript/ast").PropertyAssignment).initializer;
   expect(isCallExpression(initializer), `${propertyName} must call defineLocalizedText directly.`).toBe(true);
   expect(
     isCallExpression(initializer) && isIdentifier(initializer.expression) && initializer.expression.text,

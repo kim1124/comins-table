@@ -4,8 +4,8 @@ import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtem
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API } from "typescript/unstable/sync";
-import { SyntaxKind } from "typescript/unstable/ast";
+import { API } from "typescript/sync";
+import { SyntaxKind } from "typescript/ast";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const forbiddenPackage = /^(?:react|react-dom|@types\/react|@types\/react-dom)(?:\/|$)/;
@@ -196,8 +196,8 @@ function inspectGraph({ root, entries, mode, layer }) {
       include: [], exclude: [],
     }));
     api = new API({ cwd: root });
-    snapshot = api.updateSnapshot({ openProjects: [config] });
-    const project = snapshot.getProject(config);
+    snapshot = api.createSnapshot({ openProjects: [config] });
+    const project = snapshot.getConfiguredProject(config);
     if (!project) throw new Error("TypeScript graph project unavailable");
     const visited = new Set();
     function visit(file) {
