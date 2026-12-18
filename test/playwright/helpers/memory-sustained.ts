@@ -113,13 +113,21 @@ async function readCounter(session: CDPSession, processSession: CDPSession, step
     ...dom, ...result.result.value, ...resident } } satisfies MemoryPoint;
 }
 
-export async function runSustainedMemory(scenario: MemoryScenario, repeat: number, baseURL: string, testInfo: TestInfo, diagnostic = false, injectLeak = false) {
+/**
+ * 주입 대조 종류. full은 객체·리스너·DOM 노드를 함께 남기고, bytes는 기준(50B/회)에 가까운 힙만 남겨
+ * 바이트 판정 자체의 검출력을 확인한다.
+ */
+export type InjectedLeak = false | "full" | "bytes";
+/** bytes 대조가 반복마다 남기는 배열 길이. 목표는 반복당 약 80B(기준의 1.6배)다. */
+export const injectedByteLeakLength = 12;
+
+export async function runSustainedMemory(scenario: MemoryScenario, repeat: number, baseURL: string, testInfo: TestInfo, diagnostic = false, injectLeak: InjectedLeak = false) {
   const buildMode = readMemoryPlaygroundMode(process.env.PLAYWRIGHT_PLAYGROUND_MODE);
   const runtime = readMemoryRuntime();
   const v8 = diagnostic ? "default" : readMemoryV8Mode();
   const judgeBytes = buildMode === "production" && v8 === "no-optimizer";
   const browserArgs = v8 === "no-optimizer" ? noOptimizerArgs : [];
-  const directory = path.resolve(process.env.MEMORY_AUDIT_ARTIFACT_DIR ?? "reports/artifacts/strict-memory", runId, `${scenario}-${repeat}-${injectLeak ? "injected-leak" : diagnostic ? "heap" : v8 === "default" ? "counter-default-v8" : "counter"}`);
+  const directory = path.resolve(process.env.MEMORY_AUDIT_ARTIFACT_DIR ?? "reports/artifacts/strict-memory", runId, `${scenario}-${repeat}-${injectLeak ? `injected-leak-${injectLeak}` : diagnostic ? "heap" : v8 === "default" ? "counter-default-v8" : "counter"}`);
   await mkdir(directory, { recursive: true });
   const before = await inputs();
   const browser = await chromium.launch({ headless: true, args: browserArgs });
@@ -244,12 +252,16 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
     await point("baseline", points, isUnmount ? "free" : "mounted", diagnostic);
     for (let index = 1; index <= 300; index += 1) {
       // 대조 실행은 반복마다 작은 객체, 리스너, DOM 노드를 하나씩 남겨 판정이 실패하는지 확인한다.
-      if (injectLeak) await page.evaluate(value => {
+      if (injectLeak === "full") await page.evaluate(value => {
         const store = window as unknown as { __injectedMemoryLeak?: unknown[] };
         (store.__injectedMemoryLeak ??= []).push({ value, label: `retained-${value}`, cells: [value, value + 1, value + 2, value + 3] });
         window.addEventListener("comins-injected-leak", () => { void value; });
         document.head.append(document.createElement("meta"));
       }, index);
+      if (injectLeak === "bytes") await page.evaluate(([value, length]) => {
+        const store = window as unknown as { __injectedByteLeak?: unknown[] };
+        (store.__injectedByteLeak ??= []).push(new Array(length).fill(value));
+      }, [index, injectedByteLeakLength] as const);
       await cycle(index, true);
       if (checkpoints.includes(index)) await point(`cycle-${index}`, points, isUnmount ? "free" : "mounted", diagnostic);
     }
@@ -289,7 +301,7 @@ export async function runSustainedMemory(scenario: MemoryScenario, repeat: numbe
       coverage: [], lifetimeObservation: "NOT_ASSESSED", defectAttribution: "UNATTRIBUTED", defects: [],
     }) });
     await persist();
-    await testInfo.attach(`${scenario}-${repeat}-${injectLeak ? "injected-leak" : diagnostic ? "heap" : "counter"}`, { path: path.join(directory, "result.json"), contentType: "application/json" });
+    await testInfo.attach(`${scenario}-${repeat}-${injectLeak ? `injected-leak-${injectLeak}` : diagnostic ? "heap" : "counter"}`, { path: path.join(directory, "result.json"), contentType: "application/json" });
     return { growth, nativeGrowth, retention, directory };
   } catch (error) {
     const { failures: growth, stateErrors } = compareMemoryCheckpoints(measurements);

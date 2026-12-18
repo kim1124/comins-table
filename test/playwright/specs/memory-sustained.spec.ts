@@ -24,14 +24,25 @@ for (const scenario of canJudgeBytes ? scenarios : []) {
   test(`retention rejects a small injected leak in ${scenario} @perf @memory-instrumentation`, async ({ baseURL }, testInfo) => {
     test.setTimeout(15 * 60_000);
     if (!baseURL) throw new Error("Memory audit requires baseURL");
-    const { retention, directory } = await runSustainedMemory(scenario, 1, baseURL, testInfo, false, true);
+    const { retention, directory } = await runSustainedMemory(scenario, 1, baseURL, testInfo, false, "full");
     expect(retention.status, directory).toBe("FAIL");
-    // 세 지표와 두 힙 구간이 각각 검출해야 한다. 하나라도 놓치면 해당 검사는 무효다.
+    // 세 지표와 후반 두 힙 구간이 각각 검출해야 한다. 하나라도 놓치면 해당 검사는 무효다.
     const detected = retention.failures.map(item => `${item.metric}:${item.reference}`);
-    for (const expected of ["nodes:cycle-10", "jsEventListeners:cycle-10", "jsHeapUsedSize:cycle-10", "jsHeapUsedSize:cycle-100"]) {
+    for (const expected of ["nodes:cycle-10", "jsEventListeners:cycle-10", "jsHeapUsedSize:cycle-100", "jsHeapUsedSize:cycle-200"]) {
       expect(detected, directory).toContain(expected);
     }
   });
+  // 기준에 가까운 힙 전용 보유도 독립 3회 모두 FAIL이어야 한다. 한 번이라도 놓치면 바이트 판정은 무효다.
+  for (let repeat = 1; repeat <= 3; repeat += 1) {
+    test(`retention rejects a near-limit heap-only leak in ${scenario} independent ${repeat} @perf @memory-instrumentation`, async ({ baseURL }, testInfo) => {
+      test.setTimeout(15 * 60_000);
+      if (!baseURL) throw new Error("Memory audit requires baseURL");
+      const { retention, directory } = await runSustainedMemory(scenario, repeat, baseURL, testInfo, false, "bytes");
+      expect(retention.status, directory).toBe("FAIL");
+      expect(retention.failures.map(item => `${item.metric}:${item.reference}`), directory)
+        .toEqual(expect.arrayContaining(["jsHeapUsedSize:cycle-100", "jsHeapUsedSize:cycle-200"]));
+    });
+  }
 }
 
 test("two percent detects a deliberately retained allocation @perf @memory-instrumentation", async ({ page }) => {
