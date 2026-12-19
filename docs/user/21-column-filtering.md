@@ -4,7 +4,7 @@
 
 [Documentation](../README.md) · [English guides](README.md) · [한국어](../ko/21-column-filtering.md) · [Playground](http://127.0.0.1:4002/examples/column-filtering)
 
-![Controlled Column Filtering updates grouped Rows and Summary values](../assets/comins-table-column-filtering.gif)
+![Controlled Column Filtering updates grouped Rows and Summary values](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-column-filtering.gif)
 
 Comins Table provides controlled client-side Column Filtering for flat application-owned `data`. Each Column opts into a value kind through `columns[].filter`, while the application owns both the complete `columnFiltering.model` and the currently open Header Filter popover.
 

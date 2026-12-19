@@ -35,7 +35,7 @@ export function useCominsCellFill<TData>(options: {
   const source = options.enabled ? selection.range ?? ((selection.cells?.length ?? 0) > 1 || !selection.cell ? null : { anchor: selection.cell, focus: selection.cell }) : null;
   const box = source ? bounds(source, options.rowIds, options.columnIds) : null;
   const closeMenu = (focus = true) => { setMenu(null); if (focus) focusCominsPointerTarget(triggerRef.current); };
-  useEffect(createCellFillCancelEffect(cancelRef), []);
+  useEffect(CominsLifetime.createCellFillCancelEffect(cancelRef), []);
   useEffect(() => {
     if (!menu) return;
     menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
@@ -53,7 +53,13 @@ export function useCominsCellFill<TData>(options: {
   }, [options.enabled, options.state.rows, options.state.columnOrder, options.state.selection, options.rowIds]);
 
   const previewBox = options.enabled && preview ? bounds(preview, options.rowIds, options.columnIds) : null;
-  const rowPositions = useMemo(() => options.enabled ? new Map(options.rowIds.map((id, index) => [id, index])) : null, [options.enabled, options.rowIds]);
+  const previewRows = previewBox ? options.rowIds : null;
+  const rowPositions = useMemo(() => {
+    if (!previewRows) return null;
+    const indexes = new Map<CominsRowId, number>();
+    previewRows.forEach((id, index) => indexes.set(id, index));
+    return indexes;
+  }, [previewRows]);
   const columnPositions = useMemo(() => options.enabled ? new Map(options.columnIds.map((id, index) => [id, index])) : null, [options.enabled, options.columnIds]);
 
   const fillSelection = (direction: "down" | "right") => {
@@ -169,3 +175,9 @@ export function useCominsCellFill<TData>(options: {
     </div> : null,
   };
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createCellFillCancelEffect,
+});

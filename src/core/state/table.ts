@@ -26,6 +26,7 @@ import {
 import {
   findRowIndex,
   findColumn,
+  getCominsFieldPathValue,
   getNestedFieldValue,
 } from "./access";
 
@@ -267,15 +268,17 @@ export function getCominsSortedRowIndexes<TData>(
   }
   const rules = state.sortModel.flatMap(rule => {
     const column = columnsById.get(rule.columnId);
-    return column?.sort ? [{ column, direction: rule.direction }] : [];
+    if (!column?.sort) return [];
+    const field = column.field;
+    return [{ column, direction: rule.direction, path: field.includes(".") ? field.split(".") : field }];
   });
   return indexes.sort((leftIndex, rightIndex) => {
     const leftRow = state.rows[leftIndex]!;
     const rightRow = state.rows[rightIndex]!;
 
-    for (const { column, direction } of rules) {
-      const leftValue = getNestedFieldValue(leftRow, column.field);
-      const rightValue = getNestedFieldValue(rightRow, column.field);
+    for (const { column, direction, path } of rules) {
+      const leftValue = getCominsFieldPathValue(leftRow, path);
+      const rightValue = getCominsFieldPathValue(rightRow, path);
       const result =
         typeof column.sort === "function"
           ? column.sort(leftValue, rightValue, leftRow, rightRow)

@@ -94,6 +94,9 @@ describe('repository hygiene', () => {
       'README.md',
       'styles.css',
       'CHANGELOG.md',
+      'docs/README.md',
+      'docs/user',
+      'docs/ko',
       'THIRD_PARTY_NOTICES.md',
     ]);
     for (const path of ['scripts', 'test', 'reports', '.githooks', '.local']) {

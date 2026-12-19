@@ -1,6 +1,6 @@
 {
   "name": "comins-table",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "keywords": [
     "react",
     "typescript",
@@ -54,6 +54,7 @@
     "test:memory:lifetime": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-lifetime --trace=off",
     "test:memory:integration": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-integration --trace=off",
     "test:memory:instrumentation": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-instrumentation --trace=off",
+    "test:memory:long": "env -u NO_COLOR PLAYWRIGHT_PLAYGROUND_MODE=production MEMORY_LONG_RUN=1 playwright test --config=playwright.config.ts --grep @memory-long --trace=off --workers=1",
     "test:memory:legacy": "env -u NO_COLOR playwright test --config=playwright.config.ts --grep @memory-legacy --trace=off"
   },
   "exports": {
@@ -85,6 +86,9 @@
     "README.md",
     "styles.css",
     "CHANGELOG.md",
+    "docs/README.md",
+    "docs/user",
+    "docs/ko",
     "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": [

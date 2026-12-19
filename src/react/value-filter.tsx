@@ -40,7 +40,7 @@ export function createFilterButtonGetter(input: { label: string; disabled: boole
     if (options.element === "custom") {
       const props = options.props;
       return { ...visual(shared, props), ...aria, role: "button", tabIndex: input.disabled ? -1 : 0,
-        ref: bindRef(options.ref, input.install),
+        ref: CominsLifetime.bindRef(options.ref, input.install),
         onClick: eventHandler(props?.onClick, () => { if (!input.disabled) input.click(); }),
         onKeyDown: eventHandler(props?.onKeyDown, event => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!event.repeat && !input.disabled) input.click(); }
@@ -48,7 +48,7 @@ export function createFilterButtonGetter(input: { label: string; disabled: boole
     }
     const props = options.props;
     return { ...visual(shared, props), ...aria, type: "button" as const, disabled: input.disabled,
-      ref: bindRef(options.ref, input.install), onClick: eventHandler(props?.onClick, () => { if (!input.disabled) input.click(); }) };
+      ref: CominsLifetime.bindRef(options.ref, input.install), onClick: eventHandler(props?.onClick, () => { if (!input.disabled) input.click(); }) };
   }
   return getProps;
 }
@@ -61,13 +61,13 @@ function createCheckboxGetter(input: { id: string; label: string; checked: boole
       const props = options.props;
       return { ...props, id: input.id, role: "checkbox", tabIndex: input.disabled ? -1 : 0,
         "aria-label": input.label, "aria-checked": input.checked, "aria-disabled": input.disabled || undefined,
-        ref: bindRef(options.ref), onClick: eventHandler(props?.onClick, () => { if (!input.disabled) input.change(input.checked !== true); }),
+        ref: CominsLifetime.bindRef(options.ref), onClick: eventHandler(props?.onClick, () => { if (!input.disabled) input.change(input.checked !== true); }),
         onKeyDown: eventHandler(props?.onKeyDown, event => { if (event.key === " ") { event.preventDefault(); if (!event.repeat && !input.disabled) input.change(input.checked !== true); } }) };
     }
     const props = options.props;
     return { ...props, id: input.id, type: "checkbox" as const, "aria-label": input.label,
       checked: input.checked === true, disabled: input.disabled,
-      ref: bindRef(options.ref, createIndeterminateInstaller(input.checked === "mixed")),
+      ref: CominsLifetime.bindRef(options.ref, CominsLifetime.createIndeterminateInstaller(input.checked === "mixed")),
       onChange: eventHandler(props?.onChange, event => { if (!input.disabled) input.change(event.currentTarget.checked); }) };
   }
   return getProps;
@@ -99,7 +99,7 @@ export function useValueFilter<TData>(input: {
   };
   const params: CominsValueFilterPanelRenderParams<TData> = { ...result, column, query, readOnly, actions,
     getSearchInputProps: (options = {}) => ({ ...options.props, type: "search", value: query, "aria-label": "Search filter values", className: ["comins-column-filter__search", options.props?.className].filter(Boolean).join(" "),
-      ref: bindRef(options.ref, createSearchRefInstaller(searchRef)), onChange: eventHandler(options.props?.onChange, event => setQuery(event.currentTarget.value)) }),
+      ref: CominsLifetime.bindRef(options.ref, CominsLifetime.createSearchRefInstaller(searchRef)), onChange: eventHandler(options.props?.onChange, event => setQuery(event.currentTarget.value)) }),
     getOptionProps,
     getOptionContainerProps: (option, options) => ({ ...visual(visual({ className: "comins-column-filter__option" }, partProps(column.filter?.option, { column, option, query, readOnly })), options?.props), "data-selected": option.selected ? "true" : undefined, "data-present": option.present ? "true" : "false" }),
     getSelectAllProps: createCheckboxGetter({ id: `${id}-all`, label: "Select all matching values", checked: result.visibleSelection, disabled: readOnly || !result.visibleOptionCount, change: actions.setVisibleSelected }),
@@ -160,3 +160,11 @@ export function renderFilterTrigger<TData>(params: CominsValueFilterTriggerRende
 export function getFilterTriggerVisual<TData>(params: CominsValueFilterTriggerRenderParams<TData>) {
   return visual({ className: "comins-column-filter__trigger" }, partProps(params.column.filter?.trigger, params));
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  bindRef,
+  createSearchRefInstaller,
+  createIndeterminateInstaller,
+});

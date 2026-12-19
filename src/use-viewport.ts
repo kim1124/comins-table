@@ -39,6 +39,10 @@ function createViewportOptionsEffect<T>(
 
 /** State lives with the consumer. The Table receives a controlled snapshot and callbacks. */
 export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
+  return CominsLifetime.useViewportController(options);
+}
+
+function useViewportController<T>(options: CominsViewportOptions<T>) {
   const { queryKey, rowCount, maxConcurrentRequests, heightCacheSize } = options;
   const blockSize = normalizeCominsViewportInteger(options.blockSize, 100);
   const cacheSize = normalizeCominsViewportInteger(options.cacheSize, 12);
@@ -54,8 +58,8 @@ export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
   const mounted = useRef(false);
   // The committed generation owns requests while its layout effects are disconnected.
   // Publish its options before descendant layout work and retire it during deletion.
-  useInsertionEffect(createViewportGenerationEffect(activeInitial, initial), [initial]);
-  useInsertionEffect(createViewportOptionsEffect(latest, options));
+  useInsertionEffect(CominsLifetime.createViewportGenerationEffect(activeInitial, initial), [initial]);
+  useInsertionEffect(CominsLifetime.createViewportOptionsEffect(latest, options));
   useCominsLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const dispatch = useCallback((event: CominsViewportDataEvent<T>) => {
     if (activeInitial.current !== initial) return;
@@ -83,3 +87,11 @@ export function useCominsViewport<T>(options: CominsViewportOptions<T>) {
   const viewportDatasource = useMemo<CominsViewportDatasource>(() => ({ revision: initial.revision, maxConcurrentRequests, heightCacheSize }), [initial, maxConcurrentRequests, heightCacheSize]);
   return { data, tableProps: { data, onChangeData, onViewportRequest, viewportDatasource, virtualized: true as const } };
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createViewportGenerationEffect,
+  createViewportOptionsEffect,
+  useViewportController,
+});

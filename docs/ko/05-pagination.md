@@ -17,4 +17,4 @@ Pagination은 `pagination` prop 또는 `setCominsPagination` core helper로 제�
 />
 ```
 
-현재 React component는 client-side pagination 기준이다. Server-side row model은 후속 기능이다.
+테이블은 controlled pagination state에 따라 현재 페이지를 렌더링한다. 외부 버튼에서 같은 state를 갱신한 뒤 다음 `pagination` prop으로 전달할 수 있다. 서버에서 필요한 구간만 조회하려면 [Viewport Datasource](25-viewport-datasource.md)를 사용한다.

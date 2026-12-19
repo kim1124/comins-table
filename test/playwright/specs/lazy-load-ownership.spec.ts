@@ -1,19 +1,9 @@
-import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { build } from "vite";
+import { buildProductionConsumer } from "../helpers/build-production-consumer";
 
 let consumerBundle: string;
 test.beforeAll(async () => {
-  const output = await build({
-    configFile: false,
-    logLevel: "error",
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: { write: false, minify: false, lib: { entry: path.resolve("test/playwright/fixtures/pending-lazy-consumer.tsx"), formats: ["es"], fileName: "consumer" } },
-  });
-  const chunk = (Array.isArray(output) ? output[0] : output) as { output: Array<{ type: string; code?: string }> };
-  const scripts = chunk.output.filter(item => item.type === "chunk");
-  if (scripts.length !== 1 || !scripts[0]?.code) throw new Error("Expected one self-contained production consumer bundle");
-  consumerBundle = scripts[0].code;
+  consumerBundle = await buildProductionConsumer("test/playwright/fixtures/pending-lazy-consumer.tsx");
 });
 
 for (const [requestKind, completion] of [

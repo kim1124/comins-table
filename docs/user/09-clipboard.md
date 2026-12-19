@@ -1,6 +1,6 @@
 # Clipboard
 
-![Paste two TSV fields, then repeat a value with the Fill Handle](../assets/comins-table-clipboard-fill.gif)
+![Paste two TSV fields, then repeat a value with the Fill Handle](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-clipboard-fill.gif)
 
 <!-- comins-restriction: fill-repeat-no-series -->
 
@@ -9,6 +9,8 @@
 Clipboard helpers are available from the root export, `comins-table/core`, and the `comins-table/clipboard` subpath.
 
 In 0.2.x, the root and `/clipboard` operate on React state with `cell.props` guards. `/core` operates on neutral state with direct `cell.copyable`/`cell.pasteable`/`cell.disabled` policies. See the [0.2.0 migration](26-migration-0.2.0.md) and do not mix these state contracts.
+
+Cell paste and Fill write nested `field` paths without mutating the original row. A `__proto__` segment is an own data property, including at the end of a path; it does not change the returned object’s prototype. Copy treats a missing own `__proto__` property as an empty value.
 
 <!-- comins-doc-example: copy-paste -->
 ```ts

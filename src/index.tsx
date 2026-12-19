@@ -1009,7 +1009,8 @@ type CominsCommittedDetailObserverSnapshot<TData> = Readonly<{
 }>;
 
 type CominsVirtualProjection = {
-  keys: readonly string[];
+  keys: readonly string[] | null;
+  fixedIds?: readonly CominsRowId[];
   mixed: false;
   rowHeight: number;
   visibleRowCount: number;
@@ -1021,7 +1022,8 @@ type CominsVirtualProjection = {
 
 type CominsPendingVirtualAnchor = {
   anchor: CominsScrollAnchor;
-  previousKeys: readonly string[];
+  previousKeys: readonly string[] | null;
+  previousIds?: readonly CominsRowId[];
   previousLogicalScrollTop: number;
   previousPhysicalScrollTop: number;
   previousViewportHeight: number;
@@ -1072,12 +1074,28 @@ type CominsTableInnerProps<TData, TGroup = unknown> = CominsFlatTableBaseProps<T
   treeContext?: CominsTreeRenderContext<TData>;
 };
 
-function getCominsVirtualProjectionKeys(projection: CominsVirtualProjection) {
-  if (projection.mixed) {
-    return projection.keys;
+// A fixed-height table can restore its anchor from the existing ID projection.
+// Only deletion fallback or a switch to mixed heights needs every encoded key.
+function resolveVirtualAnchorTarget(
+  pending: CominsPendingVirtualAnchor,
+  projection: CominsVirtualProjection,
+) {
+  const { anchor, previousIds, previousKeys } = pending;
+  if (previousIds && !projection.mixed && projection.fixedIds) {
+    const id = previousIds[anchor.previousIndex]!;
+    const index = Number.isNaN(id)
+      ? projection.fixedIds.findIndex(value => Number.isNaN(value))
+      : projection.fixedIds.indexOf(id);
+    if (index !== -1) {
+      return { index, offsetWithinSlot: Math.min(Math.max(0, anchor.offsetWithinSlot), projection.rowHeight) };
+    }
   }
-
-  return projection.keys;
+  return resolveCominsAnchorTarget({
+    anchor,
+    getNextHeight: index => projection.mixed ? projection.heightIndex.getHeight(index) : projection.rowHeight,
+    nextKeys: projection.mixed ? projection.keys : projection.keys ?? projection.fixedIds!.map(getCominsDataSlotKey),
+    previousKeys: previousKeys ?? previousIds!.map(getCominsDataSlotKey),
+  });
 }
 
 function captureCominsVirtualAnchor(input: {
@@ -1086,7 +1104,7 @@ function captureCominsVirtualAnchor(input: {
   projection: CominsVirtualProjection;
   viewportHeight: number;
 }): CominsPendingVirtualAnchor | undefined {
-  const previousKeys = getCominsVirtualProjectionKeys(input.projection);
+  const previousIds = input.projection.mixed ? undefined : input.projection.fixedIds;
   const previousLogicalScrollTop =
     input.logicalScrollTop ??
     (input.projection.mixed
@@ -1110,7 +1128,7 @@ function captureCominsVirtualAnchor(input: {
   const anchor = input.projection.mixed
     ? captureCominsScrollAnchor({
         heightIndex: input.projection.heightIndex,
-        keys: previousKeys,
+        keys: input.projection.keys,
         logicalScrollTop: previousLogicalScrollTop,
       })
     : (() => {
@@ -1122,7 +1140,9 @@ function captureCominsVirtualAnchor(input: {
           input.projection.visibleRowCount - 1,
           Math.floor(previousLogicalScrollTop / input.projection.rowHeight),
         );
-        const key = previousKeys[previousIndex];
+        const key = previousIds
+          ? getCominsDataSlotKey(previousIds[previousIndex]!)
+          : input.projection.keys?.[previousIndex];
 
         return key === undefined
           ? undefined
@@ -1137,7 +1157,8 @@ function captureCominsVirtualAnchor(input: {
   return anchor
     ? {
         anchor,
-        previousKeys,
+        previousKeys: input.projection.keys,
+        previousIds,
         previousLogicalScrollTop,
         previousPhysicalScrollTop: input.physicalScrollTop,
         previousViewportHeight: input.viewportHeight,
@@ -1472,6 +1493,14 @@ function createDisclosureElementRef(elementsRef: TableLifecycleRef<Map<CominsRow
   };
 }
 
+// 종료된 자동 높이 행의 ref도 행 데이터와 렌더 컨텍스트를 보유하지 않게 한다.
+function createAutoHeightRowRef(
+  registerDetailElement: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void,
+  rowId: CominsRowId,
+) {
+  return (element: HTMLTableRowElement | null) => registerDetailElement(rowId, "auto", element, "row");
+}
+
 function blockCominsColumnPlaceholderInteraction(event: React.SyntheticEvent<HTMLElement>) {
   event.preventDefault();
   event.stopPropagation();
@@ -1771,7 +1800,10 @@ type TableUnmountResources = {
   scrollCommitTimeoutRef: TableLifecycleRef<number | null>;
 };
 
+type CominsDetailMeasurementUpdate = { height: number; rowId: CominsRowId; width: number; kind?: "row" };
+
 type DetailObserverResources<TData> = {
+  applyDetailMeasurementUpdatesRef: TableLifecycleRef<((updates: ReadonlyArray<CominsDetailMeasurementUpdate>) => void) | null>;
   detailObserverRef: TableLifecycleRef<ReturnType<typeof createMeasurementObserver> | null>;
   detailElementsRef: TableLifecycleRef<Map<Element, CominsObservedDetail>>;
   fallbackMeasuredDetailElementsRef: TableLifecycleRef<Set<Element>>;
@@ -1801,7 +1833,7 @@ function createViewportMeasurementEffect(resources: ViewportMeasurementResources
 
     // Undefined means there is no observation. Null means the initial delivery is pending.
     resources.measurements.current = null;
-    const stop = observeCominsViewport(element, measurement => {
+    const stop = CominsLifetime.observeCominsViewport(element, measurement => {
       resources.observedHorizontalGeometry.current = measurement;
       resources.measurements.current = measurement;
       resources.measuredEnd.current = null;
@@ -2024,10 +2056,88 @@ function createTableUnmountEffect(resources: TableUnmountResources): React.Effec
   };
 }
 
+/** 관찰자는 상세가 열려 있는 동안 유지되므로 만든 시점의 렌더 데이터를 잡지 않도록 ref로만 최신 값을 읽는다. */
+function createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef }: Pick<
+  DetailObserverResources<unknown>, "detailObserverRef" | "detailElementsRef" | "applyDetailMeasurementUpdatesRef"
+>) {
+  const updates: CominsDetailMeasurementUpdate[] = [];
+  const observer = createMeasurementObserver({
+    onMeasure: measurement => {
+      const observed = detailElementsRef.current.get(measurement.element);
+      if (!observed) return;
+      const height = observed.kind === "row" ? measurement.rectHeight : measurement.height;
+      const width = measurement.width;
+      if (Number.isFinite(height) && height > 0) {
+        updates.push({ height, rowId: observed.rowId, width, kind: observed.kind });
+      }
+    },
+    onBatchComplete: () => {
+      // 처리 함수가 없어도 버퍼는 비워 다음 묶음에 오래된 측정이 섞이지 않게 한다.
+      const batch = updates.splice(0);
+      applyDetailMeasurementUpdatesRef.current?.(batch);
+    },
+  });
+
+  detailObserverRef.current = observer;
+
+  for (const observed of detailElementsRef.current.values()) {
+    observer.observe(observed.element);
+  }
+
+  return observer;
+}
+
+function disconnectDetailObserverIfIdle(
+  detailObserverRef: DetailObserverResources<unknown>["detailObserverRef"],
+  detailElementsRef: DetailObserverResources<unknown>["detailElementsRef"],
+) {
+  if (detailElementsRef.current.size === 0) {
+    detailObserverRef.current?.dispose();
+    detailObserverRef.current = null;
+  }
+}
+
+// 자동 높이 행의 ref가 이 함수를 잡으므로 렌더의 data 대신 refs와 이번 렌더의 token만 보유한다.
+function createDetailElementRegistrar(
+  { detailObserverRef, detailElementsRef, fallbackMeasuredDetailElementsRef, committedDetailRegistrationRef, applyDetailMeasurementUpdatesRef }: Omit<
+    DetailObserverResources<unknown>, "committedDetailObserverSnapshotRef"
+  >,
+  registrationToken: object,
+) {
+  return (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => {
+    for (const [currentElement, observed] of detailElementsRef.current) {
+      if (observed.rowId === rowId && observed.kind === kind && currentElement !== element) {
+        detailObserverRef.current?.unobserve(currentElement);
+        detailElementsRef.current.delete(currentElement);
+        fallbackMeasuredDetailElementsRef.current.delete(currentElement);
+      }
+    }
+
+    if (!element || mode === "fixed") {
+      disconnectDetailObserverIfIdle(detailObserverRef, detailElementsRef);
+      return;
+    }
+
+    detailElementsRef.current.set(element, { element, rowId, kind });
+
+    // A child layout effect can reconnect after the parent has committed.
+    // Registrations before the parent commit still wait for its new snapshot.
+    if (committedDetailRegistrationRef.current === registrationToken && hasCominsResizeObserver()) {
+      const observer = detailObserverRef.current;
+      if (observer) {
+        observer.observe(element);
+      } else {
+        CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
+      }
+    }
+  };
+}
+
 function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResources<TData>): React.EffectCallback {
   return () => () => {
     resources.detailObserverRef.current?.dispose();
     resources.detailObserverRef.current = null;
+    resources.applyDetailMeasurementUpdatesRef.current = null;
     resources.detailElementsRef.current.clear();
     resources.fallbackMeasuredDetailElementsRef.current.clear();
     resources.committedDetailObserverSnapshotRef.current = null;
@@ -2078,6 +2188,20 @@ function createColumnInteractionCleanupEffect(resources: ColumnInteractionResour
   };
 }
 
+/** 응답을 기다리는 동안 유지되는 콜백이 요청 시점의 렌더 데이터를 잡지 않게 한다. */
+function createCominsLazyLoadSettledHandler(
+  requestId: number,
+  lazyRequestIdRef: { current: number },
+  lazyLoadingReasonRef: { current: CominsLazyLoadReason | null },
+  lazyAbortControllerRef: { current: AbortController | null },
+) {
+  return () => {
+    if (lazyRequestIdRef.current !== requestId) return;
+    lazyLoadingReasonRef.current = null;
+    lazyAbortControllerRef.current = null;
+  };
+}
+
 function createCominsLazyLoadCleanup(
   lazyRequestIdRef: { current: number },
   lazyLoadingReasonRef: { current: CominsLazyLoadReason | null },
@@ -2096,9 +2220,10 @@ function createCominsLazyLoadCleanup(
   };
 }
 
-const bodyRenderHelpers = {
+const bodyRenderHelpers = Object.freeze({
   getCominsTransferIdentity,
   createDisclosureElementRef,
+  createAutoHeightRowRef,
   resolveRowProps,
   getRowCustomBackground,
   createEventRow,
@@ -2117,7 +2242,7 @@ const bodyRenderHelpers = {
   renderTreeSlot,
   resolveTreeSlotContent,
   createCellPayload,
-};
+});
 
 function useCommittedTableChangeCallbacks<TData>(
   callbacks: Parameters<typeof notifyReactStateChanges<TData>>[2],
@@ -2208,7 +2333,7 @@ function CominsTableInner<TData, TGroup>(
   }: CominsTableInnerProps<TData, TGroup> & { tableRef: React.ForwardedRef<CominsTableRef<TData>> },
 ) {
   const rowHeight = normalizeCominsRowHeight(providedRowHeight);
-  const [detailFocusRestorer] = useState(createCominsDetailFocusRestorer);
+  const [detailFocusRestorer] = useState(CominsLifetime.createCominsDetailFocusRestorer);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -2216,7 +2341,7 @@ function CominsTableInner<TData, TGroup>(
   const synchronizedScrollLeftRef = useRef(0);
   const tableRootRef = useRef<HTMLDivElement | null>(null);
   const handleOwner = useRef<WeakMap<object, CominsTableRef<TData>> | null>(null);
-  const changeCallbacksRef = useCommittedTableChangeCallbacks<TData>({
+  const changeCallbacksRef = CominsLifetime.useCommittedTableChangeCallbacks<TData>({
     onChangeColumnLayout,
     onChangeData,
     onChangeSelection,
@@ -2238,6 +2363,7 @@ function CominsTableInner<TData, TGroup>(
   );
   const fallbackMeasuredDetailElementsRef = useRef(new Set<Element>());
   const detailObserverRef = useRef<ReturnType<typeof createMeasurementObserver> | null>(null);
+  const applyDetailMeasurementUpdatesRef = useRef<((updates: ReadonlyArray<CominsDetailMeasurementUpdate>) => void) | null>(null);
   const committedDetailObserverSnapshotRef = useRef<
     CominsCommittedDetailObserverSnapshot<TData> | null
   >(null);
@@ -2318,7 +2444,7 @@ function CominsTableInner<TData, TGroup>(
     setScrollTop(next);
   };
   const tableInstanceId = useId();
-  const cellTooltip = useCominsCellTooltip(tableInstanceId);
+  const cellTooltip = CominsLifetime.useCominsCellTooltip(tableInstanceId);
   const effectiveData = data;
   const groupingRequested =
     !treeContext &&
@@ -2397,7 +2523,7 @@ function CominsTableInner<TData, TGroup>(
     () => new Set(normalizedExpandedRowIds),
     [normalizedExpandedRowIds],
   );
-  const rowDetailToggleOwner = useCominsRowDetailToggleOwner(
+  const rowDetailToggleOwner = CominsLifetime.useCominsRowDetailToggleOwner(
     normalizedExpandedRowIds,
     expandedRowIdSet,
     rowDetailEnabled ? onChangeExpandedRowIds : undefined,
@@ -2489,7 +2615,7 @@ function CominsTableInner<TData, TGroup>(
     transferRejectionTargetRef.current = targetRoot;
     setTransferRejectionFeedback({ content, x: clientX, y: clientY });
     transferRejectionTimerRef.current = window.setTimeout(
-      createCominsTransferRejectionTimeout(transferRejectionTimerRef, transferRejectionTargetRef, setTransferRejectionFeedback),
+      CominsLifetime.createCominsTransferRejectionTimeout(transferRejectionTimerRef, transferRejectionTargetRef, setTransferRejectionFeedback),
       duration,
     );
   };
@@ -2541,7 +2667,7 @@ function CominsTableInner<TData, TGroup>(
   const watchCrossTableDropTarget = (targetTableId: string, onInvalidate: () => void) => {
     if (!normalizedTableTransfer) return null;
     const { coordinator, scope, tableId } = normalizedTableTransfer;
-    return watchCominsTableTransfer(coordinator, scope, tableId, targetTableId, onInvalidate);
+    return CominsLifetime.watchCominsTableTransfer(coordinator, scope, tableId, targetTableId, onInvalidate);
   };
   const publishCrossTableTransfer = (
     result: CominsTableTransferResult<TData, TGroup>,
@@ -2551,7 +2677,7 @@ function CominsTableInner<TData, TGroup>(
   ) => {
     if (!normalizedTableTransfer) return false;
     const { coordinator, scope, tableId } = normalizedTableTransfer;
-    const getTargetRoot = createCominsTransferFocusLookup(
+    const getTargetRoot = CominsLifetime.createCominsTransferFocusLookup(
       coordinator, scope, tableId, tableInstanceId, result.target.tableId, targetInstanceId,
     );
 
@@ -2627,14 +2753,11 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    void settleRequestCompletion(result, controller.signal, () => {
-      if (lazyRequestIdRef.current !== requestId) {
-        return;
-      }
-
-      lazyLoadingReasonRef.current = null;
-      lazyAbortControllerRef.current = null;
-    });
+    void settleRequestCompletion(
+      result,
+      controller.signal,
+      CominsLifetime.createCominsLazyLoadSettledHandler(requestId, lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef),
+    );
   };
 
   useEffect(() => {
@@ -2644,7 +2767,7 @@ function CominsTableInner<TData, TGroup>(
 
     requestLazyLoad("initial");
 
-    return createCominsLazyLoadCleanup(lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef);
+    return CominsLifetime.createCominsLazyLoadCleanup(lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef);
   }, [filteringRequested, groupingRequested, hasLazyLoadHandler, lazyLoad, resolvedLazyLoadBatchSize]);
 
   useEffect(() => {
@@ -2687,12 +2810,12 @@ function CominsTableInner<TData, TGroup>(
     }
   }, [state.rows.length]);
 
-  useCominsLayoutEffect(createTablePointerGestureCleanupEffect(
+  useCominsLayoutEffect(CominsLifetime.createTablePointerGestureCleanupEffect(
     handleOwner, activePointerGestureCleanupRef, rangeDragAnchorRef, rangeDragMovedRef,
   ), []);
-  useCominsLayoutEffect(createTableScrollCleanupEffect(scrollFrameRef), []);
+  useCominsLayoutEffect(CominsLifetime.createTableScrollCleanupEffect(scrollFrameRef), []);
 
-  useEffect(createTableUnmountEffect({
+  useEffect(CominsLifetime.createTableUnmountEffect({
     detailFocusRestorer,
     externalDropMarkerRef,
     transferRejectionTimerRef,
@@ -2701,7 +2824,7 @@ function CominsTableInner<TData, TGroup>(
     scrollCommitTimeoutRef,
   }), []);
 
-  useCominsLayoutEffect(createViewportMeasurementEffect({
+  useCominsLayoutEffect(CominsLifetime.createViewportMeasurementEffect({
     containerRef,
     observedHorizontalGeometry,
     viewportFit,
@@ -2722,6 +2845,7 @@ function CominsTableInner<TData, TGroup>(
   }, [virtualized]);
 
   useEffect(() => {
+    if (detailMeasurementsRef.current.size === 0) return;
     reconcileCominsDetailMeasurements(
       detailMeasurementsRef.current,
       new Set(state.rowIds),
@@ -2729,7 +2853,7 @@ function CominsTableInner<TData, TGroup>(
   }, [state.rowIds, state.rows]);
   useEffect(() => {
     if (!getRowHeight) return;
-    return observeCominsFontChanges(createCominsRowFontChangeHandler(setRowFontRevision));
+    return CominsLifetime.observeCominsFontChanges(CominsLifetime.createCominsRowFontChangeHandler(setRowFontRevision));
   }, [Boolean(getRowHeight)]);
 
   const updateMixedProjectionDetailHeight = (
@@ -2770,12 +2894,7 @@ function CominsTableInner<TData, TGroup>(
   };
 
   const applyDetailMeasurementUpdates = (
-    updates: ReadonlyArray<{
-      height: number;
-      rowId: CominsRowId;
-      width: number;
-      kind?: "row";
-    }>,
+    updates: ReadonlyArray<CominsDetailMeasurementUpdate>,
   ) => {
     const snapshot = committedDetailObserverSnapshotRef.current;
 
@@ -2882,31 +3001,8 @@ function CominsTableInner<TData, TGroup>(
     }
   };
 
-  const createDetailObserver = () => {
-    const updates: Array<{ height: number; rowId: CominsRowId; width: number; kind?: "row" }> = [];
-    const observer = createMeasurementObserver({
-      onMeasure: measurement => {
-        const observed = detailElementsRef.current.get(measurement.element);
-        if (!observed) return;
-        const height = observed.kind === "row" ? measurement.rectHeight : measurement.height;
-        const width = measurement.width;
-        if (Number.isFinite(height) && height > 0) {
-          updates.push({ height, rowId: observed.rowId, width, kind: observed.kind });
-        }
-      },
-      onBatchComplete: () => applyDetailMeasurementUpdates(updates.splice(0)),
-    });
-
-    detailObserverRef.current = observer;
-
-    for (const observed of detailElementsRef.current.values()) {
-      observer.observe(observed.element);
-    }
-
-    return observer;
-  };
-
-  useCominsLayoutEffect(createDetailObserverCleanupEffect({
+  useCominsLayoutEffect(CominsLifetime.createDetailObserverCleanupEffect({
+    applyDetailMeasurementUpdatesRef,
     detailObserverRef,
     detailElementsRef,
     fallbackMeasuredDetailElementsRef,
@@ -2914,45 +3010,13 @@ function CominsTableInner<TData, TGroup>(
     committedDetailRegistrationRef,
   }), []);
 
-  const disconnectDetailObserverIfIdle = () => {
-    if (detailElementsRef.current.size === 0) {
-      detailObserverRef.current?.dispose();
-      detailObserverRef.current = null;
-    }
-  };
-
-  const registerDetailElement = (
-    rowId: CominsRowId,
-    mode: "auto" | "fixed",
-    element: HTMLElement | null,
-    kind?: "row",
-  ) => {
-    for (const [currentElement, observed] of detailElementsRef.current) {
-      if (observed.rowId === rowId && observed.kind === kind && currentElement !== element) {
-        detailObserverRef.current?.unobserve(currentElement);
-        detailElementsRef.current.delete(currentElement);
-        fallbackMeasuredDetailElementsRef.current.delete(currentElement);
-      }
-    }
-
-    if (!element || mode === "fixed") {
-      disconnectDetailObserverIfIdle();
-      return;
-    }
-
-    detailElementsRef.current.set(element, { element, rowId, kind });
-
-    // A child layout effect can reconnect after the parent has committed.
-    // Registrations before the parent commit still wait for its new snapshot.
-    if (committedDetailRegistrationRef.current === detailRegistrationToken && hasCominsResizeObserver()) {
-      const observer = detailObserverRef.current;
-      if (observer) {
-        observer.observe(element);
-      } else {
-        createDetailObserver();
-      }
-    }
-  };
+  const registerDetailElement = CominsLifetime.createDetailElementRegistrar({
+    applyDetailMeasurementUpdatesRef,
+    detailObserverRef,
+    detailElementsRef,
+    fallbackMeasuredDetailElementsRef,
+    committedDetailRegistrationRef,
+  }, detailRegistrationToken);
 
   const notifyChanges = (
     current: CominsTableState<TData>,
@@ -3395,14 +3459,9 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    const visibleRowIds = new Set(
-      groupingProjection?.visibleLeafRowIds ?? projectedDataIndexes.flatMap((dataIndex) => {
-        const rowId = state.rowIds[dataIndex];
-
-        return rowId === undefined ? [] : [rowId];
-      }),
-    );
     const current = stateRef.current;
+    if (!current.selection.cell && !current.selection.range && !current.selection.cells?.length && !current.selection.rowIds.length) return;
+    const visibleRowIds = new Set(groupingProjection?.visibleLeafRowIds ?? selectionRowIds);
     const cellHidden = current.selection.cell !== null && !visibleRowIds.has(current.selection.cell.rowId);
     const selectedCells = current.selection.cells;
     const visibleSelectedCells = selectedCells?.filter((cell) => visibleRowIds.has(cell.rowId));
@@ -3430,7 +3489,7 @@ function CominsTableInner<TData, TGroup>(
         range: rangeHidden || cellHidden ? null : current.selection.range,
       },
     });
-  }, [filteringRequested, groupingProjection, projectedDataIndexes, state.rowIds]);
+  }, [filteringRequested, groupingProjection, selectionRowIds]);
   const effectiveExpandedRowIdSet = useMemo(() => {
     if (!rowDetailEnabled) {
       return new Set<CominsRowId>();
@@ -3702,35 +3761,45 @@ function CominsTableInner<TData, TGroup>(
       requestScrollTop(element.scrollTop);
     }
   }, [viewportHeightIndex, viewportAnchorLogical, viewportAnchor?.previousPhysicalScrollTop, viewportHeight, detailLayoutVersion]);
+  const autoRowSlots = useMemo(() => {
+    const slots = new Map<CominsRowId, CominsDataVirtualSlot<TData>>();
+    if (getRowHeight) {
+      for (const slot of fullProjectionSlots) {
+        if (slot.kind === "data" && slot.autoHeight) slots.set(slot.rowId, slot);
+      }
+    }
+    return slots;
+  }, [fullProjectionSlots, getRowHeight]);
   const detailObserverSnapshotCandidate = useMemo<
     CominsCommittedDetailObserverSnapshot<TData>
   >(
     () => ({
       rowLayoutKey,
       rowContentRevision,
-      rowSlots: new Map(getRowHeight ? fullProjectionSlots.flatMap(slot => slot.kind === "data" && slot.autoHeight ? [[slot.rowId, slot] as const] : []) : []),
+      rowSlots: autoRowSlots,
       contentWidth: detailContentWidth,
       projection: mixedProjection,
       viewportRetainRange: viewportContext?.data.retainRange ?? null,
       viewportHeight:
         containerHeight || Math.max(1, rowHeight) * 12,
     }),
-    [containerHeight, detailContentWidth, mixedProjection, rowHeight, rowLayoutKey, rowContentRevision, fullProjectionSlots, getRowHeight, viewportContext?.data.retainRange],
+    [containerHeight, detailContentWidth, mixedProjection, rowHeight, rowLayoutKey, rowContentRevision, autoRowSlots, viewportContext?.data.retainRange],
   );
 
   useCominsLayoutEffect(() => {
     committedDetailObserverSnapshotRef.current =
       detailObserverSnapshotCandidate;
     committedDetailRegistrationRef.current = detailRegistrationToken;
+    applyDetailMeasurementUpdatesRef.current = applyDetailMeasurementUpdates;
 
     if (detailElementsRef.current.size === 0) {
-      disconnectDetailObserverIfIdle();
+      disconnectDetailObserverIfIdle(detailObserverRef, detailElementsRef);
       return;
     }
 
     if (hasCominsResizeObserver()) {
       const currentObserver = detailObserverRef.current;
-      const observer = currentObserver ?? createDetailObserver();
+      const observer = currentObserver ?? CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
 
       if (currentObserver) {
         for (const observed of detailElementsRef.current.values()) {
@@ -3877,7 +3946,7 @@ function CominsTableInner<TData, TGroup>(
   const viewportRenderedRange = { startIndex: rowWindow.slots[0]?.kind === "placeholder" ? rowWindow.slots[0].absoluteIndex : rowWindow.slots[0]?.kind === "data" ? rowWindow.slots[0].absoluteIndex ?? 0 : 0, endIndex: 0 };
   const lastViewportSlot = rowWindow.slots.at(-1);
   viewportRenderedRange.endIndex = lastViewportSlot && lastViewportSlot.kind !== "group" && lastViewportSlot.absoluteIndex !== undefined ? lastViewportSlot.absoluteIndex + 1 : 0;
-  const retryViewport = useCominsViewportRequests({ data: viewportContext?.data, range: viewportRenderedRange, maxConcurrentRequests: viewportContext?.config.maxConcurrentRequests, onRequest: viewportContext?.onRequest, onChangeData: viewportContext?.onChangeData });
+  const retryViewport = CominsLifetime.useCominsViewportRequests({ data: viewportContext?.data, range: viewportRenderedRange, maxConcurrentRequests: viewportContext?.config.maxConcurrentRequests, onRequest: viewportContext?.onRequest, onChangeData: viewportContext?.onChangeData });
   const currentVirtualProjection = useMemo<CominsVirtualProjection | null>(
     () =>
       !virtualized || viewportContext
@@ -3889,9 +3958,8 @@ function CominsTableInner<TData, TGroup>(
               mixed: true,
             }
           : {
-              keys: fixedVirtualRows
-                ? selectionRowIds.map(getCominsDataSlotKey)
-                : fullProjectionSlots.map((slot) => slot.key),
+              keys: fixedVirtualRows ? null : fullProjectionSlots.map(slot => slot.key),
+              fixedIds: fixedVirtualRows ? selectionRowIds : undefined,
               mixed: false,
               rowHeight: Math.max(1, rowHeight),
               visibleRowCount: visibleSlotCount,
@@ -4005,16 +4073,7 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    const nextKeys = getCominsVirtualProjectionKeys(currentVirtualProjection);
-    const target = resolveCominsAnchorTarget({
-      anchor: pendingAnchorTransaction.anchor,
-      getNextHeight: (index) =>
-        currentVirtualProjection.mixed
-          ? currentVirtualProjection.heightIndex.getHeight(index)
-          : currentVirtualProjection.rowHeight,
-      nextKeys,
-      previousKeys: pendingAnchorTransaction.previousKeys,
-    });
+    const target = resolveVirtualAnchorTarget(pendingAnchorTransaction, currentVirtualProjection);
     const anchorLogicalScrollTop = target
       ? (currentVirtualProjection.mixed
           ? currentVirtualProjection.heightIndex.getPrefixHeight(target.index)
@@ -4450,7 +4509,7 @@ function CominsTableInner<TData, TGroup>(
 
   useImperativeHandle(
     tableRef,
-    () => exposeCominsHandle(handleOwner, {
+    () => CominsLifetime.exposeCominsHandle(handleOwner, {
       releaseFocus: () => {
         const root = tableRootRef.current;
         const doc = root?.ownerDocument;
@@ -4636,7 +4695,7 @@ function CominsTableInner<TData, TGroup>(
     setColumnMoveTarget(null);
   };
 
-  useCominsLayoutEffect(createColumnInteractionCleanupEffect({
+  useCominsLayoutEffect(CominsLifetime.createColumnInteractionCleanupEffect({
     columnPointerInteractionRef,
     suppressedSortClickRef,
     columnMoveAnimationCleanupRef,
@@ -5093,7 +5152,10 @@ function CominsTableInner<TData, TGroup>(
     }
   };
   const getClipboardState = (current: CominsTableState<TData>): CominsTableState<TData> => {
-    const visibleIndexes = new Map(projectedDataIndexes.map((index, visibleIndex) => [current.rowIds[index], visibleIndex]));
+    const visibleIndexes = new Map<CominsRowId | undefined, number>();
+    if (!viewportContext && typeof effectiveRowProps?.disabled === "function") {
+      projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
+    }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
       const index = viewportContext ? viewportIndexById?.get(payload.row.id) ?? -1 : payload.row.dataIndex;
       const visibleIndex = viewportContext ? index : visibleIndexes.get(payload.row.id) ?? payload.row.index;
@@ -5458,7 +5520,7 @@ function CominsTableInner<TData, TGroup>(
       rowMoveStateRef.current = next;
       setRowMoveState(next);
     };
-    const crossTableDropTarget = createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
+    const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
       watchCrossTableDropTarget,
       () => {
         clearExternalDropMarker();
@@ -5900,7 +5962,7 @@ function CominsTableInner<TData, TGroup>(
       rowGroupMoveStateRef.current = next;
       setRowGroupMoveState(next);
     };
-    const crossTableDropTarget = createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
+    const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
       watchCrossTableDropTarget,
       () => {
         clearExternalDropMarker();
@@ -6388,14 +6450,13 @@ function CominsTableInner<TData, TGroup>(
   };
 
   const editingRowIds = useMemo(() => {
-    const indexes = virtualized || groupingActive ? projectedDataIndexes : projectedDataIndexes.slice(pageStartIndex, pageStartIndex + pageSize);
-    return indexes.map(index => state.rowIds[index]!);
-  }, [projectedDataIndexes, state.rowIds, virtualized, groupingActive, pageStartIndex, pageSize]);
+    return virtualized || groupingActive ? selectionRowIds : selectionRowIds.slice(pageStartIndex, pageStartIndex + pageSize);
+  }, [selectionRowIds, virtualized, groupingActive, pageStartIndex, pageSize]);
   const editingColumnIds = useMemo(() => visibleColumns.map(column => column.id), [visibleColumns]);
   const editingEnabled = cellSelection && Boolean(onChangeData) && !resolvedLoading && !resolvedLoadingMore;
   const reportClipboardError = (error: unknown) => onClipboardError?.(error instanceof Error ? error : new Error("Cell editing failed."));
   const canEditRange = (range: CominsCellRange) => isLoadedCellRange(range.anchor.rowId, range.focus.rowId);
-  const cellFill = useCominsCellFill({
+  const cellFill = CominsLifetime.useCominsCellFill({
     enabled: fillHandle && editingEnabled, state, rowIds: editingRowIds, columnIds: editingColumnIds,
     root: tableRootRef, viewport: containerRef, addressAtPoint: getCellAddressFromPoint,
     canUseRange: canEditRange, registerGesture: registerActivePointerGesture,
@@ -6533,7 +6594,7 @@ function CominsTableInner<TData, TGroup>(
       orderedGroupModel,
       expandedGroupIdSet,
       lastProjectionSlotKey: fixedVirtualRows
-        ? currentVirtualProjection?.keys.at(-1)
+        ? (selectionRowIds.length ? getCominsDataSlotKey(selectionRowIds.at(-1)!) : undefined)
         : fullProjectionSlots.at(-1)?.key,
       rangeMembership,
       containerHeight,
@@ -6919,7 +6980,7 @@ function CominsTreeTableInner<TData>(
     () => new Map(visibleTreeRows.map((entry) => [entry.rowId, entry] as const)),
     [visibleTreeRows],
   );
-  const treeDrag = useCominsTreeDrag({ data, entries: visibleTreeRows, getRowId, config: treeRowDrag, rowProps, sorted: treeSortModel.length > 0, onChangeData, onBeforeRowDrag, onRowDrag, onAfterDragRow });
+  const treeDrag = CominsLifetime.useCominsTreeDrag({ data, entries: visibleTreeRows, getRowId, config: treeRowDrag, rowProps, sorted: treeSortModel.length > 0, onChangeData, onBeforeRowDrag, onRowDrag, onAfterDragRow });
   const toggleOwner = useRef<CominsTreeToggleOwner["current"]>(null);
 
   // Descendant refs and layout effects can activate a newly committed disclosure.
@@ -7096,3 +7157,33 @@ export { getCominsColumnFilterOptions, setCominsColumnFilterValues } from "./fil
 export type { CominsColumnFilterValue, CominsColumnConditionFilterOperator, CominsColumnConditionFilterRule, CominsColumnValueFilterRule, CominsColumnFilterOption, CominsColumnFilterOptionsResult, CominsColumnFilterValuesAction, CominsColumnFilterOptionsInput } from "./filtering";
 
 export type { CominsValueFilterTriggerRenderParams, CominsValueFilterOptionRenderParams, CominsValueFilterPanelRenderParams, CominsValueFilterActions, CominsValueFilterPart, CominsFilterButtonGetter, CominsFilterCheckboxGetter, CominsFilterNativeOptions, CominsFilterCustomOptions, CominsFilterBinding } from "./filtering";
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createCominsDetailFocusRestorer,
+  exposeCominsHandle,
+  createViewportMeasurementEffect,
+  createTablePointerGestureCleanupEffect,
+  createTableScrollCleanupEffect,
+  createCominsTransferRejectionTimeout,
+  createCominsCrossTableDropTarget,
+  createCominsTransferFocusLookup,
+  createTableUnmountEffect,
+  createDetailObserver,
+  createDetailElementRegistrar,
+  createDetailObserverCleanupEffect,
+  createColumnInteractionCleanupEffect,
+  createCominsLazyLoadCleanup,
+  createCominsLazyLoadSettledHandler,
+  useCommittedTableChangeCallbacks,
+  observeCominsFontChanges,
+  createCominsRowFontChangeHandler,
+  observeCominsViewport,
+  useCominsCellTooltip,
+  useCominsCellFill,
+  useCominsTreeDrag,
+  useCominsRowDetailToggleOwner,
+  useCominsViewportRequests,
+  watchCominsTableTransfer,
+});

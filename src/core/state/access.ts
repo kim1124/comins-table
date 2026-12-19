@@ -16,15 +16,21 @@ export function findColumn<TColumn extends { id: string }>(state: { columns: rea
   return state.columns.find((column) => column.id === columnId);
 }
 
+function getFieldValue(row: object, key: string): unknown {
+  return key === "__proto__" && !Object.hasOwn(row, key)
+    ? undefined
+    : (row as Record<string, unknown>)[key];
+}
+
 export function getCominsFieldPathValue(row: unknown, path: string | readonly string[]): unknown {
   if (typeof path === "string") {
-    return row !== null && typeof row === "object" ? (row as Record<string, unknown>)[path] : undefined;
+    return row !== null && typeof row === "object" ? getFieldValue(row, path) : undefined;
   }
 
   let value = row;
   for (const key of path) {
     if (value === null || typeof value !== "object") return undefined;
-    value = (value as Record<string, unknown>)[key];
+    value = getFieldValue(value, key);
   }
   return value;
 }

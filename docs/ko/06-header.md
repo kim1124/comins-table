@@ -117,7 +117,7 @@ Multi-column Sort 중에는 첫 번째 조건에만 `aria-sort="ascending" | "de
 - Header 전체 hide/show(`showHeader`)는 2 Depth와 별개이며 전체 header area를 표시하거나 제거한다.
 - 2 Depth parent header cell은 child header 상단 border와 선이 겹치지 않도록 하단 border를 출력하지 않는다.
 
-Header custom UI는 `header.render` 또는 `header.components`로 렌더링한다. `renderer`가 있으면 label과 components를 모두 대체한다.
+Header custom UI는 `header.render` 또는 `header.components`로 렌더링한다. `header.render`가 있으면 label과 components를 모두 대체한다.
 
 <!-- comins-doc-example: header-render -->
 ```tsx

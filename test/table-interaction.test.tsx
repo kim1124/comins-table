@@ -2053,6 +2053,46 @@ describe("comins-table keyboard interaction", () => {
     }
   });
 
+  it("retains typed fixed row IDs, then restores the predecessor on deletion and a mixed height change", () => {
+    const data = Array.from({ length: 100 }, (_, index) => ({ id: index === 50 ? "1" : index }));
+    const getRowId = (row: { id: number | string }) => row.id;
+    const render = (rows: typeof data, mixed = false) => (
+      <CominsTable
+        data={rows}
+        columns={[{ field: "id", label: "ID" }]}
+        getRowId={getRowId}
+        getRowHeight={mixed ? ({ row }) => row.id === 0 ? 54 : 36 : undefined}
+        rowHeight={36}
+        data-testid="fixed-anchor"
+        virtualized
+      />
+    );
+    const restore = installTestResizeObserver(180);
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => { cb(0); return 1; });
+    try {
+      const element = renderTableElement(render(data));
+      const viewport = element.querySelector<HTMLElement>("[data-testid='fixed-anchor']")!;
+      Object.defineProperties(viewport, {
+        clientHeight: { configurable: true, value: 180 },
+        scrollHeight: { configurable: true, value: 3600 },
+        scrollTop: { configurable: true, value: 50 * 36 + 12, writable: true },
+      });
+      act(() => { viewport.dispatchEvent(new Event("scroll", { bubbles: true })); });
+      const next = data.slice();
+      next.splice(30, 0, ...next.splice(50, 1));
+      act(() => { root?.render(render(next)); });
+      expect(viewport.scrollTop).toBe(30 * 36 + 12);
+      const removed = next.filter(row => row.id !== "1");
+      act(() => { root?.render(render(removed)); });
+      expect(viewport.scrollTop).toBe(29 * 36 + 12);
+      act(() => { root?.render(render(removed, true)); });
+      expect(viewport.scrollTop).toBe(29 * 36 + 12 + 18);
+    } finally {
+      frame.mockRestore();
+      restore();
+    }
+  });
+
   it("uses the previous owner when a mixed-to-fixed anchor is removed", () => {
     const detailRows = manyRows.slice(0, 100);
     const withoutAnchor = detailRows.filter((row) => row.id !== "row-50");

@@ -2,8 +2,23 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
-## Unreleased
+## 0.2.6 - 2026-12-19
 
+### Performance
+
+- Sorting and filtering parse row keys less often. Fill looks up rows once for building and applying its pattern, and pasting text copies the row list only when a row changes.
+- Fixed-height virtual lists avoid building a string key for every row. Automatic height updates look up only measured rows.
+
+### Fixed
+
+- Table data is released after replacement or unmounting even when a minifier inlines single-use functions, as Vite 8.4.4 (Rolldown 1.5.1) does. Previously the initially mounted `data` array and its rows could stay in memory. Applications that bundle 0.2.5 with such a minifier are affected; the fix is in the Table, so no bundler setting is needed.
+- An expanded row detail with automatic height, an open column filter popover, and a pending `onLazyLoad` request no longer keep the data from the render that started them after the `data` prop is replaced. Previously those rows stayed in memory until the detail or popover closed, the request settled, or the table unmounted, with any bundler.
+- Unmounting the table right after a keyboard event on a column filter button, or on a row with automatic height, releases its data immediately. Previously the rows stayed in memory until the next React event on the page, with any bundler.
+- Cell editing, paste, and Fill preserve `__proto__` path segments as own data properties instead of changing the returned row’s prototype or dropping the value. Copying a missing own `__proto__` field returns an empty value.
+
+### Changed
+
+- The npm package includes the English and Korean guides. The demo GIFs in the guides load from a pinned repository revision.
 - Update the XLSX ZIP dependency `@zip.js/zip.js` from 2.23.0 to 2.27.0. `comins-table/xlsx` uses only its reader, and XLSX import behavior is unchanged.
 
 ## 0.2.5 - 2026-12-13

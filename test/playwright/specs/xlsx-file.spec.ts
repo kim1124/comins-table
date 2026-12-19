@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { BlobReader, TextWriter, ZipReader } from "@zip.js/zip.js";
 import { expect, test } from "@playwright/test";
+import { expectLastRow } from "../helpers/file-preview";
 // @ts-expect-error Owned OOXML fixture writer.
 import { fixture } from "../../fixtures/xlsx/build-fixtures.mjs";
 const sampleSelector = '[data-feature-option="xlsx-files"]';
@@ -163,15 +164,11 @@ test("XLSX workload reaches all rows with bounded DOM @perf", async ({ page }) =
   await page.goto("/examples/export"); const sample = page.locator(sampleSelector);
   await sample.getByRole("button", { name: "10000행 예제" }).click();
   await expect(sample.getByRole("status")).toContainText("10000"); const viewport = sample.getByTestId("xlsx-file-preview");
-  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll", { bubbles: true })); });
-  await expect(viewport.getByTestId("row-10000")).toBeVisible();
-  expect(await viewport.locator("tbody tr[data-comins-row-data-index]").count()).toBeLessThan(80);
+  await expectLastRow(viewport, 10000);
   const started = Date.now(); const downloadEvent = page.waitForEvent("download"); await sample.getByRole("button", { name: "XLSX 다운로드", exact: true }).click(); const path = await (await downloadEvent).path(); const exported = Date.now() - started;
   const importing = Date.now(); await sample.getByLabel("XLSX 파일 가져오기").setInputFiles(path!); await expect(sample.getByRole("status")).toContainText("가져오기 완료");
   await expect(sample.getByTestId("xlsx-file-model")).toHaveAttribute("data-total-rows", "10000");
-  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll", { bubbles: true })); });
-  await expect(viewport.getByTestId("row-10000")).toBeVisible();
-  expect(await viewport.locator("tbody tr[data-comins-row-data-index]").count()).toBeLessThan(80);
+  await expectLastRow(viewport, 10000);
   console.log(JSON.stringify({ rows: 10000, displayedRows: 10000, exportMs: exported, importMs: Date.now()-importing }));
 });
 

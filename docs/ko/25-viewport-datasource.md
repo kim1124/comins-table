@@ -1,6 +1,6 @@
 # Viewport Datasource
 
-![제한된 캐시를 유지하는 원거리 Viewport 조회와 검색 초기화](../assets/comins-table-viewport-datasource.gif)
+![제한된 캐시를 유지하는 원거리 Viewport 조회와 검색 초기화](https://raw.githubusercontent.com/kim1124/comins-table/dca072583d26afb425921f3da4f4397bdab7b867/docs/assets/comins-table-viewport-datasource.gif)
 
 [한글 가이드](README.md) · [English](../user/25-viewport-datasource.md) · [Playground](http://127.0.0.1:4002/performance/viewport-datasource)
 

@@ -2,12 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { importCominsRowsFromCsv } from "../../../src/core";
 import { importCominsRowsFromXlsx } from "../../../src/xlsx";
-
-async function expectLastRow(viewport: import("@playwright/test").Locator, count: number) {
-  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll", { bubbles: true })); });
-  await expect(viewport.getByTestId(`row-${String(count).padStart(5, "0")}`)).toBeVisible();
-  expect(await viewport.locator("tbody tr[data-comins-row-data-index]").count()).toBeLessThan(80);
-}
+import { expectLastRow } from "../helpers/file-preview";
 
 for (const format of ["CSV", "XLSX"] as const) {
   for (const count of [1000, 10000]) {

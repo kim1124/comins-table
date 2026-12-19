@@ -82,4 +82,4 @@ const rows = queryCominsRows(edited); // [{ id: "a", score: 42 }]
 node test/public-package-consumer.mjs /absolute/path/to/comins-table-0.2.0.tgz
 ```
 
-이 검사는 신뢰된 로컬 산출물 전용이며 peer 설치는 임시 디렉터리에만 수행하고 registry 접근이 필요합니다. 신뢰할 수 없는 패키지 실행용 sandbox가 아닙니다. jsdom mount와 브라우저 번들은 브라우저별 동작·layout·SSR·릴리스 인증이 아닙니다. 실행 가능한 타입 검증은 [React 소비자 fixture](../../test/fixtures/react-public-consumer/consumer.tsx)와 [Core 소비자 fixture](../../test/fixtures/core-public-consumer/consumer.ts)를 참고합니다.
+이 검사는 신뢰된 로컬 산출물 전용이며 peer 설치는 임시 디렉터리에만 수행하고 registry 접근이 필요합니다. 신뢰할 수 없는 패키지 실행용 sandbox가 아닙니다. jsdom mount와 브라우저 번들은 브라우저별 동작·layout·SSR·릴리스 인증이 아닙니다. 실행 가능한 타입 검증은 [React 소비자 fixture](https://github.com/kim1124/comins-table/blob/dca072583d26afb425921f3da4f4397bdab7b867/test/fixtures/react-public-consumer/consumer.tsx)와 [Core 소비자 fixture](https://github.com/kim1124/comins-table/blob/dca072583d26afb425921f3da4f4397bdab7b867/test/fixtures/core-public-consumer/consumer.ts)를 참고합니다.
