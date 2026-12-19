@@ -82,4 +82,6 @@ it("reports broken power and thermal conditions", () => {
   expect(findPowerProblems(normal.replace("AC Power", "Battery Power"))).toEqual(["Not on AC power"]);
   expect(findPowerProblems(`${normal}\nCPU_Speed_Limit \t= 70`)).toEqual(["CPU speed limited to 70%"]);
   expect(findPowerProblems(`${normal}\nCPU_Speed_Limit = 100`)).toEqual([]);
+  expect(findPowerProblems(`${normal}\nCPU_Scheduler_Limit = 50`)).toEqual(["CPU scheduler limited to 50%"]);
+  expect(findPowerProblems("Now drawing from 'AC Power'")).toEqual(["Thermal state unknown"]);
 });

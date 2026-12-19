@@ -94,8 +94,11 @@ export function assessLongRunLatency(samples: readonly LongRunLatency[], elapsed
 export function findPowerProblems(state: string) {
   const problems: string[] = [];
   if (!state.includes("'AC Power'")) problems.push("Not on AC power");
-  const speed = /CPU_Speed_Limit\s*=\s*(\d+)/u.exec(state);
-  if (speed && Number(speed[1]) < 100) problems.push(`CPU speed limited to ${speed[1]}%`);
+  for (const [, kind, value] of state.matchAll(/CPU_(Speed|Scheduler)_Limit\s*=\s*(\d+)/gu)) {
+    if (Number(value) < 100) problems.push(`CPU ${kind!.toLowerCase()} limited to ${value}%`);
+  }
+  // 열 상태를 알리는 문구가 없으면 정상으로 추정하지 않는다.
+  if (!/thermal warning level|CPU_Speed_Limit/iu.test(state)) problems.push("Thermal state unknown");
   if (/(?:thermal|performance) warning level (?:set to|is)/iu.test(state)) problems.push("Thermal or performance warning");
   return problems;
 }

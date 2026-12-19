@@ -13,8 +13,11 @@ import { readBrowserBundleEvidence } from "../helpers/memory-runtime";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
 
 type Mode = "heap" | "heap-control" | "latency";
-/** 페이지 안에서 잴 조작과, 끝났다고 볼 DOM 상태. text가 없으면 요소가 있거나(present) 없음을 본다. */
-type Interaction = { target: string; act: "click" | "scroll-end" | "paste"; value?: string; until: string; present?: boolean; text?: string };
+/**
+ * 페이지 안에서 잴 조작과, 끝났다고 볼 DOM 상태. text가 없으면 요소가 있거나(present) 없음을 본다.
+ * rebuilt는 until 요소의 자식이 바뀐 때를 끝으로 본다. 조작한 컨트롤이 아니라 Table의 반영을 기다릴 때 쓴다.
+ */
+type Interaction = { target: string; act: "click" | "scroll-end" | "paste"; value?: string; until: string; present?: boolean; text?: string; rebuilt?: boolean };
 const minute = 60_000, intervalMs = 5_000, warmup = 10;
 const runId = new Date().toISOString().replace(/[:.]/gu, "-");
 // 짧은 예행에서는 판정이 INVALID가 된다. 정식 시간은 환경 변수로 줄일 수 없다.
@@ -57,30 +60,38 @@ async function runLong(mode: Mode, baseURL: string) {
     const leave = () => route("/api/props");
     // Playwright 왕복과 확인용 frame 대기를 빼고, 입력부터 DOM 반영과 layout까지만 잰다. 시작 시점은 frame에 맞춘다.
     const timed = async (name: string, interaction: Interaction) => {
-      latencies[name] = await page.evaluate(async ({ target, act, value, until, present = true, text }) => {
+      latencies[name] = await page.evaluate(async ({ target, act, value, until, present = true, text, rebuilt = false }) => {
         const element = document.querySelector<HTMLElement>(target);
         if (!element) throw new Error(`Long-run target missing: ${target}`);
-        const done = () => { const found = document.querySelector(until); return text === undefined ? Boolean(found) === present : found?.textContent?.trim() === text; };
+        const done = () => { if (rebuilt) return false; const found = document.querySelector(until); return text === undefined ? Boolean(found) === present : found?.textContent?.trim() === text; };
         if (done()) throw new Error(`Long-run interaction already settled: ${until}`);
         element.scrollIntoView({ block: "center" });
         await new Promise(resolve => requestAnimationFrame(resolve));
         let observer: MutationObserver | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+        // 스크롤 처리는 다음 frame에 예약된다. 제품보다 먼저 등록한 callback으로 frame을 기다린 유휴 시간을 구해 뺀다.
+        let idle = 0, acted = 0;
+        if (act === "scroll-end") requestAnimationFrame(() => { idle = performance.now() - acted; });
         const start = performance.now();
         try {
           if (act === "click") element.click();
-          else if (act === "scroll-end") element.scrollTop = element.scrollHeight;
-          else {
+          else if (act === "scroll-end") {
+            element.scrollTop = element.scrollHeight;
+            element.dispatchEvent(new Event("scroll", { bubbles: true }));
+            acted = performance.now();
+          } else {
             const clipboardData = new DataTransfer();
             clipboardData.setData("text/plain", value!);
             element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
           }
           if (!done()) await new Promise<void>((resolve, reject) => {
             timer = setTimeout(() => reject(new Error(`Long-run interaction did not settle: ${until}`)), 10_000);
-            observer = new MutationObserver(() => { if (done()) resolve(); });
+            observer = new MutationObserver(records => {
+              if (done() || (rebuilt && records.some(record => record.type === "childList" && (record.target as Element).matches(until)))) resolve();
+            });
             observer.observe(document.body, { attributes: true, characterData: true, childList: true, subtree: true });
           });
           document.body.getBoundingClientRect();
-          return performance.now() - start;
+          return performance.now() - start - idle;
         } finally { observer?.disconnect(); clearTimeout(timer); }
       }, interaction);
     };
@@ -112,7 +123,8 @@ async function runLong(mode: Mode, baseURL: string) {
         await table.getByTestId("cell-0-column1").click();
         await table.getByTestId("cell-2-column1").click({ modifiers: ["Shift"] });
         await table.getByTestId("fill-handle").click();
-        await table.getByRole("button", { name: "Fill down", exact: true }).click();
+        await table.getByRole("button", { name: "Fill down", exact: true }).evaluate(button => button.setAttribute("data-long-run-target", "fill"));
+        await timed("fillDown", { target: '[data-long-run-target="fill"]', act: "click", until: '.comins-table:has([data-testid="clipboard-edit-viewport"]) [data-testid="cell-2-column1"]', text: "Data 1" });
         await expect(table.getByTestId("cell-2-column1")).toContainText("Data 1");
         await timed("sort", { target: '[data-testid="clipboard-edit-viewport"] [data-testid="header-column2"], .comins-table:has([data-testid="clipboard-edit-viewport"]) [data-testid="header-column2"]', act: "click", until: '.comins-table:has([data-testid="clipboard-edit-viewport"]) [data-testid="header-column2"][aria-sort="ascending"]' });
         await expect(table.getByTestId("header-column2")).toHaveAttribute("aria-sort", "ascending");
@@ -125,12 +137,17 @@ async function runLong(mode: Mode, baseURL: string) {
       // 열 그룹을 숨기고, 너비를 바꾸고, 드래그로 옮긴 뒤 처음 배치로 되돌린다.
       columnDrag: async () => {
         await route("/examples/column-groups");
+        const toggle = page.getByTestId("header-example-groups").getByRole("button", { name: "Show Header group 1", exact: true });
+        await toggle.evaluate(button => button.setAttribute("data-long-run-target", "group"));
+        const group = { target: '[data-long-run-target="group"]', act: "click", until: '[data-testid="header-example-groups"] [data-testid="header-group-profile"]' } as const;
+        await timed("hideGroup", { ...group, present: false });
+        await timed("showGroup", group);
         await exerciseColumnGroupLayout(page);
       },
       // 100,000행 자동 높이 표에서 행을 마지막 이벤트 대상으로 남기고 화면을 떠난다.
       autoRowHeight: async () => {
         await route("/performance/auto-row-height");
-        await timed("autoRowResize", { target: '[data-testid="renderer-resize"]', act: "click", until: '[data-testid="renderer-resize"][aria-pressed="true"]' });
+        await timed("autoRowResize", { target: '[data-testid="renderer-resize"]', act: "click", until: '[data-testid="auto-height-viewport"] tbody', rebuilt: true });
         await frame();
         await page.locator("tr[data-comins-row-auto-height]").nth(1).press("Shift");
         await leave();
@@ -142,7 +159,7 @@ async function runLong(mode: Mode, baseURL: string) {
         await timed("openFilter", { target: '[data-feature-option="column-filtering-values"] [aria-label="Filter status"]', act: "click", until: '[role="dialog"][aria-label="Filter status"]' });
         const popup = page.getByRole("dialog", { name: "Filter status", exact: true });
         await popup.getByRole("searchbox").fill("block");
-        await popup.getByRole("checkbox", { name: "Blocked", exact: true }).click();
+        await timed("applyFilter", { target: '[role="dialog"][aria-label="Filter status"] input[type="checkbox"][aria-label="Blocked"]', act: "click", until: '[data-feature-option="column-filtering-values"] [data-testid="summary-cell-status"]', text: "4" });
         await expect(card.getByTestId("summary-cell-status")).toHaveText("4");
         await expect(popup).toBeVisible();
         await leave();
