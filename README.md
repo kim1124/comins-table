@@ -14,8 +14,10 @@ A React data table backed by the framework-neutral TypeScript `comins-table/core
 · [Comins Brand](https://comins-website.vercel.app/ko/)
 · [Changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md)
 
-0.2.6 reduces repeated work when sorting, filtering,
-pasting and filling large row sets. Use stable row IDs to preserve scroll
+0.2.6 releases table data after replacement or unmounting in cases where 0.2.5 kept it in memory, including applications bundled with a minifier that inlines single-use functions, such as the one in Vite 8.4.4. See the [changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md) for the affected cases.
+
+It also reduces repeated work when sorting, filtering,
+pasting and filling large row sets, and keeps `__proto__` field path segments as row data. Use stable row IDs to preserve scroll
 position across data changes. See [virtualization](https://github.com/kim1124/comins-table/blob/main/docs/user/11-virtualization.md).
 
 0.2.5 installs with the default settings of npm 12: `comins-table/xlsx` no longer depends on a package outside the npm registry.

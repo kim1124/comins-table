@@ -1,6 +1,6 @@
 # English Feature Guides
 
-0.2.6 reduces repeated work when sorting, filtering, pasting, and filling large row sets, and keeps `__proto__` field path segments as row data.
+0.2.6 fixes cases where table data stayed in memory after replacement or unmounting; see the [changelog](../../CHANGELOG.md). It also reduces repeated work when sorting, filtering, pasting, and filling large row sets, and keeps `__proto__` field path segments as row data.
 
 0.2.5 removes the `xlsx` URL dependency, so the package installs with the default settings of npm 12.
 

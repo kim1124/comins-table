@@ -48,7 +48,6 @@ Implemented routes include:
 - `/performance/virtualization`
 - `/performance/auto-row-height`
 - `/performance/viewport-datasource`
-- `/selection/cell-range`
 
 Route changes unmount the previous page and example subtree. The playground is meant to demonstrate implemented APIs, not roadmap-only features.
 

@@ -34,9 +34,9 @@ Route에는 locale prefix를 추가하지 않는다. API 및 prop 이름, code s
 - `/examples/column-groups`: 2Depth Header 이동, resize, child Column MultiSelect와 parent Group 토글을 조합한 숨김/표시. `/examples/header-groups`는 legacy URL 호환용 redirect로 유지한다.
 - `/examples/column-pinning`: 좌우 Column 및 Header Group 고정, 중앙 가로 스크롤, responsive demotion과 Summary 정렬
 - `/examples/body`: legacy URL 호환용 redirect. 실제 화면은 `/performance/virtualization`으로 이동한다.
-- `/examples/cell`: `cell.format`, `cell.props`, `cell.renderer`, cell event Alert, clipboard guard
-- `/examples/selection-clipboard`
-- `/examples/fill-handle`: `rowSelectionOnClick={false}`로 Row·Cell·Range 독립 선택, 선택 조회 API, 명시적인 Cell/Row 복사와 `onChangeSelection` 표시. `clipboard`로 OS 복사를 활성화하며 Ctrl/Cmd+V는 Column guard를 적용한 내부 버퍼를 사용한다.
+- `/examples/cell`: `cell.format`, `cell.props`, `cell.render`, cell event Alert, clipboard guard
+- `/examples/selection-clipboard`: `rowSelectionOnClick={false}`로 Row·Cell·Range 독립 선택, 선택 조회 API, 명시적인 Cell/Row 복사와 `onChangeSelection` 표시. `clipboard`로 OS 복사를 활성화하며 Ctrl/Cmd+V는 Column guard를 적용한 내부 버퍼를 사용한다.
+- `/examples/fill-handle`: `clipboardPaste`로 외부 TSV 붙여넣기, `fillHandle` 드래그·메뉴로 값 채우기
 - `/examples/component`: Header와 Cell에 적용되는 built-in component와 custom renderer. Component 예제는 렌더링 결과 중심으로 표시한다.
 - `/examples/row`: drag handle reorder, `rowProps.draggable`, row disabled, row custom formatting, row event Alert, row keyboard copy/paste
 - `/examples/row-expand`: semantic Detail Row, controlled expanded ID, fixed/auto height, 480px Table frame 안의 960px tall Detail scroll
@@ -49,6 +49,7 @@ Route에는 locale prefix를 추가하지 않는다. API 및 prop 이름, code s
 - `/examples/export`: `exportCominsRowsToCsv`, `exportCominsRowsToJson` helper 출력 예제
 - `/api/props`: 현재 구현된 props, events, ref/core 항목
 - `/api/ref`: 현재 구현된 ref method와 core helper 경계
+- `/performance/pagination`: 애플리케이션이 page state를 소유하는 pagination 예제
 - `/performance/infinite-scroll`: 소비자가 rows와 요청 lifecycle을 소유하고 `onLoadMore`, `hasMoreRows`, `loadingMore`를 연결하는 Controlled Infinite Scroll 예제
 - `/performance/lazy-load`: 1,000개 예제 데이터를 100개씩 불러오는 append-mode 비동기 로딩, 취소, 재조회, 마지막 데이터 상태
 - `/performance/virtualization`: 10만 Row 기본 로드, virtualized large-row 사용 기준과 검증 주의사항
