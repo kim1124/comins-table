@@ -393,14 +393,14 @@ function CominsHeaderMenuComponent<TData, TValue>({
     if (!open) {
       return undefined;
     }
-    return installHeaderMenuDismissListeners(document, triggerRef, menuRef, requestOpenRef);
+    return CominsLifetime.installHeaderMenuDismissListeners(document, triggerRef, menuRef, requestOpenRef);
   }, [open]);
 
   useCominsLayoutEffect(() => {
     if (!open || typeof window === "undefined") {
       return undefined;
     }
-    return installHeaderMenuPositionListeners(window, triggerRef, menuRef, setMenuPosition);
+    return CominsLifetime.installHeaderMenuPositionListeners(window, triggerRef, menuRef, setMenuPosition);
   }, [open]);
 
   const menu = open ? (
@@ -1042,3 +1042,10 @@ export function renderCominsBuiltInComponent<TData, TValue>(
     </div>
   );
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  installHeaderMenuDismissListeners,
+  installHeaderMenuPositionListeners,
+});

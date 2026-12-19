@@ -122,7 +122,7 @@ export function CominsColumnFilterControl<TData>({
 
   const valuesMode = rule?.operator === "in" || (!rule && column.filter?.mode === "values");
   const close = () => { onOpenChange?.(null); if (buttonRef.current?.isConnected) buttonRef.current.focus(); };
-  const values = useValueFilter({ column, source: valueSource, open, enabled: valuesMode, onChangeModel, close, id: popoverId });
+  const values = CominsLifetime.useValueFilter({ column, source: valueSource, open, enabled: valuesMode, onChangeModel, close, id: popoverId });
   const portalContainer = getPortalContainer?.() ?? null;
   const triggerParams: CominsValueFilterTriggerRenderParams<TData> = {
     column, columnLabel, open, active, readOnly, canOpen: !!onOpenChange,
@@ -457,3 +457,9 @@ export function CominsColumnFilterControl<TData>({
     </span>
   );
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  useValueFilter,
+});

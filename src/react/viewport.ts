@@ -66,7 +66,7 @@ function createViewportRequestExecutorEffect(
       },
     });
     owner.session = { active, executor };
-    return createViewportRequestExecutorCleanup(owner);
+    return CominsLifetime.createViewportRequestExecutorCleanup(owner);
   };
 }
 
@@ -86,9 +86,9 @@ export function useCominsViewportRequests<T>(input: {
     connected: false, refreshPending: false, session: null, retryBlocks: null,
   });
   const [version, setVersion] = useState(0);
-  useCominsLayoutEffect(owner ? createViewportRequestConnectionEffect(owner, setVersion) : skipViewportWork, [owner]);
+  useCominsLayoutEffect(owner ? CominsLifetime.createViewportRequestConnectionEffect(owner, setVersion) : skipViewportWork, [owner]);
   const start = input.range.startIndex, end = input.range.endIndex;
-  useEffect(owner ? createViewportRequestExecutorEffect(owner, setVersion) : skipViewportWork, [owner, data?.revision, data?.rowCount, data?.blockSize]);
+  useEffect(owner ? CominsLifetime.createViewportRequestExecutorEffect(owner, setVersion) : skipViewportWork, [owner, data?.revision, data?.rowCount, data?.blockSize]);
   useEffect(() => {
     const session = owner?.session;
     if (!owner || !data || !onRequest || !session) return;
@@ -115,3 +115,11 @@ export function useCominsViewportRequests<T>(input: {
     setVersion(value => value + 1);
   };
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createViewportRequestConnectionEffect,
+  createViewportRequestExecutorCleanup,
+  createViewportRequestExecutorEffect,
+});

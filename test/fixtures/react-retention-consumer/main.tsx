@@ -1,7 +1,7 @@
 import { startValueFilterRefConsumer } from "./value-filter-ref";
-import React, { Activity, StrictMode, useEffect, useLayoutEffect, useState } from "react";
+import React, { Activity, StrictMode, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CominsTable, type CominsTableColumn } from "comins-retention-source";
+import { CominsTable, createCominsTableTransferCoordinator, useCominsViewport, type CominsTableColumn, type CominsTableRef } from "comins-retention-source";
 import "../../../styles.css";
 
 type Row = { id: string; value: number };
@@ -34,6 +34,19 @@ let control: object | null = {};
 const controlRef = new WeakRef(control);
 const columns: CominsTableColumn<Row>[] = [{ field: "id", label: "ID", width: 180 }, { field: "value", label: "Value", width: 180 }];
 const getRowId = (row: Row) => row.id;
+// 수명 경로 진단: paths는 imperative handle·폰트 감시·lazy load를, tree는 tree 표와 행 드래그를 켠다.
+const lifetimePaths = query.has("paths");
+const treeMode = query.has("tree");
+// public은 데이터를 가진 소비자 컴포넌트가 공개 hook과 팩토리를 직접 한 번씩 호출하는 경우다.
+const publicApi = query.has("public");
+const transferOptions = { onTransfer: () => undefined };
+const viewportOptions = { rowCount: 0, queryKey: "retention", getRows: () => [] };
+const handleRef: { current: CominsTableRef<Row> | null } = { current: null };
+// 실제 consumer처럼 handle을 별도로 계속 보유한다. 언마운트 뒤에도 데이터가 남으면 안 된다.
+let heldHandle: CominsTableRef<Row> | null = null;
+const noRowHeight = () => undefined;
+const resolveLazyLoad = () => Promise.resolve();
+const treeDrag = {};
 const createRows = (prefix: string) => Array.from({ length: size }, (_, index) => ({ id: `${prefix}-${index}`, value: index }));
 
 function replace(next: Row[], label: string) {
@@ -64,9 +77,19 @@ function Consumer() {
     cohortLabel = pendingLabel;
     document.body.dataset.commit = String(commit);
   }, [data]);
+  if (publicApi) {
+    // publicApi는 페이지가 열려 있는 동안 바뀌지 않으므로 hook 순서가 유지된다.
+    useState(() => createCominsTableTransferCoordinator<Row>(transferOptions));
+    useCominsViewport<Row>(viewportOptions);
+  }
+  const treeData = useMemo(() => treeMode ? [{ item: data[0]!, children: [{ item: data[1]! }] }, ...data.slice(2).map(item => ({ item }))] : null, [data]);
+  useLayoutEffect(() => { if (lifetimePaths) heldHandle = handleRef.current; }, [data]);
   return <>{Array.from({ length: tables }, (_, index) => <section key={index} data-testid={`retention-table-${index}`} style={{ height: 260 }}>
-    <CominsTable data={data} onChangeData={setData} columns={columns} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
-      expandedRowIds={strictDetails ? expanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails ? detail : undefined} />
+    {treeData
+      ? <CominsTable tree data={treeData} onChangeData={nodes => setData(nodes.map(node => node.item))} columns={columns} getRowId={getRowId} treeRowDrag={treeDrag} style={{ height: 260 }} />
+      : <CominsTable data={data} onChangeData={setData} columns={columns} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
+        expandedRowIds={strictDetails ? expanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails ? detail : undefined}
+        {...(lifetimePaths && index === 0 ? { ref: handleRef, getRowHeight: noRowHeight, lazyLoad: true, onLazyLoad: resolveLazyLoad, hasMoreRows: false } : {})} />}
   </section>)}</>;
 }
 let changeVisibility: React.Dispatch<React.SetStateAction<boolean>> | null = null;
@@ -93,6 +116,7 @@ const controller = {
     replace(current!.filter((_, index) => index % 2 !== 0), "partial-delete");
   },
   releaseControl() { control = null; },
+  handleHeld: () => heldHandle !== null,
   inspect() {
     const liveRows = new Set(current ?? []);
     const prior = previous?.deref();

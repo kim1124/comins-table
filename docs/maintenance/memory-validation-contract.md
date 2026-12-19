@@ -138,3 +138,18 @@ Code/VM·캐시 유형 분류와 대조군 증가는 객체 위치와 비교 범
 종합 보고는 조사 상태, 수명/귀속 관측, 수치 예산, 실제 사용 관찰, 출시 상태, artifact·근거·제약·최종 검토를 각각 기록한다. 예를 들어 `CLOSED_IN_SCOPE`와 `numericBudget: FAIL`, `releaseMemoryGate: BLOCKED`는 함께 성립할 수 있다. 실행 요약의 `NOT_ASSESSED`를 이 예시만으로 승인된 전체 coverage로 승격하지 않는다.
 
 기존 Goal의 완료 조건과 실제 상태는 해당 Goal에서 별도로 유지한다. 이 운영 경계의 정리나 후속 Goal 제안 문서 작성만으로 기존 Goal을 완료·재개·변경하지 않는다. 고정 warmup10·독립3×300·체크포인트·최초 동일 상태 기준·중간 FAIL 보존은 그대로다.
+
+## 압축기의 함수 합치기와 closure 수명
+
+effect, ref, 이벤트 closure를 렌더 함수 밖의 팩토리에서 만드는 이유는 이전 렌더의 `data`를 붙잡지 않게 하기 위해서다. 그런데 압축기는 한 번만 호출되는 함수를 호출 위치로 합칠 수 있다. 그러면 closure가 렌더 컨텍스트를 공유해, 교체하거나 언마운트한 뒤에도 처음 마운트한 데이터가 남는다. 이 문제는 소비자 앱의 번들뿐 아니라 이 패키지의 자체 빌드에서도 생긴다.
+
+2026-12-19에 606f8a4 소스로 만든 앱 번들에서 Rolldown 1.5.1(Vite 8.4.4 기본 압축), Terser(Next.js 포함본, `passes: 2`), SWC 1.15.33(`passes: 2`)이 모두 이전 데이터를 남겼다. esbuild 0.28.2에서는 남지 않았다.
+
+- 수명을 나누는 팩토리와 hook은 파일 끝의 `CominsLifetime = Object.freeze({ ... })`를 거쳐 호출한다. 직접 호출로 되돌리지 않는다.
+- 이런 함수를 새로 추가하면 `CominsLifetime`에도 등록한다. 소비자 컴포넌트에서 직접 호출하는 공개 hook과 팩토리도 포함한다.
+- `react-closure-inline-retention.spec.ts`(`@memory-lifetime`)는 두 가지를 확인한다.
+  - 한 번만 직접 호출되는 함수 선언을 모두 펼친 앱 번들에서 데이터가 해제되는지
+  - 저장소 설정으로 빌드한 패키지 산출물을 넣은 앱에서 데이터가 해제되는지
+- `test/closure-lifetime-boundary.test.ts`(`npm run verify`)는 등록된 함수를 직접 호출하거나 값으로 넘긴 코드를 찾는다. 등록하지 않은 새 함수는 찾지 못하므로 리뷰에서 확인한다.
+- 이 방법은 위 압축기들이 `Object.freeze` 호출 결과의 메서드를 펼치지 않는다는 관측에 기댄다. 압축기나 번들러 버전을 올리면 이 spec을 다시 실행한다.
+- 시험은 basic, paths, tree, public 시나리오만 다룬다. 모든 압축기와 설정에서의 무누수를 뜻하지 않는다.

@@ -202,7 +202,7 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
     committed.current = options;
   });
   // Keep the mount cleanup independent of the first render's drag inputs.
-  useCominsLayoutEffect(createTreeDragLifetimeEffect(mounted, mountVersion, finishRef), []);
+  useCominsLayoutEffect(CominsLifetime.createTreeDragLifetimeEffect(mounted, mountVersion, finishRef), []);
 
   const choose = (targetId: CominsRowId, position: CominsTreeDropPosition, event: PointerEvent | KeyboardEvent) => {
     const current = gesture.current;
@@ -347,3 +347,9 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
 
   return { announcement, navigateRef, pendingScrollTop, restoreFocus, onPointerDown, onKeyDown, preview };
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createTreeDragLifetimeEffect,
+});

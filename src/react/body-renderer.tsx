@@ -635,7 +635,7 @@ function renderCominsTreeCellContent<TData>(
           className="comins-tree-expander"
           data-testid={`tree-expander-${String(entry.rowId)}`}
           icon={treeEntry.expanded ? "disclosureExpanded" : "disclosureCollapsed"}
-          onClick={createCominsTreeToggleHandler(treeContext.toggleOwner, entry.rowId)}
+          onClick={CominsLifetime.createCominsTreeToggleHandler(treeContext.toggleOwner, entry.rowId)}
           onMouseDown={stopCominsTreeTogglePointerPropagation}
           onPointerDown={stopCominsTreeTogglePointerPropagation}
         />
@@ -674,7 +674,7 @@ function renderCominsLeadingCellContent<TData, TGroup>(
               id={rowDetailToggleId}
               label={`${rowDetailExpanded ? "Collapse" : "Expand"} ${String(entry.rowId)} details`}
               onElement={createDisclosureElementRef(rowDetailToggleElementsRef, entry.rowId)}
-              onToggle={createCominsRowDetailToggleHandler(rowDetailToggleOwner, entry.rowId, rowDetailExpandable)}
+              onToggle={CominsLifetime.createCominsRowDetailToggleHandler(rowDetailToggleOwner, entry.rowId, rowDetailExpandable)}
               testId={`row-detail-toggle-${String(entry.rowId)}`}
             />
           ) : (
@@ -1078,3 +1078,10 @@ export function renderCominsBodyRows<TData, TGroup>(
   }
   return rows;
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createCominsTreeToggleHandler,
+  createCominsRowDetailToggleHandler,
+});

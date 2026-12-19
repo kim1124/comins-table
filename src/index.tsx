@@ -1822,7 +1822,7 @@ function createViewportMeasurementEffect(resources: ViewportMeasurementResources
 
     // Undefined means there is no observation. Null means the initial delivery is pending.
     resources.measurements.current = null;
-    const stop = observeCominsViewport(element, measurement => {
+    const stop = CominsLifetime.observeCominsViewport(element, measurement => {
       resources.observedHorizontalGeometry.current = measurement;
       resources.measurements.current = measurement;
       resources.measuredEnd.current = null;
@@ -2117,7 +2117,7 @@ function createCominsLazyLoadCleanup(
   };
 }
 
-const bodyRenderHelpers = {
+const bodyRenderHelpers = Object.freeze({
   getCominsTransferIdentity,
   createDisclosureElementRef,
   resolveRowProps,
@@ -2138,7 +2138,7 @@ const bodyRenderHelpers = {
   renderTreeSlot,
   resolveTreeSlotContent,
   createCellPayload,
-};
+});
 
 function useCommittedTableChangeCallbacks<TData>(
   callbacks: Parameters<typeof notifyReactStateChanges<TData>>[2],
@@ -2229,7 +2229,7 @@ function CominsTableInner<TData, TGroup>(
   }: CominsTableInnerProps<TData, TGroup> & { tableRef: React.ForwardedRef<CominsTableRef<TData>> },
 ) {
   const rowHeight = normalizeCominsRowHeight(providedRowHeight);
-  const [detailFocusRestorer] = useState(createCominsDetailFocusRestorer);
+  const [detailFocusRestorer] = useState(CominsLifetime.createCominsDetailFocusRestorer);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -2237,7 +2237,7 @@ function CominsTableInner<TData, TGroup>(
   const synchronizedScrollLeftRef = useRef(0);
   const tableRootRef = useRef<HTMLDivElement | null>(null);
   const handleOwner = useRef<WeakMap<object, CominsTableRef<TData>> | null>(null);
-  const changeCallbacksRef = useCommittedTableChangeCallbacks<TData>({
+  const changeCallbacksRef = CominsLifetime.useCommittedTableChangeCallbacks<TData>({
     onChangeColumnLayout,
     onChangeData,
     onChangeSelection,
@@ -2339,7 +2339,7 @@ function CominsTableInner<TData, TGroup>(
     setScrollTop(next);
   };
   const tableInstanceId = useId();
-  const cellTooltip = useCominsCellTooltip(tableInstanceId);
+  const cellTooltip = CominsLifetime.useCominsCellTooltip(tableInstanceId);
   const effectiveData = data;
   const groupingRequested =
     !treeContext &&
@@ -2418,7 +2418,7 @@ function CominsTableInner<TData, TGroup>(
     () => new Set(normalizedExpandedRowIds),
     [normalizedExpandedRowIds],
   );
-  const rowDetailToggleOwner = useCominsRowDetailToggleOwner(
+  const rowDetailToggleOwner = CominsLifetime.useCominsRowDetailToggleOwner(
     normalizedExpandedRowIds,
     expandedRowIdSet,
     rowDetailEnabled ? onChangeExpandedRowIds : undefined,
@@ -2510,7 +2510,7 @@ function CominsTableInner<TData, TGroup>(
     transferRejectionTargetRef.current = targetRoot;
     setTransferRejectionFeedback({ content, x: clientX, y: clientY });
     transferRejectionTimerRef.current = window.setTimeout(
-      createCominsTransferRejectionTimeout(transferRejectionTimerRef, transferRejectionTargetRef, setTransferRejectionFeedback),
+      CominsLifetime.createCominsTransferRejectionTimeout(transferRejectionTimerRef, transferRejectionTargetRef, setTransferRejectionFeedback),
       duration,
     );
   };
@@ -2562,7 +2562,7 @@ function CominsTableInner<TData, TGroup>(
   const watchCrossTableDropTarget = (targetTableId: string, onInvalidate: () => void) => {
     if (!normalizedTableTransfer) return null;
     const { coordinator, scope, tableId } = normalizedTableTransfer;
-    return watchCominsTableTransfer(coordinator, scope, tableId, targetTableId, onInvalidate);
+    return CominsLifetime.watchCominsTableTransfer(coordinator, scope, tableId, targetTableId, onInvalidate);
   };
   const publishCrossTableTransfer = (
     result: CominsTableTransferResult<TData, TGroup>,
@@ -2572,7 +2572,7 @@ function CominsTableInner<TData, TGroup>(
   ) => {
     if (!normalizedTableTransfer) return false;
     const { coordinator, scope, tableId } = normalizedTableTransfer;
-    const getTargetRoot = createCominsTransferFocusLookup(
+    const getTargetRoot = CominsLifetime.createCominsTransferFocusLookup(
       coordinator, scope, tableId, tableInstanceId, result.target.tableId, targetInstanceId,
     );
 
@@ -2665,7 +2665,7 @@ function CominsTableInner<TData, TGroup>(
 
     requestLazyLoad("initial");
 
-    return createCominsLazyLoadCleanup(lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef);
+    return CominsLifetime.createCominsLazyLoadCleanup(lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef);
   }, [filteringRequested, groupingRequested, hasLazyLoadHandler, lazyLoad, resolvedLazyLoadBatchSize]);
 
   useEffect(() => {
@@ -2708,12 +2708,12 @@ function CominsTableInner<TData, TGroup>(
     }
   }, [state.rows.length]);
 
-  useCominsLayoutEffect(createTablePointerGestureCleanupEffect(
+  useCominsLayoutEffect(CominsLifetime.createTablePointerGestureCleanupEffect(
     handleOwner, activePointerGestureCleanupRef, rangeDragAnchorRef, rangeDragMovedRef,
   ), []);
-  useCominsLayoutEffect(createTableScrollCleanupEffect(scrollFrameRef), []);
+  useCominsLayoutEffect(CominsLifetime.createTableScrollCleanupEffect(scrollFrameRef), []);
 
-  useEffect(createTableUnmountEffect({
+  useEffect(CominsLifetime.createTableUnmountEffect({
     detailFocusRestorer,
     externalDropMarkerRef,
     transferRejectionTimerRef,
@@ -2722,7 +2722,7 @@ function CominsTableInner<TData, TGroup>(
     scrollCommitTimeoutRef,
   }), []);
 
-  useCominsLayoutEffect(createViewportMeasurementEffect({
+  useCominsLayoutEffect(CominsLifetime.createViewportMeasurementEffect({
     containerRef,
     observedHorizontalGeometry,
     viewportFit,
@@ -2751,7 +2751,7 @@ function CominsTableInner<TData, TGroup>(
   }, [state.rowIds, state.rows]);
   useEffect(() => {
     if (!getRowHeight) return;
-    return observeCominsFontChanges(createCominsRowFontChangeHandler(setRowFontRevision));
+    return CominsLifetime.observeCominsFontChanges(CominsLifetime.createCominsRowFontChangeHandler(setRowFontRevision));
   }, [Boolean(getRowHeight)]);
 
   const updateMixedProjectionDetailHeight = (
@@ -2906,7 +2906,7 @@ function CominsTableInner<TData, TGroup>(
 
   const createDetailObserver = () => {
     const updates: Array<{ height: number; rowId: CominsRowId; width: number; kind?: "row" }> = [];
-    const observer = createMeasurementObserver({
+    const observer = CominsLifetime.createMeasurementObserver({
       onMeasure: measurement => {
         const observed = detailElementsRef.current.get(measurement.element);
         if (!observed) return;
@@ -2928,7 +2928,7 @@ function CominsTableInner<TData, TGroup>(
     return observer;
   };
 
-  useCominsLayoutEffect(createDetailObserverCleanupEffect({
+  useCominsLayoutEffect(CominsLifetime.createDetailObserverCleanupEffect({
     detailObserverRef,
     detailElementsRef,
     fallbackMeasuredDetailElementsRef,
@@ -3903,7 +3903,7 @@ function CominsTableInner<TData, TGroup>(
   const viewportRenderedRange = { startIndex: rowWindow.slots[0]?.kind === "placeholder" ? rowWindow.slots[0].absoluteIndex : rowWindow.slots[0]?.kind === "data" ? rowWindow.slots[0].absoluteIndex ?? 0 : 0, endIndex: 0 };
   const lastViewportSlot = rowWindow.slots.at(-1);
   viewportRenderedRange.endIndex = lastViewportSlot && lastViewportSlot.kind !== "group" && lastViewportSlot.absoluteIndex !== undefined ? lastViewportSlot.absoluteIndex + 1 : 0;
-  const retryViewport = useCominsViewportRequests({ data: viewportContext?.data, range: viewportRenderedRange, maxConcurrentRequests: viewportContext?.config.maxConcurrentRequests, onRequest: viewportContext?.onRequest, onChangeData: viewportContext?.onChangeData });
+  const retryViewport = CominsLifetime.useCominsViewportRequests({ data: viewportContext?.data, range: viewportRenderedRange, maxConcurrentRequests: viewportContext?.config.maxConcurrentRequests, onRequest: viewportContext?.onRequest, onChangeData: viewportContext?.onChangeData });
   const currentVirtualProjection = useMemo<CominsVirtualProjection | null>(
     () =>
       !virtualized || viewportContext
@@ -4466,7 +4466,7 @@ function CominsTableInner<TData, TGroup>(
 
   useImperativeHandle(
     tableRef,
-    () => exposeCominsHandle(handleOwner, {
+    () => CominsLifetime.exposeCominsHandle(handleOwner, {
       releaseFocus: () => {
         const root = tableRootRef.current;
         const doc = root?.ownerDocument;
@@ -4652,7 +4652,7 @@ function CominsTableInner<TData, TGroup>(
     setColumnMoveTarget(null);
   };
 
-  useCominsLayoutEffect(createColumnInteractionCleanupEffect({
+  useCominsLayoutEffect(CominsLifetime.createColumnInteractionCleanupEffect({
     columnPointerInteractionRef,
     suppressedSortClickRef,
     columnMoveAnimationCleanupRef,
@@ -5477,7 +5477,7 @@ function CominsTableInner<TData, TGroup>(
       rowMoveStateRef.current = next;
       setRowMoveState(next);
     };
-    const crossTableDropTarget = createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
+    const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
       watchCrossTableDropTarget,
       () => {
         clearExternalDropMarker();
@@ -5919,7 +5919,7 @@ function CominsTableInner<TData, TGroup>(
       rowGroupMoveStateRef.current = next;
       setRowGroupMoveState(next);
     };
-    const crossTableDropTarget = createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
+    const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
       watchCrossTableDropTarget,
       () => {
         clearExternalDropMarker();
@@ -6413,7 +6413,7 @@ function CominsTableInner<TData, TGroup>(
   const editingEnabled = cellSelection && Boolean(onChangeData) && !resolvedLoading && !resolvedLoadingMore;
   const reportClipboardError = (error: unknown) => onClipboardError?.(error instanceof Error ? error : new Error("Cell editing failed."));
   const canEditRange = (range: CominsCellRange) => isLoadedCellRange(range.anchor.rowId, range.focus.rowId);
-  const cellFill = useCominsCellFill({
+  const cellFill = CominsLifetime.useCominsCellFill({
     enabled: fillHandle && editingEnabled, state, rowIds: editingRowIds, columnIds: editingColumnIds,
     root: tableRootRef, viewport: containerRef, addressAtPoint: getCellAddressFromPoint,
     canUseRange: canEditRange, registerGesture: registerActivePointerGesture,
@@ -6937,7 +6937,7 @@ function CominsTreeTableInner<TData>(
     () => new Map(visibleTreeRows.map((entry) => [entry.rowId, entry] as const)),
     [visibleTreeRows],
   );
-  const treeDrag = useCominsTreeDrag({ data, entries: visibleTreeRows, getRowId, config: treeRowDrag, rowProps, sorted: treeSortModel.length > 0, onChangeData, onBeforeRowDrag, onRowDrag, onAfterDragRow });
+  const treeDrag = CominsLifetime.useCominsTreeDrag({ data, entries: visibleTreeRows, getRowId, config: treeRowDrag, rowProps, sorted: treeSortModel.length > 0, onChangeData, onBeforeRowDrag, onRowDrag, onAfterDragRow });
   const toggleOwner = useRef<CominsTreeToggleOwner["current"]>(null);
 
   // Descendant refs and layout effects can activate a newly committed disclosure.
@@ -7114,3 +7114,31 @@ export { getCominsColumnFilterOptions, setCominsColumnFilterValues } from "./fil
 export type { CominsColumnFilterValue, CominsColumnConditionFilterOperator, CominsColumnConditionFilterRule, CominsColumnValueFilterRule, CominsColumnFilterOption, CominsColumnFilterOptionsResult, CominsColumnFilterValuesAction, CominsColumnFilterOptionsInput } from "./filtering";
 
 export type { CominsValueFilterTriggerRenderParams, CominsValueFilterOptionRenderParams, CominsValueFilterPanelRenderParams, CominsValueFilterActions, CominsValueFilterPart, CominsFilterButtonGetter, CominsFilterCheckboxGetter, CominsFilterNativeOptions, CominsFilterCustomOptions, CominsFilterBinding } from "./filtering";
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createCominsDetailFocusRestorer,
+  exposeCominsHandle,
+  createViewportMeasurementEffect,
+  createTablePointerGestureCleanupEffect,
+  createTableScrollCleanupEffect,
+  createCominsTransferRejectionTimeout,
+  createCominsCrossTableDropTarget,
+  createCominsTransferFocusLookup,
+  createTableUnmountEffect,
+  createDetailObserverCleanupEffect,
+  createColumnInteractionCleanupEffect,
+  createCominsLazyLoadCleanup,
+  useCommittedTableChangeCallbacks,
+  observeCominsFontChanges,
+  createCominsRowFontChangeHandler,
+  observeCominsViewport,
+  createMeasurementObserver,
+  useCominsCellTooltip,
+  useCominsCellFill,
+  useCominsTreeDrag,
+  useCominsRowDetailToggleOwner,
+  useCominsViewportRequests,
+  watchCominsTableTransfer,
+});

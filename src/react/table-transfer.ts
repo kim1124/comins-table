@@ -78,7 +78,7 @@ export function createCominsTableTransferCoordinator<TData, TGroup = never>(
     coordinator,
     {
       options,
-      registry: createTableTransferRegistry<CominsTableTransferRegistrationSnapshot<TData, TGroup>>(),
+      registry: CominsLifetime.createTableTransferRegistry<CominsTableTransferRegistrationSnapshot<TData, TGroup>>(),
     } as CominsTableTransferCoordinatorState<unknown, unknown>,
   );
 
@@ -156,8 +156,8 @@ export function CominsTableTransferRegistrationEffects<TData, TGroup>({
   }, [config, endpoint, instanceId]);
 
   const { coordinator, scope, tableId } = config;
-  useCominsLayoutEffect(() => registerCominsTableTransfer(
-    coordinator, scope, tableId, createTransferRegistration(snapshot, root, viewport),
+  useCominsLayoutEffect(() => CominsLifetime.registerCominsTableTransfer(
+    coordinator, scope, tableId, CominsLifetime.createTransferRegistration(snapshot, root, viewport),
   ), [coordinator, scope, tableId, root, viewport]);
   return null;
 }
@@ -189,3 +189,11 @@ export function emitCominsTableTransferRejected<TData, TGroup>(
   state.options.onTransferRejected?.(rejection);
   return true;
 }
+
+// Minifiers inline single-use functions into render, so their closures would retain its data.
+// Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
+const CominsLifetime = Object.freeze({
+  createTableTransferRegistry,
+  createTransferRegistration,
+  registerCominsTableTransfer,
+});
