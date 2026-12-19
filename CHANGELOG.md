@@ -12,6 +12,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 ### Fixed
 
 - Table data is released after replacement or unmounting even when a minifier inlines single-use functions, as Vite 8.4.4 (Rolldown 1.5.1) does. Previously the initially mounted `data` array and its rows could stay in memory. Applications that bundle 0.2.5 with such a minifier are affected; the fix is in the Table, so no bundler setting is needed.
+- An expanded row detail with automatic height, an open column filter popover, and a pending `onLazyLoad` request no longer keep the data from the render that started them after the `data` prop is replaced. Previously those rows stayed in memory until the detail or popover closed, the request settled, or the table unmounted, with any bundler.
 - Cell editing, paste, and Fill preserve `__proto__` path segments as own data properties instead of changing the returned row’s prototype or dropping the value. Copying a missing own `__proto__` field returns an empty value.
 
 ### Changed

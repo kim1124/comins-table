@@ -152,4 +152,5 @@ effect, ref, 이벤트 closure를 렌더 함수 밖의 팩토리에서 만드는
   - 저장소 설정으로 빌드한 패키지 산출물을 넣은 앱에서 데이터가 해제되는지
 - `test/closure-lifetime-boundary.test.ts`(`npm run verify`)는 등록된 함수를 직접 호출하거나 값으로 넘긴 코드를 찾는다. 등록하지 않은 새 함수는 찾지 못하므로 리뷰에서 확인한다.
 - 이 방법은 위 압축기들이 `Object.freeze` 호출 결과의 메서드를 펼치지 않는다는 관측에 기댄다. 압축기나 번들러 버전을 올리면 이 spec을 다시 실행한다.
-- 시험은 basic, paths, tree, public 시나리오만 다룬다. 모든 압축기와 설정에서의 무누수를 뜻하지 않는다.
+- 압축과 무관하게, 여러 렌더에 걸쳐 유지되는 observer, 전역 리스너, 대기 중인 비동기 콜백을 컴포넌트 안에서 만들면 만든 시점의 데이터가 남는다. 펼친 행 상세의 `ResizeObserver`, 필터 팝업의 리스너, 응답을 기다리는 lazy load의 완료 콜백이 그랬다. 이런 closure는 모듈 함수에서 만들고 최신 값은 ref로 읽는다.
+- 시험은 basic, paths, tree, public과 features(사용자 렌더러, 펼친 행 상세, 행 드래그, 표 간 전송 연결), features-drag·tree-drag(드래그 중 교체와 언마운트), filter(열린 값 필터 팝업), lazy-pending(끝나지 않은 lazy load), column-move(컬럼 이동 뒤 교체) 시나리오만 다룬다. 끝나지 않은 드래그는 시작 시점의 데이터를 쓰므로 교체 뒤의 해제는 드래그를 놓은 다음에 확인한다. 모든 압축기와 설정에서의 무누수를 뜻하지 않는다.

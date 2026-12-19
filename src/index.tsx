@@ -1792,7 +1792,10 @@ type TableUnmountResources = {
   scrollCommitTimeoutRef: TableLifecycleRef<number | null>;
 };
 
+type CominsDetailMeasurementUpdate = { height: number; rowId: CominsRowId; width: number; kind?: "row" };
+
 type DetailObserverResources<TData> = {
+  applyDetailMeasurementUpdatesRef: TableLifecycleRef<((updates: ReadonlyArray<CominsDetailMeasurementUpdate>) => void) | null>;
   detailObserverRef: TableLifecycleRef<ReturnType<typeof createMeasurementObserver> | null>;
   detailElementsRef: TableLifecycleRef<Map<Element, CominsObservedDetail>>;
   fallbackMeasuredDetailElementsRef: TableLifecycleRef<Set<Element>>;
@@ -2045,10 +2048,42 @@ function createTableUnmountEffect(resources: TableUnmountResources): React.Effec
   };
 }
 
+/** 관찰자는 상세가 열려 있는 동안 유지되므로 만든 시점의 렌더 데이터를 잡지 않도록 ref로만 최신 값을 읽는다. */
+function createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef }: Pick<
+  DetailObserverResources<unknown>, "detailObserverRef" | "detailElementsRef" | "applyDetailMeasurementUpdatesRef"
+>) {
+  const updates: CominsDetailMeasurementUpdate[] = [];
+  const observer = createMeasurementObserver({
+    onMeasure: measurement => {
+      const observed = detailElementsRef.current.get(measurement.element);
+      if (!observed) return;
+      const height = observed.kind === "row" ? measurement.rectHeight : measurement.height;
+      const width = measurement.width;
+      if (Number.isFinite(height) && height > 0) {
+        updates.push({ height, rowId: observed.rowId, width, kind: observed.kind });
+      }
+    },
+    onBatchComplete: () => {
+      // 처리 함수가 없어도 버퍼는 비워 다음 묶음에 오래된 측정이 섞이지 않게 한다.
+      const batch = updates.splice(0);
+      applyDetailMeasurementUpdatesRef.current?.(batch);
+    },
+  });
+
+  detailObserverRef.current = observer;
+
+  for (const observed of detailElementsRef.current.values()) {
+    observer.observe(observed.element);
+  }
+
+  return observer;
+}
+
 function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResources<TData>): React.EffectCallback {
   return () => () => {
     resources.detailObserverRef.current?.dispose();
     resources.detailObserverRef.current = null;
+    resources.applyDetailMeasurementUpdatesRef.current = null;
     resources.detailElementsRef.current.clear();
     resources.fallbackMeasuredDetailElementsRef.current.clear();
     resources.committedDetailObserverSnapshotRef.current = null;
@@ -2096,6 +2131,20 @@ function createColumnInteractionCleanupEffect(resources: ColumnInteractionResour
 
       resources.columnMoveAnimationCleanupRef.current?.();
     };
+  };
+}
+
+/** 응답을 기다리는 동안 유지되는 콜백이 요청 시점의 렌더 데이터를 잡지 않게 한다. */
+function createCominsLazyLoadSettledHandler(
+  requestId: number,
+  lazyRequestIdRef: { current: number },
+  lazyLoadingReasonRef: { current: CominsLazyLoadReason | null },
+  lazyAbortControllerRef: { current: AbortController | null },
+) {
+  return () => {
+    if (lazyRequestIdRef.current !== requestId) return;
+    lazyLoadingReasonRef.current = null;
+    lazyAbortControllerRef.current = null;
   };
 }
 
@@ -2259,6 +2308,7 @@ function CominsTableInner<TData, TGroup>(
   );
   const fallbackMeasuredDetailElementsRef = useRef(new Set<Element>());
   const detailObserverRef = useRef<ReturnType<typeof createMeasurementObserver> | null>(null);
+  const applyDetailMeasurementUpdatesRef = useRef<((updates: ReadonlyArray<CominsDetailMeasurementUpdate>) => void) | null>(null);
   const committedDetailObserverSnapshotRef = useRef<
     CominsCommittedDetailObserverSnapshot<TData> | null
   >(null);
@@ -2648,14 +2698,11 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    void settleRequestCompletion(result, controller.signal, () => {
-      if (lazyRequestIdRef.current !== requestId) {
-        return;
-      }
-
-      lazyLoadingReasonRef.current = null;
-      lazyAbortControllerRef.current = null;
-    });
+    void settleRequestCompletion(
+      result,
+      controller.signal,
+      CominsLifetime.createCominsLazyLoadSettledHandler(requestId, lazyRequestIdRef, lazyLoadingReasonRef, lazyAbortControllerRef),
+    );
   };
 
   useEffect(() => {
@@ -2792,12 +2839,7 @@ function CominsTableInner<TData, TGroup>(
   };
 
   const applyDetailMeasurementUpdates = (
-    updates: ReadonlyArray<{
-      height: number;
-      rowId: CominsRowId;
-      width: number;
-      kind?: "row";
-    }>,
+    updates: ReadonlyArray<CominsDetailMeasurementUpdate>,
   ) => {
     const snapshot = committedDetailObserverSnapshotRef.current;
 
@@ -2904,31 +2946,8 @@ function CominsTableInner<TData, TGroup>(
     }
   };
 
-  const createDetailObserver = () => {
-    const updates: Array<{ height: number; rowId: CominsRowId; width: number; kind?: "row" }> = [];
-    const observer = CominsLifetime.createMeasurementObserver({
-      onMeasure: measurement => {
-        const observed = detailElementsRef.current.get(measurement.element);
-        if (!observed) return;
-        const height = observed.kind === "row" ? measurement.rectHeight : measurement.height;
-        const width = measurement.width;
-        if (Number.isFinite(height) && height > 0) {
-          updates.push({ height, rowId: observed.rowId, width, kind: observed.kind });
-        }
-      },
-      onBatchComplete: () => applyDetailMeasurementUpdates(updates.splice(0)),
-    });
-
-    detailObserverRef.current = observer;
-
-    for (const observed of detailElementsRef.current.values()) {
-      observer.observe(observed.element);
-    }
-
-    return observer;
-  };
-
   useCominsLayoutEffect(CominsLifetime.createDetailObserverCleanupEffect({
+    applyDetailMeasurementUpdatesRef,
     detailObserverRef,
     detailElementsRef,
     fallbackMeasuredDetailElementsRef,
@@ -2971,7 +2990,7 @@ function CominsTableInner<TData, TGroup>(
       if (observer) {
         observer.observe(element);
       } else {
-        createDetailObserver();
+        CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
       }
     }
   };
@@ -3748,6 +3767,7 @@ function CominsTableInner<TData, TGroup>(
     committedDetailObserverSnapshotRef.current =
       detailObserverSnapshotCandidate;
     committedDetailRegistrationRef.current = detailRegistrationToken;
+    applyDetailMeasurementUpdatesRef.current = applyDetailMeasurementUpdates;
 
     if (detailElementsRef.current.size === 0) {
       disconnectDetailObserverIfIdle();
@@ -3756,7 +3776,7 @@ function CominsTableInner<TData, TGroup>(
 
     if (hasCominsResizeObserver()) {
       const currentObserver = detailObserverRef.current;
-      const observer = currentObserver ?? createDetailObserver();
+      const observer = currentObserver ?? CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
 
       if (currentObserver) {
         for (const observed of detailElementsRef.current.values()) {
@@ -7127,14 +7147,15 @@ const CominsLifetime = Object.freeze({
   createCominsCrossTableDropTarget,
   createCominsTransferFocusLookup,
   createTableUnmountEffect,
+  createDetailObserver,
   createDetailObserverCleanupEffect,
   createColumnInteractionCleanupEffect,
   createCominsLazyLoadCleanup,
+  createCominsLazyLoadSettledHandler,
   useCommittedTableChangeCallbacks,
   observeCominsFontChanges,
   createCominsRowFontChangeHandler,
   observeCominsViewport,
-  createMeasurementObserver,
   useCominsCellTooltip,
   useCominsCellFill,
   useCominsTreeDrag,

@@ -177,97 +177,7 @@ export function CominsColumnFilterControl<TData>({
       return undefined;
     }
 
-    const doc = (buttonRef.current ?? popoverRef.current)?.ownerDocument;
-    const win = doc?.defaultView;
-    if (!doc || !win) return;
-    let alive = true;
-    let focusTimer: number | undefined;
-    let lastRequestedPosition: typeof position | undefined;
-    const inside = (target: EventTarget | null) => target instanceof win.Node && (buttonRef.current?.contains(target) || popoverRef.current?.contains(target));
-    const updatePosition = () => {
-      const button = buttonRef.current;
-      const popover = popoverRef.current;
-
-      if (!button) {
-        return;
-      }
-
-      const bounds = button.getBoundingClientRect();
-      const width = popover?.offsetWidth || 260;
-      const height = popover?.offsetHeight || 220;
-      const left = Math.min(
-        Math.max(8, bounds.left),
-        Math.max(8, win.innerWidth - width - 8),
-      );
-      const below = bounds.bottom + 6;
-      const top = below + height <= win.innerHeight - 8
-        ? below
-        : Math.max(8, bounds.top - height - 6);
-
-      // Frame, scroll, and resize callbacks can run before React commits a position.
-      if (lastRequestedPosition?.left === left && lastRequestedPosition.top === top) return;
-      lastRequestedPosition = { left, top };
-      setPosition(lastRequestedPosition);
-    };
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-
-      if (
-        inside(target)
-      ) {
-        return;
-      }
-
-      // 제거 commit 전에 blur해야 React가 마지막 입력의 선택 추적 참조를 해제한다.
-      const focused = doc.activeElement;
-      if (focused instanceof win.HTMLElement && popoverRef.current?.contains(focused)) focused.blur();
-      if (focusTimer !== undefined) {
-        win.clearTimeout(focusTimer);
-        focusTimer = undefined;
-      }
-      onOpenChangeRef.current?.(null);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-
-      event.preventDefault();
-      onOpenChangeRef.current?.(null);
-      buttonRef.current?.focus();
-    };
-
-    const handleFocusOut = (event: FocusEvent) => {
-      if (!inside(event.target) || inside(event.relatedTarget)) return;
-      if (focusTimer !== undefined) win.clearTimeout(focusTimer);
-      if (event.relatedTarget) { onOpenChangeRef.current?.(null); return; }
-      // Native pointer focus can leave activeElement at body between blur and focusin.
-      focusTimer = win.setTimeout(() => {
-        if (alive && !inside(doc.activeElement)) onOpenChangeRef.current?.(null);
-      }, 0);
-    };
-    doc.addEventListener("focusout", handleFocusOut);
-    // Layout shifts can move the anchor without a scroll or resize event.
-    let positionFrame: number;
-    const trackPosition = () => {
-      updatePosition();
-      positionFrame = win.requestAnimationFrame(trackPosition);
-    };
-    trackPosition();
-    win.addEventListener("resize", updatePosition);
-    win.addEventListener("scroll", updatePosition, true);
-    doc.addEventListener("pointerdown", handlePointerDown, true);
-    win.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      alive = false; doc.removeEventListener("focusout", handleFocusOut);
-      if (focusTimer !== undefined) win.clearTimeout(focusTimer);
-      win.cancelAnimationFrame(positionFrame);
-      win.removeEventListener("resize", updatePosition);
-      win.removeEventListener("scroll", updatePosition, true);
-      doc.removeEventListener("pointerdown", handlePointerDown, true);
-      win.removeEventListener("keydown", handleKeyDown);
-    };
+    return CominsLifetime.installFilterPopoverListeners({ buttonRef, popoverRef, onOpenChangeRef, setPosition });
   }, [open]);
 
   const emitRule = (nextRule: CominsColumnFilterRule | null) => {
@@ -458,8 +368,111 @@ export function CominsColumnFilterControl<TData>({
   );
 }
 
+type CominsFilterPopoverPosition = { left: number; top: number };
+
+/** 팝업이 열려 있는 동안 유지되는 감시 함수다. 연 시점의 데이터를 잡지 않도록 컴포넌트 밖에서 만든다. */
+function installFilterPopoverListeners({ buttonRef, popoverRef, onOpenChangeRef, setPosition }: {
+  buttonRef: { current: HTMLElement | null };
+  popoverRef: { current: HTMLElement | null };
+  onOpenChangeRef: { current: ((columnId: string | null) => void) | undefined };
+  setPosition: (position: CominsFilterPopoverPosition) => void;
+}) {
+  const doc = (buttonRef.current ?? popoverRef.current)?.ownerDocument;
+  const win = doc?.defaultView;
+  if (!doc || !win) return;
+  let alive = true;
+  let focusTimer: number | undefined;
+  let lastRequestedPosition: CominsFilterPopoverPosition | undefined;
+  const inside = (target: EventTarget | null) => target instanceof win.Node && (buttonRef.current?.contains(target) || popoverRef.current?.contains(target));
+  const updatePosition = () => {
+    const button = buttonRef.current;
+    const popover = popoverRef.current;
+
+    if (!button) {
+      return;
+    }
+
+    const bounds = button.getBoundingClientRect();
+    const width = popover?.offsetWidth || 260;
+    const height = popover?.offsetHeight || 220;
+    const left = Math.min(
+      Math.max(8, bounds.left),
+      Math.max(8, win.innerWidth - width - 8),
+    );
+    const below = bounds.bottom + 6;
+    const top = below + height <= win.innerHeight - 8
+      ? below
+      : Math.max(8, bounds.top - height - 6);
+
+    // Frame, scroll, and resize callbacks can run before React commits a position.
+    if (lastRequestedPosition?.left === left && lastRequestedPosition.top === top) return;
+    lastRequestedPosition = { left, top };
+    setPosition(lastRequestedPosition);
+  };
+  const handlePointerDown = (event: PointerEvent) => {
+    const target = event.target;
+
+    if (
+      inside(target)
+    ) {
+      return;
+    }
+
+    // 제거 commit 전에 blur해야 React가 마지막 입력의 선택 추적 참조를 해제한다.
+    const focused = doc.activeElement;
+    if (focused instanceof win.HTMLElement && popoverRef.current?.contains(focused)) focused.blur();
+    if (focusTimer !== undefined) {
+      win.clearTimeout(focusTimer);
+      focusTimer = undefined;
+    }
+    onOpenChangeRef.current?.(null);
+  };
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") {
+      return;
+    }
+
+    event.preventDefault();
+    onOpenChangeRef.current?.(null);
+    buttonRef.current?.focus();
+  };
+
+  const handleFocusOut = (event: FocusEvent) => {
+    if (!inside(event.target) || inside(event.relatedTarget)) return;
+    if (focusTimer !== undefined) win.clearTimeout(focusTimer);
+    if (event.relatedTarget) { onOpenChangeRef.current?.(null); return; }
+    // Native pointer focus can leave activeElement at body between blur and focusin.
+    focusTimer = win.setTimeout(() => {
+      if (alive && !inside(doc.activeElement)) onOpenChangeRef.current?.(null);
+    }, 0);
+  };
+  doc.addEventListener("focusout", handleFocusOut);
+  // Layout shifts can move the anchor without a scroll or resize event.
+  let positionFrame: number;
+  const trackPosition = () => {
+    updatePosition();
+    positionFrame = win.requestAnimationFrame(trackPosition);
+  };
+  trackPosition();
+  win.addEventListener("resize", updatePosition);
+  win.addEventListener("scroll", updatePosition, true);
+  doc.addEventListener("pointerdown", handlePointerDown, true);
+  win.addEventListener("keydown", handleKeyDown);
+
+  return () => {
+    alive = false; doc.removeEventListener("focusout", handleFocusOut);
+    if (focusTimer !== undefined) win.clearTimeout(focusTimer);
+    win.cancelAnimationFrame(positionFrame);
+    win.removeEventListener("resize", updatePosition);
+    win.removeEventListener("scroll", updatePosition, true);
+    doc.removeEventListener("pointerdown", handlePointerDown, true);
+    win.removeEventListener("keydown", handleKeyDown);
+  };
+}
+
 // Minifiers inline single-use functions into render, so their closures would retain its data.
 // Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
 const CominsLifetime = Object.freeze({
+  installFilterPopoverListeners,
   useValueFilter,
 });

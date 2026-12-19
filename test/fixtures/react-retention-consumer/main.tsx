@@ -39,6 +39,20 @@ const lifetimePaths = query.has("paths");
 const treeMode = query.has("tree");
 // public은 데이터를 가진 소비자 컴포넌트가 공개 hook과 팩토리를 직접 한 번씩 호출하는 경우다.
 const publicApi = query.has("public");
+// features는 custom renderer, 펼친 행 상세, 행 드래그, 표 간 전송 연결을 한 표에 켠다.
+const features = query.has("features");
+const featureColumns: CominsTableColumn<Row>[] = [{ field: "id", label: "ID", width: 180, cell: { render: ({ value }) => <span data-testid="custom-cell">{String(value)}</span> } }, columns[1]!];
+const featureExpanded = ["A-0", "B-0"];
+const featureRowProps = { draggable: true };
+// filter는 값 필터 팝업을 연 채로 데이터를 교체하는 경우다.
+const filterOpen = query.has("filter");
+const ignoreChange = () => undefined;
+const filterColumns: CominsTableColumn<Row>[] = [{ field: "id", label: "ID", width: 180, filter: { kind: "text", mode: "values" } }, columns[1]!];
+const columnFiltering = { model: [], openColumnId: "id", onChangeModel: ignoreChange, onChangeOpenColumnId: ignoreChange };
+// lazy-pending은 lazy load 응답을 기다리는 동안 데이터를 교체하는 경우다.
+const lazyPending = query.has("lazy-pending");
+const pendingLazyLoad = new Promise<void>(() => undefined);
+const startPendingLazyLoad = () => { document.body.dataset.lazyPending = "true"; return pendingLazyLoad; };
 const transferOptions = { onTransfer: () => undefined };
 const viewportOptions = { rowCount: 0, queryKey: "retention", getRows: () => [] };
 const handleRef: { current: CominsTableRef<Row> | null } = { current: null };
@@ -82,13 +96,20 @@ function Consumer() {
     useState(() => createCominsTableTransferCoordinator<Row>(transferOptions));
     useCominsViewport<Row>(viewportOptions);
   }
+  const [coordinator] = useState(() => features ? createCominsTableTransferCoordinator<Row>(transferOptions) : null);
+  const tableTransfer = useMemo(() => coordinator ? { coordinator, scope: "retention", tableId: "retention" } : undefined, [coordinator]);
   const treeData = useMemo(() => treeMode ? [{ item: data[0]!, children: [{ item: data[1]! }] }, ...data.slice(2).map(item => ({ item }))] : null, [data]);
   useLayoutEffect(() => { if (lifetimePaths) heldHandle = handleRef.current; }, [data]);
   return <>{Array.from({ length: tables }, (_, index) => <section key={index} data-testid={`retention-table-${index}`} style={{ height: 260 }}>
-    {treeData
+    {lazyPending
+      ? <CominsTable data={data} columns={columns} getRowId={getRowId} lazyLoad onLazyLoad={startPendingLazyLoad} hasMoreRows style={{ height: 260 }} />
+      : filterOpen
+      ? <CominsTable data={data} columns={filterColumns} getRowId={getRowId} columnFiltering={columnFiltering} style={{ height: 260 }} />
+      : treeData
       ? <CominsTable tree data={treeData} onChangeData={nodes => setData(nodes.map(node => node.item))} columns={columns} getRowId={getRowId} treeRowDrag={treeDrag} style={{ height: 260 }} />
-      : <CominsTable data={data} onChangeData={setData} columns={columns} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
-        expandedRowIds={strictDetails ? expanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails ? detail : undefined}
+      : <CominsTable data={data} onChangeData={setData} columns={features ? featureColumns : columns} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
+        expandedRowIds={strictDetails ? expanded : features ? featureExpanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails || features ? detail : undefined}
+        {...(features ? { rowProps: featureRowProps, tableTransfer } : {})}
         {...(lifetimePaths && index === 0 ? { ref: handleRef, getRowHeight: noRowHeight, lazyLoad: true, onLazyLoad: resolveLazyLoad, hasMoreRows: false } : {})} />}
   </section>)}</>;
 }
