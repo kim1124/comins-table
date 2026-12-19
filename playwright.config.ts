@@ -14,7 +14,7 @@ const htmlOptions = {
   outputFolder: "reports/artifacts/playwright-html",
   noSnippets: process.argv.some((arg, i) =>
     (process.argv[i - 1] === "--grep" || process.argv[i - 1] === "-g") &&
-    (arg.includes("@perf") || arg.includes("@memory-counter"))),
+    (arg.includes("@perf") || arg.includes("@memory-counter") || arg.includes("@memory-long"))),
 } as const;
 
 export default defineConfig({

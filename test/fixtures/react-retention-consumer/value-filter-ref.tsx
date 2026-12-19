@@ -44,7 +44,7 @@ function FilterTriggerRefConsumer() {
 const automaticHeight = () => "auto" as const;
 function AutoRowRefConsumer() {
   const [data] = useState(() => ownedRows!);
-  return <CominsTable data={data} columns={columns} getRowId={row => row.id} getRowHeight={automaticHeight} virtualized style={{ height: 280 }} />;
+  return <CominsTable data={data} columns={columns} getRowId={row => row.id} getRowHeight={automaticHeight} onKeyDownRow={changed} virtualized style={{ height: 280 }} />;
 }
 
 const consumers = {

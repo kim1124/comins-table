@@ -12,7 +12,7 @@ const targets = [
   { profile: "value-filter-ref", name: "checkbox Select all matching values", find: (page: Page) => page.getByRole("checkbox", { name: "Select all matching values", exact: true }), calls: 1 },
   { profile: "value-filter-ref", name: "searchbox", find: (page: Page) => page.getByRole("searchbox", { name: /search/i }), calls: 0 },
   { profile: "filter-trigger-ref", name: "trigger", find: (page: Page) => page.getByRole("button", { name: "Filter Status", exact: true }), calls: 1, key: "Enter" },
-  { profile: "auto-row-ref", name: "automatic height row", find: (page: Page) => page.locator("tr[data-comins-row-auto-height]").first(), calls: 0, key: "Shift" },
+  { profile: "auto-row-ref", name: "automatic height row", find: (page: Page) => page.locator("tr[data-comins-row-auto-height]").first(), calls: 1, key: "Shift" },
 ];
 const builds = [{ name: "", options: {} }, { name: " (force-inlined)", options: { forceInline: true } }, { name: " (built package)", options: { library: true } }];
 
@@ -26,7 +26,7 @@ for (const build of builds) for (const { profile, name, find, calls, key } of ta
     const ready = find(page);
     await expect(ready).toBeVisible();
     // 클릭하면 버튼 안 아이콘이나 셀이 이벤트 대상이 되므로, 요소 자체의 ref는 키보드로 시험한다.
-    if (key) await ready.press(key); else await ready.click();
+    if (key) { await ready.press(key); await expect(ready).toBeFocused(); } else await ready.click();
     expect(await page.evaluate(() => window.valueFilterRef.inspect())).toEqual({ calls, dataAlive: true, aliveRows: 1000 });
     // 다음 React 이벤트가 마지막 Fiber를 교체하기 전에 public root를 제거한다.
     await page.evaluate(() => window.valueFilterRef.unmount());
