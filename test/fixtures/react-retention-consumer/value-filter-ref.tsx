@@ -36,13 +36,35 @@ function RowDetailRefConsumer() {
     rowDetail={{ render: () => <div>Row detail</div> }} virtualized style={{ height: 280 }} />;
 }
 
-export function startValueFilterRefConsumer(root: Root, profile: "value-filter-ref" | "row-group-ref" | "row-detail-ref" = "value-filter-ref") {
+// 팝업을 열지 않은 필터 버튼과 자동 높이 행의 ref를 시험한다.
+function FilterTriggerRefConsumer() {
+  const [data] = useState(() => ownedRows!);
+  return <CominsTable data={data} columns={columns} columnFiltering={{ model: [], openColumnId: null, onChangeModel: ignoreOpen, onChangeOpenColumnId: changed }} />;
+}
+const automaticHeight = () => "auto" as const;
+function AutoRowRefConsumer() {
+  const [data] = useState(() => ownedRows!);
+  return <CominsTable data={data} columns={columns} getRowId={row => row.id} getRowHeight={automaticHeight} virtualized style={{ height: 280 }} />;
+}
+
+const consumers = {
+  "value-filter-ref": ValueFilterRefConsumer,
+  "row-group-ref": GroupDisclosureRefConsumer,
+  "row-detail-ref": RowDetailRefConsumer,
+  "filter-trigger-ref": FilterTriggerRefConsumer,
+  "auto-row-ref": AutoRowRefConsumer,
+};
+export type RefProfile = keyof typeof consumers;
+export const isRefProfile = (value: string | null): value is RefProfile => value !== null && Object.hasOwn(consumers, value);
+
+export function startValueFilterRefConsumer(root: Root, profile: RefProfile = "value-filter-ref") {
   ownedRows = Array.from({ length: 1000 }, (_, index) => ({ id: `value-ref-${index}`, status: index % 2 ? "Blocked" : "Ready" }));
   dataReference = new WeakRef(ownedRows);
   rowReferences = ownedRows.map(row => new WeakRef(row));
   if (profile === "row-group-ref") groupChanged = createGroupChangeHandler(ownedRows);
   if (profile === "row-detail-ref") detailChanged = createGroupChangeHandler(ownedRows);
-  root.render(profile === "row-group-ref" ? <GroupDisclosureRefConsumer /> : profile === "row-detail-ref" ? <RowDetailRefConsumer /> : <ValueFilterRefConsumer />);
+  const Consumer = consumers[profile];
+  root.render(<Consumer />);
   return {
     inspect: () => ({ calls, dataAlive: Boolean(dataReference.deref()), aliveRows: rowReferences.reduce((count, row) => count + Number(Boolean(row.deref())), 0) }),
     unmount() {

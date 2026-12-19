@@ -41,6 +41,10 @@ export type CominsBodyRenderOutput = { activeCellTooltipContent: React.ReactNode
 type CominsBodyRenderHelpers<TData> = {
   getCominsTransferIdentity: (id: CominsRowId) => string;
   createDisclosureElementRef: (elementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>, rowId: CominsRowId) => (element: HTMLButtonElement | null) => void;
+  createAutoHeightRowRef: (
+    register: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void,
+    rowId: CominsRowId,
+  ) => (element: HTMLTableRowElement | null) => void;
   resolveRowProps: (props: CominsTableRowProps<TData> | undefined, row: TData, index: number) => RowRuntimeProps;
   getRowCustomBackground: (style: React.CSSProperties | undefined) => string | number | undefined;
   createEventRow: (entry: RowEntry<TData>) => CominsEventRow<TData>;
@@ -210,6 +214,7 @@ function appendCominsBodySlot<TData, TGroup>(
   const {
     getCominsTransferIdentity,
     createDisclosureElementRef,
+    createAutoHeightRowRef,
     resolveRowProps,
     getRowCustomBackground,
     createEventRow,
@@ -411,7 +416,7 @@ function appendCominsBodySlot<TData, TGroup>(
   rows.push(
     <tr
       aria-disabled={rowRuntimeProps.disabled ? "true" : undefined}
-      ref={entry.autoHeight ? element => registerDetailElement(entry.rowId, "auto", element, "row") : undefined}
+      ref={entry.autoHeight ? createAutoHeightRowRef(registerDetailElement, entry.rowId) : undefined}
       data-comins-row-auto-height={entry.autoHeight ? "true" : undefined}
       aria-selected={isRowSelected}
       className={[

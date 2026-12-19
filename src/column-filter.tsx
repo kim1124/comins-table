@@ -124,12 +124,13 @@ export function CominsColumnFilterControl<TData>({
   const close = () => { onOpenChange?.(null); if (buttonRef.current?.isConnected) buttonRef.current.focus(); };
   const values = CominsLifetime.useValueFilter({ column, source: valueSource, open, enabled: valuesMode, onChangeModel, close, id: popoverId });
   const portalContainer = getPortalContainer?.() ?? null;
+  const installButton = CominsLifetime.createFilterButtonInstaller(buttonRef);
   const triggerParams: CominsValueFilterTriggerRenderParams<TData> = {
     column, columnLabel, open, active, readOnly, canOpen: !!onOpenChange,
     selection: valuesMode ? values.params ?? undefined : undefined,
-    getTriggerProps: createFilterButtonGetter({ label: `Filter ${columnLabel}`, disabled: !onOpenChange, click: () => onOpenChange?.(open ? null : columnId), open, controls: open ? popoverId : undefined, install: node => { buttonRef.current = node; } }),
+    getTriggerProps: createFilterButtonGetter({ label: `Filter ${columnLabel}`, disabled: !onOpenChange, click: () => onOpenChange?.(open ? null : columnId), open, controls: open ? popoverId : undefined, install: installButton }),
   };
-  triggerParams.getTriggerProps = createFilterButtonGetter({ label: `Filter ${columnLabel}`, disabled: !onOpenChange, click: () => onOpenChange?.(open ? null : columnId), open, controls: open ? popoverId : undefined, install: node => { buttonRef.current = node; }, ...getFilterTriggerVisual(triggerParams) });
+  triggerParams.getTriggerProps = createFilterButtonGetter({ label: `Filter ${columnLabel}`, disabled: !onOpenChange, click: () => onOpenChange?.(open ? null : columnId), open, controls: open ? popoverId : undefined, install: installButton, ...getFilterTriggerVisual(triggerParams) });
   useCominsLayoutEffect(() => {
     if (!open || !valuesMode) return;
     const panel = popoverRef.current;
@@ -470,9 +471,15 @@ function installFilterPopoverListeners({ buttonRef, popoverRef, onOpenChangeRef,
   };
 }
 
+// React가 마지막 이벤트 대상의 Fiber.ref를 유지해도 필터 렌더의 원본 행을 함께 잡지 않는다.
+function createFilterButtonInstaller(buttonRef: { current: HTMLElement | null }) {
+  return (node: HTMLElement | null) => { buttonRef.current = node; };
+}
+
 // Minifiers inline single-use functions into render, so their closures would retain its data.
 // Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
 const CominsLifetime = Object.freeze({
+  createFilterButtonInstaller,
   installFilterPopoverListeners,
   useValueFilter,
 });

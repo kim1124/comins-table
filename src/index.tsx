@@ -1493,6 +1493,14 @@ function createDisclosureElementRef(elementsRef: TableLifecycleRef<Map<CominsRow
   };
 }
 
+// 종료된 자동 높이 행의 ref도 행 데이터와 렌더 컨텍스트를 보유하지 않게 한다.
+function createAutoHeightRowRef(
+  registerDetailElement: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void,
+  rowId: CominsRowId,
+) {
+  return (element: HTMLTableRowElement | null) => registerDetailElement(rowId, "auto", element, "row");
+}
+
 function blockCominsColumnPlaceholderInteraction(event: React.SyntheticEvent<HTMLElement>) {
   event.preventDefault();
   event.stopPropagation();
@@ -2079,6 +2087,52 @@ function createDetailObserver({ detailObserverRef, detailElementsRef, applyDetai
   return observer;
 }
 
+function disconnectDetailObserverIfIdle(
+  detailObserverRef: DetailObserverResources<unknown>["detailObserverRef"],
+  detailElementsRef: DetailObserverResources<unknown>["detailElementsRef"],
+) {
+  if (detailElementsRef.current.size === 0) {
+    detailObserverRef.current?.dispose();
+    detailObserverRef.current = null;
+  }
+}
+
+// 자동 높이 행의 ref가 이 함수를 잡으므로 렌더의 data 대신 refs와 이번 렌더의 token만 보유한다.
+function createDetailElementRegistrar(
+  { detailObserverRef, detailElementsRef, fallbackMeasuredDetailElementsRef, committedDetailRegistrationRef, applyDetailMeasurementUpdatesRef }: Omit<
+    DetailObserverResources<unknown>, "committedDetailObserverSnapshotRef"
+  >,
+  registrationToken: object,
+) {
+  return (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => {
+    for (const [currentElement, observed] of detailElementsRef.current) {
+      if (observed.rowId === rowId && observed.kind === kind && currentElement !== element) {
+        detailObserverRef.current?.unobserve(currentElement);
+        detailElementsRef.current.delete(currentElement);
+        fallbackMeasuredDetailElementsRef.current.delete(currentElement);
+      }
+    }
+
+    if (!element || mode === "fixed") {
+      disconnectDetailObserverIfIdle(detailObserverRef, detailElementsRef);
+      return;
+    }
+
+    detailElementsRef.current.set(element, { element, rowId, kind });
+
+    // A child layout effect can reconnect after the parent has committed.
+    // Registrations before the parent commit still wait for its new snapshot.
+    if (committedDetailRegistrationRef.current === registrationToken && hasCominsResizeObserver()) {
+      const observer = detailObserverRef.current;
+      if (observer) {
+        observer.observe(element);
+      } else {
+        CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
+      }
+    }
+  };
+}
+
 function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResources<TData>): React.EffectCallback {
   return () => () => {
     resources.detailObserverRef.current?.dispose();
@@ -2169,6 +2223,7 @@ function createCominsLazyLoadCleanup(
 const bodyRenderHelpers = Object.freeze({
   getCominsTransferIdentity,
   createDisclosureElementRef,
+  createAutoHeightRowRef,
   resolveRowProps,
   getRowCustomBackground,
   createEventRow,
@@ -2955,45 +3010,13 @@ function CominsTableInner<TData, TGroup>(
     committedDetailRegistrationRef,
   }), []);
 
-  const disconnectDetailObserverIfIdle = () => {
-    if (detailElementsRef.current.size === 0) {
-      detailObserverRef.current?.dispose();
-      detailObserverRef.current = null;
-    }
-  };
-
-  const registerDetailElement = (
-    rowId: CominsRowId,
-    mode: "auto" | "fixed",
-    element: HTMLElement | null,
-    kind?: "row",
-  ) => {
-    for (const [currentElement, observed] of detailElementsRef.current) {
-      if (observed.rowId === rowId && observed.kind === kind && currentElement !== element) {
-        detailObserverRef.current?.unobserve(currentElement);
-        detailElementsRef.current.delete(currentElement);
-        fallbackMeasuredDetailElementsRef.current.delete(currentElement);
-      }
-    }
-
-    if (!element || mode === "fixed") {
-      disconnectDetailObserverIfIdle();
-      return;
-    }
-
-    detailElementsRef.current.set(element, { element, rowId, kind });
-
-    // A child layout effect can reconnect after the parent has committed.
-    // Registrations before the parent commit still wait for its new snapshot.
-    if (committedDetailRegistrationRef.current === detailRegistrationToken && hasCominsResizeObserver()) {
-      const observer = detailObserverRef.current;
-      if (observer) {
-        observer.observe(element);
-      } else {
-        CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
-      }
-    }
-  };
+  const registerDetailElement = CominsLifetime.createDetailElementRegistrar({
+    applyDetailMeasurementUpdatesRef,
+    detailObserverRef,
+    detailElementsRef,
+    fallbackMeasuredDetailElementsRef,
+    committedDetailRegistrationRef,
+  }, detailRegistrationToken);
 
   const notifyChanges = (
     current: CominsTableState<TData>,
@@ -3770,7 +3793,7 @@ function CominsTableInner<TData, TGroup>(
     applyDetailMeasurementUpdatesRef.current = applyDetailMeasurementUpdates;
 
     if (detailElementsRef.current.size === 0) {
-      disconnectDetailObserverIfIdle();
+      disconnectDetailObserverIfIdle(detailObserverRef, detailElementsRef);
       return;
     }
 
@@ -7148,6 +7171,7 @@ const CominsLifetime = Object.freeze({
   createCominsTransferFocusLookup,
   createTableUnmountEffect,
   createDetailObserver,
+  createDetailElementRegistrar,
   createDetailObserverCleanupEffect,
   createColumnInteractionCleanupEffect,
   createCominsLazyLoadCleanup,

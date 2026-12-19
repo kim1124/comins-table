@@ -42,3 +42,19 @@ it("indexes source and target only once per fill, including projected rows", () 
   expect(next.rows.slice(0, 2)).toEqual([{ n: 3 }, { n: 3 }]);
   expect(scans).toBeLessThanOrEqual(2); // one index scan and the identity reconciliation
 });
+
+it("reads a filter field once and returns the same state when pasted text changes nothing", () => {
+  let fields = 0;
+  const rows = Array.from({ length: 50 }, (_, value) => ({ nested: { value: String(value) } }));
+  const state = core.createCominsTableState({ rows, columns: [{ id: "n", label: "N", field: "nested.value", filter: { kind: "text" } }] });
+  expect(core.pasteCominsText(state, { rowId: 0, columnId: "n" }, "0")).toBe(state);
+  expect(core.pasteCominsText(state, { rowId: 0, columnId: "n" }, "changed").rows).not.toBe(state.rows);
+  Object.defineProperty(state.columns[0]!, "field", { get() { fields++; return "nested.value"; } });
+  const source = rows.map((data, dataIndex) => ({ data, dataIndex, id: dataIndex }));
+  const read = (count: number) => {
+    fields = 0;
+    const result = core.getCominsFilteredRowIndexes({ columns: state.columns, model: [{ columnId: "n", operator: "equals", value: "7" }], rows: source.slice(0, count) });
+    return { fields, result };
+  };
+  expect(read(50)).toEqual({ fields: read(10).fields, result: [7] });
+});

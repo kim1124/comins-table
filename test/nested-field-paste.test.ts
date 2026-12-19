@@ -32,6 +32,15 @@ describe("nested field writes", () => {
     },
   );
 
+  it("stores a single __proto__ field as own data without changing the prototype", () => {
+    const original = { id: 0 };
+    const state = createCominsTableState({ rows: [original], columns: [{ id: "value", field: "__proto__" }] });
+    const row = pasteCominsText(state, { rowId: 0, columnId: "value" }, "new").rows[0]!;
+    expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(row, "__proto__")?.value).toBe("new");
+    expect(Object.hasOwn(original, "__proto__")).toBe(false);
+  });
+
   it.each([null, { value: "object" }])("stores an object or null at the final __proto__ key: %j", (value) => {
     const original = { nested: { sibling: "keep" } };
     const state = createCominsTableState({ rows: [original], columns: [{ id: "value", field: "nested.__proto__" }] });
