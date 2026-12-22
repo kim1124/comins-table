@@ -13,7 +13,6 @@
   corresponding stage is triggered.
 - Keep module API, implementation, performance, browser, and checker commands
   in `Module Guidance`; the module owns their CI implementation.
-- For task models, read `.codex/agent-roles.md` only when needed.
 <!-- comins-reference:managed-end -->
 
 ## Module Guidance
@@ -53,7 +52,7 @@
 - 이전 기준으로 기록된 FAIL은 그대로 보존하고 소급해서 PASS로 바꾸지 않는다. 기준을 바꾼 뒤에는 대상 버전을 새 기준으로 처음부터 다시 측정하며, 바꾸기 전 실행의 결과를 새 기준으로 재판정해 합격 근거로 쓰지 않는다.
 - 출시 후보를 측정할 때 직전 배포 버전도 같은 기기·브라우저·명령으로 정식 L3를 독립 1회 이상 측정해 함께 기록한다. 비교 기록이며 합격 판정을 바꾸지 않는다.
 
-### 메모리 검증 실행 분류 (0.2.4)
+### 메모리 검증 실행 분류
 
 - [메모리 실행·coverage 계약](docs/maintenance/memory-validation-contract.md)을 따른다. 제품 수명(L1), 활성 기능(L2), 전체 화면 수치(L3)를 각각 보고한다.
 - `test:memory:lifetime`, `test:memory:integration`, `test:memory:counter`, `test:memory:legacy`, `test:memory:instrumentation`은 집중 실행용이다. 기존 최종 `npm run test:perf -- --workers=1`과 모든 @perf 선택은 유지하며 선택 실행으로 대체하지 않는다.
