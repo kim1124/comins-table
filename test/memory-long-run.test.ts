@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { assessLongRunHeap, assessLongRunLatency, findPowerProblems, longRunQuantile } from "./playwright/helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, finalizeLongRunVerdict, findPowerProblems, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile } from "./playwright/helpers/memory-long-run";
 
 const minute = 60_000, forty = 40 * minute, sixty = 60 * minute;
 const heapRun = (heap: (index: number) => number, extra: (index: number) => Partial<{ nodes: number; listeners: number }> = () => ({})) =>
   Array.from({ length: 480 }, (_, index) => ({ at: index * 5000, heap: heap(index), nodes: 800, listeners: 200, ...extra(index) }));
 const latencyRun = (total: (index: number) => number) => Array.from({ length: 720 }, (_, index) => ({ at: index * 5000, latencies: { sort: total(index), scroll: 200 } }));
+const names = ["sort", "scroll"] as const;
 
 describe("long-run memory verdict", () => {
   it("passes a flat heap with a single low sample", () => {
@@ -44,6 +45,28 @@ describe("long-run memory verdict", () => {
     const run = heapRun(() => 6_722_508, index => ({ nodes: 800 + Math.floor(index / 10) + (index === 5 ? 60 : 0) }));
     expect(assessLongRunHeap(run, forty, forty)).toMatchObject({ status: "FAIL", failures: ["nodes"] });
   });
+  it("treats exactly one percent growth as within the limit", () => {
+    const heap = (index: number) => index < 120 ? 1_000_000 : index < 240 ? 1_005_000 : 1_010_000;
+    expect(assessLongRunHeap(heapRun(heap), forty, forty).status).toBe("PASS");
+    expect(assessLongRunHeap(heapRun(index => heap(index) + (index >= 240 ? 1 : 0)), forty, forty)).toMatchObject({ status: "FAIL", failures: ["heap-growth-low", "heap-growth"] });
+  });
+  // 낮은 수준이 구간 표본의 10%에 못 미치면 10% 분위수가 높은 수준으로 올라가 누수를 가린다.
+  it("does not pass a leak that only the repeated low level shows", () => {
+    const heap = (index: number) => index % 20 === 0 ? 6_680_000 + index * 80 : 6_725_000;
+    const result = assessLongRunHeap(heapRun(heap), forty, forty);
+    expect(result).toMatchObject({ status: "REVIEW", reviews: ["heap-slope-floor"] });
+    expect(result.levels?.floor?.slopes).toEqual([80, 80]);
+  });
+  // 저점이 구간 안 서로 다른 위치에 나오면 구간 중앙 거리로 나눈 기울기는 실제 증가를 희석한다.
+  it("measures the floor slope between the floor samples themselves", () => {
+    const low = new Set([118, 119, 298, 299, 360, 361]);
+    const result = assessLongRunHeap(heapRun(index => low.has(index) ? 6_680_000 + index * 80 : 6_725_000), forty, forty);
+    expect(result).toMatchObject({ status: "REVIEW", reviews: ["heap-slope-floor"] });
+    expect(result.levels?.floor?.slopes[1]).toBe(80);
+  });
+  it("ignores a single deep dip in a later window", () => {
+    expect(assessLongRunHeap(heapRun(index => index === 300 ? 6_690_000 : 6_722_508), forty, forty).status).toBe("PASS");
+  });
   it("does not pass a short, sparse, or invalid run", () => {
     expect(assessLongRunHeap(heapRun(() => 1), forty - 1, forty).status).toBe("INVALID");
     expect(assessLongRunHeap(heapRun(() => 1).filter((_, index) => index % 3 === 0), forty, forty).status).toBe("INVALID");
@@ -57,18 +80,35 @@ describe("long-run memory verdict", () => {
 
 describe("long-run latency verdict", () => {
   it("compares the first and last ten-minute p95", () => {
-    expect(assessLongRunLatency(latencyRun(() => 500), sixty, sixty)).toMatchObject({ status: "PASS", interactions: { total: { growth: 0 } } });
-    expect(assessLongRunLatency(latencyRun(index => 500 + index * 0.05), sixty, sixty).status).toBe("PASS");
-    expect(assessLongRunLatency(latencyRun(index => 500 + index * 0.2), sixty, sixty)).toMatchObject({ status: "FAIL", failures: ["total", "sort"] });
+    expect(assessLongRunLatency(latencyRun(() => 500), sixty, sixty, names)).toMatchObject({ status: "PASS", interactions: { total: { growth: 0 } } });
+    expect(assessLongRunLatency(latencyRun(index => 500 + index * 0.05), sixty, sixty, names).status).toBe("PASS");
+    expect(assessLongRunLatency(latencyRun(index => 500 + index * 0.2), sixty, sixty, names)).toMatchObject({ status: "FAIL", failures: ["total", "sort"] });
   });
   it("fails one slower interaction that the total hides, but ignores sub-millisecond noise", () => {
-    expect(assessLongRunLatency(latencyRun(index => index < 360 ? 10 : 13), sixty, sixty)).toMatchObject({ status: "FAIL", failures: ["sort"] });
-    expect(assessLongRunLatency(latencyRun(index => index < 360 ? 2 : 2.9), sixty, sixty).status).toBe("PASS");
+    expect(assessLongRunLatency(latencyRun(index => index < 360 ? 10 : 13), sixty, sixty, names)).toMatchObject({ status: "FAIL", failures: ["sort"] });
+    expect(assessLongRunLatency(latencyRun(index => index < 360 ? 2 : 2.9), sixty, sixty, names).status).toBe("PASS");
   });
   it("does not pass a run with a missing interaction", () => {
     const run = latencyRun(() => 500);
-    expect(assessLongRunLatency([...run.slice(0, -1), { at: 719 * 5000, latencies: { scroll: 200 } as never }], sixty, sixty).status).toBe("INVALID");
-    expect(assessLongRunLatency(run.map(({ at }) => ({ at, latencies: {} })), sixty, sixty).status).toBe("INVALID");
+    expect(assessLongRunLatency([...run.slice(0, -1), { at: 719 * 5000, latencies: { scroll: 200 } as never }], sixty, sixty, names).status).toBe("INVALID");
+    expect(assessLongRunLatency(run.map(({ at }) => ({ at, latencies: {} })), sixty, sixty, names).status).toBe("INVALID");
+  });
+  // 필수 조작은 첫 표본이 아니라 미리 정한 목록이다.
+  it("requires the fixed interaction list in every sample", () => {
+    const run = latencyRun(() => 500);
+    expect(assessLongRunLatency(run.map(({ at, latencies }) => ({ at, latencies: { sort: latencies.sort } })), sixty, sixty, names)).toMatchObject({ status: "INVALID" });
+    expect(assessLongRunLatency(run.map(({ at, latencies }) => ({ at, latencies: { ...latencies, extra: 1 } })), sixty, sixty, names).status).toBe("INVALID");
+    expect(assessLongRunLatency(run.map(({ at }) => ({ at, latencies: Object.create({ sort: 500, scroll: 200 }) })), sixty, sixty, names).status).toBe("INVALID");
+    for (const list of [[], ["sort", "sort"], ["sort", "total"]]) expect(assessLongRunLatency(run, sixty, sixty, list).status).toBe("INVALID");
+  });
+  it("treats exactly ten percent growth as within the limit", () => {
+    expect(assessLongRunLatency(latencyRun(index => index < 360 ? 100 : 110), sixty, sixty, names).status).toBe("PASS");
+    expect(assessLongRunLatency(latencyRun(index => index < 360 ? 100 : 111), sixty, sixty, names)).toMatchObject({ status: "FAIL", failures: ["sort"] });
+  });
+  it("fixes twelve measured interactions", () => {
+    expect(longRunLatencyNames).toHaveLength(12);
+    expect(new Set(longRunLatencyNames).size).toBe(12);
+    expect(longRunLatencyNames).not.toContain("total");
   });
   it("uses the nearest-rank quantile", () => {
     expect(longRunQuantile([4, 1, 3, 2], 0.5)).toBe(2);
@@ -84,4 +124,53 @@ it("reports broken power and thermal conditions", () => {
   expect(findPowerProblems(`${normal}\nCPU_Speed_Limit = 100`)).toEqual([]);
   expect(findPowerProblems(`${normal}\nCPU_Scheduler_Limit = 50`)).toEqual(["CPU scheduler limited to 50%"]);
   expect(findPowerProblems("Now drawing from 'AC Power'")).toEqual(["Thermal state unknown"]);
+  // 숫자로 읽을 수 없는 제한 값은 정상이 아니다.
+  expect(findPowerProblems(`${normal}\nCPU_Speed_Limit = 100abc`)).toEqual(["CPU limit unreadable"]);
+  expect(findPowerProblems(`${normal}\nCPU_Speed_Limit = unavailable`)).toEqual(["CPU limit unreadable"]);
+  expect(findPowerProblems(`${normal}\nCPU_Scheduler_Limit = `)).toEqual(["CPU limit unreadable"]);
+  expect(findPowerProblems(`${normal}\nCPU_Speed_Limit`)).toEqual(["CPU limit unreadable"]);
+  expect(findPowerProblems(`${normal}\nCPU_Speed_Limit 100`)).toEqual(["CPU limit unreadable"]);
+  expect(findPowerProblems(`${longRunPowerUnavailable} pmset -g therm: timeout`)).toEqual(["Power state unavailable"]);
+});
+
+describe("long-run final verdict", () => {
+  const pass = { status: "PASS" as const, errors: [] as string[], failures: [] as string[] };
+  const power = ["Now drawing from 'AC Power'\nNote: No thermal warning level has been recorded"];
+  const samples = (latencies: Record<string, number>) => [{ at: 0, latencies }, { at: 5000, latencies }];
+  it("keeps a complete run", () => {
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "PASS" });
+  });
+  it("never records a trial as evidence", () => {
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: true, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Trial run is not evidence"] });
+    expect(finalizeLongRunVerdict({ assessed: { ...pass, status: "FAIL", failures: ["heap-slope"] }, power, trial: true, samples: samples({ sort: 1, scroll: 2 }), names }).status).toBe("INVALID");
+  });
+  it("invalidates heap runs with incomplete or unmeasurable interactions", () => {
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1 }), names }).status).toBe("INVALID");
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: Number.NaN, scroll: 2 }), names }).status).toBe("INVALID");
+  });
+  it("invalidates broken or unreadable power state", () => {
+    expect(finalizeLongRunVerdict({ assessed: pass, power: [...power, `${longRunPowerUnavailable} pmset -g batt: failed`], trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
+  });
+});
+
+describe("long-run interaction boundaries", () => {
+  it("adds the scroll assignment to the work after the native scroll", () => {
+    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 16.7, end: 22.5, gapCommits: 0 }).value).toBeCloseTo(5.9);
+  });
+  it("does not subtract a wait that held product work", () => {
+    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 16.7, end: 22.5, gapCommits: 1 })).toMatchObject({ value: Number.NaN, reason: "commit before native scroll" });
+    expect(computeScrollLatency({ start: 0, acted: 0.1, end: 22.5, gapCommits: 0 }).value).toBeNaN();
+    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 23, end: 22.5, gapCommits: 0 }).value).toBeNaN();
+  });
+  it("ends automatic height at the last commit after the row resize", () => {
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2, 7.5, 8.4], windowChanged: true, settled: true }).value).toBe(8.4);
+  });
+  it("does not accept an automatic height run the table did not re-measure", () => {
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 79.2, resizeAt: 4.7, commits: [4.2, 7.5], windowChanged: true, settled: true })).toMatchObject({ value: Number.NaN, reason: "row height did not change" });
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2, 7.5], windowChanged: true, settled: true }).value).toBeNaN();
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2, 7.5], windowChanged: true, settled: false })).toMatchObject({ value: Number.NaN, reason: "table did not settle" });
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2], windowChanged: true, settled: true }).value).toBeNaN();
+    // 다른 컴포넌트의 커밋만 있고 Table의 가상 범위가 바뀌지 않았으면 높이 반영을 확인한 것이 아니다.
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2, 7.5], windowChanged: false, settled: true })).toMatchObject({ value: Number.NaN, reason: "table window did not change" });
+  });
 });
