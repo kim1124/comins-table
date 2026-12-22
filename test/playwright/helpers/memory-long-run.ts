@@ -9,6 +9,14 @@ export type LongRunStatus = "PASS" | "FAIL" | "REVIEW" | "INVALID";
 export const longRunWindowMs = 10 * 60_000;
 // 조작 하나의 증가는 1ms 이하면 판정하지 않는다. 브라우저 시계와 짧은 조작의 흔들림을 지연 증가로 보지 않기 위해서다.
 export const longRunLimits = { heapGrowth: 0.01, latencyGrowth: 0.1, minimumLatencyDeltaMs: 1, minimumWindowSamples: 60 } as const;
+// 비율 경계는 이 값만큼 넘어야 초과로 본다. 정확히 10%가 부동소수점 오차로 넘었다고 판정되지 않게 한다.
+const ratioTolerance = 1e-9;
+/** 지연을 재는 조작. 첫 표본에서 정하지 않고 고정한다. 바꾸면 `memory-long-run.spec.ts`의 측정도 함께 바꾼다. */
+export const longRunLatencyNames = ["virtualScroll", "fillDown", "sort", "paste", "hideGroup", "showGroup", "autoRowResize", "openFilter", "applyFilter", "expandDetail", "enterTable", "leaveTable"] as const;
+/** `pmset`을 읽지 못한 상태 문자열의 표식. */
+export const longRunPowerUnavailable = "POWER_STATE_UNAVAILABLE";
+/** 조작 하나의 측정값. 판정할 수 없으면 value가 NaN이고 reason에 이유를 남긴다. */
+export type LongRunMeasurement = { value: number; reason?: string };
 
 /** 가장 가까운 순위로 분위수를 구한다. */
 export function longRunQuantile(values: readonly number[], ratio: number) {
@@ -40,6 +48,7 @@ function findInvalidity(times: readonly number[], values: readonly number[], cou
  * 10분 구간의 힙을 비교한다. 중앙값의 두 구간이 모두 주기당 50B를 넘거나 마지막이 처음보다 1% 넘게 크면 FAIL이다.
  * 힙이 두 수준을 오가면 중앙값이 누수를 가릴 수 있다. 낮은 수준(10%)도 같은 방식으로 판정한다.
  * 낮은 수준·중앙값·높은 수준(90%) 중 하나라도 뒤 구간이나 전체 평균이 50B를 넘으면 REVIEW로 남기고 합격시키지 않는다.
+ * 낮은 수준이 표본의 10%보다 드물면 10% 분위수가 가린다. 구간마다 두 번째로 작은 값(floor)도 뒤 구간 기울기와 증가율로 보고 REVIEW로만 남긴다.
  * 같은 화면 상태에서 잰 DOM 노드와 리스너는 늘지 않아야 한다.
  */
 export function assessLongRunHeap(samples: readonly LongRunSample[], elapsedMs: number, requiredMs: number) {
@@ -57,9 +66,18 @@ export function assessLongRunHeap(samples: readonly LongRunSample[], elapsedMs: 
     const label = name === "median" ? "" : `-${name}`;
     if (name !== "high" && slopes.every(value => value > maxRetainedBytesPerCycle)) failures.push(`heap-slope${label}`);
     else if (slopes[1]! > maxRetainedBytesPerCycle || average > maxRetainedBytesPerCycle) reviews.push(`heap-slope${label}`);
-    if (growth > longRunLimits.heapGrowth) (name === "high" ? reviews : failures).push(`heap-growth${label}`);
+    if (growth > longRunLimits.heapGrowth + ratioTolerance) (name === "high" ? reviews : failures).push(`heap-growth${label}`);
     return [name, { heaps, slopes, average, growth }];
   }));
+  // 표본 하나의 저점은 GC 시점에 따라 생긴다. 두 번 이상 관측된 낮은 수준만 본다.
+  // 기울기는 구간 중앙이 아니라 floor 표본끼리의 주기 차이로 나눈다. 구간이 겹치지 않아 차이는 60주기 이상이다.
+  const picks = windows.map(items => [...items].sort((a, b) => a.sample.heap - b.sample.heap)[1]!);
+  const floors = picks.map(({ sample }) => sample.heap);
+  const floorSlope = (from: number, to: number) => (floors[to]! - floors[from]!) / (picks[to]!.index - picks[from]!.index);
+  const floor = { heaps: floors, indexes: picks.map(({ index }) => index), slopes: [floorSlope(0, 1), floorSlope(1, 2)], growth: floors[2]! / floors[0]! - 1 };
+  if (floor.slopes[1]! > maxRetainedBytesPerCycle) reviews.push("heap-slope-floor");
+  if (floor.growth > longRunLimits.heapGrowth + ratioTolerance) reviews.push("heap-growth-floor");
+  Object.assign(levels, { floor });
   for (const key of ["nodes", "listeners"] as const) {
     // 첫 구간의 튄 값 하나가 증가를 가리지 않도록 중앙값과 최댓값을 모두 본다.
     if ([0.5, 1].some(ratio => { const values = read(key, ratio); return values[2]! > values[0]!; })) failures.push(key);
@@ -68,37 +86,91 @@ export function assessLongRunHeap(samples: readonly LongRunSample[], elapsedMs: 
   return { status, errors, failures, reviews, counts, levels };
 }
 
+/** 필수 조작 목록과 각 표본의 키가 정확히 같은지 본다. 값은 자기 소유 속성만 읽는다. */
+function findLatencyKeyErrors(samples: readonly LongRunLatency[], names: readonly string[]) {
+  const errors: string[] = [];
+  if (!names.length) errors.push("No measured interaction");
+  if (new Set(names).size !== names.length) errors.push("Duplicate interaction name");
+  if (names.includes("total")) errors.push("Reserved interaction name: total");
+  const expected = [...names].sort().join("\n");
+  const broken = samples.filter(sample => Object.keys(sample.latencies).sort().join("\n") !== expected || names.some(name => !Object.hasOwn(sample.latencies, name))).length;
+  if (broken) errors.push(`${broken} samples do not match the interaction list`);
+  return errors;
+}
+
+const readLatency = (sample: LongRunLatency, name: string) => Object.hasOwn(sample.latencies, name) ? sample.latencies[name]! : Number.NaN;
+
 /** 첫 10분과 마지막 10분의 상호작용 지연 p95를 비교한다. 합계나 조작 하나가 10% 넘게 늘면 FAIL이다. */
-export function assessLongRunLatency(samples: readonly LongRunLatency[], elapsedMs: number, requiredMs: number) {
+export function assessLongRunLatency(samples: readonly LongRunLatency[], elapsedMs: number, requiredMs: number, names: readonly string[] = longRunLatencyNames) {
   const windows = splitWindows(samples, elapsedMs);
   const counts = windows.map(items => items.length);
-  const names = Object.keys(samples[0]?.latencies ?? {});
-  const errors = findInvalidity(samples.map(sample => sample.at), samples.flatMap(sample => names.map(name => sample.latencies[name] ?? Number.NaN)), counts, elapsedMs, requiredMs);
-  if (!names.length) errors.push("No measured interaction");
+  const errors = [...findInvalidity(samples.map(sample => sample.at), samples.flatMap(sample => names.map(name => readLatency(sample, name))), counts, elapsedMs, requiredMs), ...findLatencyKeyErrors(samples, names)];
   if (errors.length) return { status: "INVALID" as LongRunStatus, errors, failures: [] as string[], counts };
   const failures: string[] = [];
   const compare = (name: string, read: (sample: LongRunLatency) => number, minimumDelta: number) => {
     const p95 = windows.map(items => longRunQuantile(items.map(({ sample }) => read(sample)), 0.95));
     const delta = p95[2]! - p95[0]!, growth = p95[2]! / p95[0]! - 1;
-    if (growth > longRunLimits.latencyGrowth && delta > minimumDelta) failures.push(name);
+    if (growth > longRunLimits.latencyGrowth + ratioTolerance && delta > minimumDelta) failures.push(name);
     return [name, { p95, growth }];
   };
   const interactions = Object.fromEntries([
-    compare("total", sample => names.reduce((sum, name) => sum + sample.latencies[name]!, 0), 0),
-    ...names.map(name => compare(name, sample => sample.latencies[name]!, longRunLimits.minimumLatencyDeltaMs)),
+    compare("total", sample => names.reduce((sum, name) => sum + readLatency(sample, name), 0), 0),
+    ...names.map(name => compare(name, sample => readLatency(sample, name), longRunLimits.minimumLatencyDeltaMs)),
   ]);
   return { status: (failures.length ? "FAIL" : "PASS") as LongRunStatus, errors, failures, counts, interactions };
 }
 
+/**
+ * 가상 스크롤 지연. scrollTop 대입부터 네이티브 scroll까지는 제품이 할 일이 없는 frame 대기라 뺀다.
+ * 그 사이에 React 커밋이 있었거나 네이티브 scroll이 없으면 대기에 제품 작업이 섞였을 수 있어 판정하지 않는다.
+ */
+export function computeScrollLatency(input: { start: number; acted: number; nativeScrollAt?: number; end: number; gapCommits: number }): LongRunMeasurement {
+  const { start, acted, nativeScrollAt, end, gapCommits } = input;
+  if (gapCommits > 0) return { value: Number.NaN, reason: "commit before native scroll" };
+  if (nativeScrollAt === undefined || !(nativeScrollAt >= acted) || !(end >= nativeScrollAt)) return { value: Number.NaN, reason: "native scroll not observed before the end" };
+  return { value: acted - start + end - nativeScrollAt };
+}
+
+/** 자동 높이 지연. 대상 행의 크기 변화가 전달된 뒤, 커밋이 두 frame 동안 멈추기 전 마지막 React 커밋(layout 포함)까지 잰다. */
+export function computeAutoHeightLatency(input: { start: number; h0: number; h1: number; resizeAt?: number; commits: readonly number[]; windowChanged: boolean; settled: boolean }): LongRunMeasurement {
+  const { start, h0, h1, resizeAt, commits, windowChanged, settled } = input;
+  if (!settled) return { value: Number.NaN, reason: "table did not settle" };
+  if (!(Math.abs(h1 - h0) > 0.5)) return { value: Number.NaN, reason: "row height did not change" };
+  if (resizeAt === undefined) return { value: Number.NaN, reason: "row resize not observed" };
+  const after = commits.filter(time => time > resizeAt);
+  if (!after.length) return { value: Number.NaN, reason: "no commit after the row resize" };
+  // 커밋만으로는 어느 컴포넌트가 바뀌었는지 모른다. 크기 변화 뒤 Table이 렌더하는 행 범위가 바뀌어야 높이 인덱스에 반영된 것으로 본다.
+  if (!windowChanged) return { value: Number.NaN, reason: "table window did not change" };
+  return { value: Math.max(...after) - start };
+}
+
 /** macOS `pmset -g batt`와 `pmset -g therm`의 출력에서 측정 조건이 깨진 이유를 찾는다. */
 export function findPowerProblems(state: string) {
+  if (state.includes(longRunPowerUnavailable)) return ["Power state unavailable"];
   const problems: string[] = [];
   if (!state.includes("'AC Power'")) problems.push("Not on AC power");
-  for (const [, kind, value] of state.matchAll(/CPU_(Speed|Scheduler)_Limit\s*=\s*(\d+)/gu)) {
-    if (Number(value) < 100) problems.push(`CPU ${kind!.toLowerCase()} limited to ${value}%`);
+  for (const [line, kind] of state.matchAll(/^.*CPU_(Speed|Scheduler)_Limit.*$/gmu)) {
+    const value = /^\s*CPU_(?:Speed|Scheduler)_Limit\s*=\s*(\d+)\s*$/u.exec(line)?.[1];
+    if (value === undefined) problems.push("CPU limit unreadable");
+    else if (Number(value) < 100) problems.push(`CPU ${kind!.toLowerCase()} limited to ${value}%`);
   }
   // 열 상태를 알리는 문구가 없으면 정상으로 추정하지 않는다.
   if (!/thermal warning level|CPU_Speed_Limit/iu.test(state)) problems.push("Thermal state unknown");
   if (/(?:thermal|performance) warning level (?:set to|is)/iu.test(state)) problems.push("Thermal or performance warning");
-  return problems;
+  return [...new Set(problems)];
+}
+
+/**
+ * result.json에 남길 최종 판정. 시간 판정에 조작 측정의 완전성, 전원·열 상태, 예행 여부를 더한다.
+ * 힙 모드도 조작이 빠지거나 측정할 수 없었으면 같은 부하를 반복했다고 볼 수 없어 INVALID다.
+ */
+export function finalizeLongRunVerdict<T extends { status: LongRunStatus; errors: string[] }>(input: { assessed: T; power: readonly string[]; trial: boolean; samples: readonly LongRunLatency[]; names: readonly string[] }): T {
+  const { assessed, power, trial, samples, names } = input;
+  const errors = [...findLatencyKeyErrors(samples, names)];
+  const unmeasured = samples.filter(sample => names.some(name => !Number.isFinite(readLatency(sample, name)) || readLatency(sample, name) <= 0)).length;
+  if (unmeasured) errors.push(`${unmeasured} samples have an unmeasured interaction`);
+  errors.push(...new Set(power.flatMap(findPowerProblems)));
+  if (trial) errors.push("Trial run is not evidence");
+  const added = errors.filter(error => !assessed.errors.includes(error));
+  return added.length ? { ...assessed, status: "INVALID", errors: [...assessed.errors, ...added] } : assessed;
 }
