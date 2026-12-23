@@ -9,8 +9,12 @@ type Row = { id: number; name: string };
 
 class ResizeObserverStub {
   readonly targets = new Set<Element>();
+  readonly observeCalls: Element[] = [];
   constructor(readonly callback: ResizeObserverCallback) {}
-  observe(target: Element) { this.targets.add(target); }
+  observe(target: Element) {
+    this.observeCalls.push(target);
+    this.targets.add(target);
+  }
   unobserve(target: Element) { this.targets.delete(target); }
   disconnect() { this.targets.clear(); }
 }
@@ -79,7 +83,7 @@ const mockRect = (element: Element, height: number) => {
   vi.spyOn(element, "getBoundingClientRect").mockReturnValue({ width: 800, height } as DOMRect);
 };
 
-function autoRowTable(data: Row[], autoId: number | null) {
+function autoRowTable(data: Row[], autoIds: readonly number[]) {
   return (
     <CominsTable
       data={data}
@@ -88,12 +92,12 @@ function autoRowTable(data: Row[], autoId: number | null) {
       rowHeight={36}
       virtualized
       buffer-size={0}
-      getRowHeight={({ row }) => autoId !== null && Object.is(row.id, autoId) ? "auto" : undefined}
+      getRowHeight={({ row }) => autoIds.some(id => Object.is(id, row.id)) ? "auto" : undefined}
     />
   );
 }
 
-function detailTable(data: Row[], expandedRowIds: number[]) {
+function detailTable(data: Row[], expandedRowIds: number[], detailHeight: number | "auto" = "auto") {
   return (
     <CominsTable
       data={data}
@@ -104,7 +108,7 @@ function detailTable(data: Row[], expandedRowIds: number[]) {
       buffer-size={0}
       estimatedRowDetailHeight={100}
       expandedRowIds={expandedRowIds}
-      getRowDetailHeight={() => "auto"}
+      getRowDetailHeight={() => detailHeight}
       onChangeExpandedRowIds={() => undefined}
       renderRowDetail={({ row }) => <span>{row.data.name}</span>}
     />
@@ -116,50 +120,57 @@ const cases = [NaN, 0].flatMap(id => [false, true].map(strict => [id, strict] as
 
 describe("automatic height registry", () => {
   it.each(cases)("unobserves a removed automatic-height row with id=%s and StrictMode=%s", (id, strict) => {
-    withLayout(({ render, host, observers, activeTargets, deliver }) => {
+    withLayout(({ render, host, observers, activeTargets, deliver, resize }) => {
       const rows = createRows(id);
-      render(wrap(strict, autoRowTable(rows, id)));
+      // Row 1 keeps an observer connected, so a late notification is not dropped just because the observer disconnected.
+      render(wrap(strict, autoRowTable(rows, [id, 1])));
       const row = host.querySelector<HTMLElement>(`[data-testid="row-${String(id)}"]`)!;
+      const kept = host.querySelector<HTMLElement>('[data-testid="row-1"]')!;
       expect(row.getAttribute("data-comins-row-auto-height")).toBe("true");
       expect(activeTargets(row)).toHaveLength(1);
       const [observer] = activeTargets(row);
       mockRect(row, 80);
       act(() => deliver(observer!, row, 80));
-      const measured = sizerHeight(host);
 
-      render(wrap(strict, autoRowTable(rows.slice(1), id)));
+      render(wrap(strict, autoRowTable(rows.slice(1), [id, 1])));
       expect(row.isConnected).toBe(false);
       expect(activeTargets(row)).toHaveLength(0);
-      expect(measuredTargets(observers)).toEqual([]);
+      expect(measuredTargets(observers)).toEqual([kept]);
+      // Row refs re-register on every render, so the connected observer can be a new instance.
+      const connected = activeTargets(kept);
+      expect(connected).toHaveLength(1);
       const afterRemoval = sizerHeight(host);
-      expect(afterRemoval).not.toBe(measured);
 
-      // A late notification for the retired row must not change the layout.
+      // A late notification for the retired row must not change the layout while an observer stays connected.
+      act(() => deliver(connected[0]!, row, 300));
       act(() => deliver(observer!, row, 300));
       expect(sizerHeight(host)).toBe(afterRemoval);
+      mockRect(kept, 90);
+      resize(kept, 90);
+      expect(parseFloat(sizerHeight(host)) - parseFloat(afterRemoval)).toBe(90 - 36);
     });
   });
 
   it.each(cases)("stops observing a row with id=%s that switches from auto to fixed height with StrictMode=%s", (id, strict) => {
     withLayout(({ render, host, observers, activeTargets, resize }) => {
       const rows = createRows(id);
-      render(wrap(strict, autoRowTable(rows, id)));
+      render(wrap(strict, autoRowTable(rows, [id])));
       const row = host.querySelector<HTMLElement>(`[data-testid="row-${String(id)}"]`)!;
       expect(activeTargets(row)).toHaveLength(1);
 
-      render(wrap(strict, autoRowTable(rows, null)));
+      render(wrap(strict, autoRowTable(rows, [])));
       const fixedRow = host.querySelector<HTMLElement>(`[data-testid="row-${String(id)}"]`)!;
       expect(fixedRow.hasAttribute("data-comins-row-auto-height")).toBe(false);
       expect(activeTargets(row)).toHaveLength(0);
       expect(measuredTargets(observers)).toEqual([]);
 
-      render(wrap(strict, autoRowTable(rows, id)));
+      render(wrap(strict, autoRowTable(rows, [id])));
       const autoRow = host.querySelector<HTMLElement>(`[data-testid="row-${String(id)}"]`)!;
       expect(measuredTargets(observers)).toEqual([autoRow]);
       mockRect(autoRow, 90);
       const before = sizerHeight(host);
       resize(autoRow, 90);
-      expect(sizerHeight(host)).not.toBe(before);
+      expect(parseFloat(sizerHeight(host)) - parseFloat(before)).toBe(90 - 36);
     });
   });
 
@@ -167,20 +178,27 @@ describe("automatic height registry", () => {
     withLayout(({ render, host, observers, activeTargets, deliver, resize, unmount }) => {
       const rows = createRows(id);
       const detail = () => host.querySelector<HTMLElement>(`[data-testid="row-detail-content-${String(id)}"]`);
-      render(wrap(strict, detailTable(rows, [id])));
+      // Row 1 stays expanded so the shared observer remains connected after the first Detail collapses.
+      render(wrap(strict, detailTable(rows, [id, 1])));
       const previous = detail()!;
-      expect(sizerHeight(host)).toBe("1180px");
+      const kept = host.querySelector<HTMLElement>('[data-testid="row-detail-content-1"]')!;
+      expect(sizerHeight(host)).toBe("1280px");
       resize(previous, 150);
-      expect(sizerHeight(host)).toBe("1230px");
+      expect(sizerHeight(host)).toBe("1330px");
       const [previousObserver] = activeTargets(previous);
       expect(activeTargets(previous)).toHaveLength(1);
 
-      render(wrap(strict, detailTable(rows, [])));
+      render(wrap(strict, detailTable(rows, [1])));
       expect(detail()).toBeNull();
       expect(activeTargets(previous)).toHaveLength(0);
-      expect(measuredTargets(observers)).toEqual([]);
+      expect(measuredTargets(observers)).toEqual([kept]);
+      expect(previousObserver!.targets.has(kept)).toBe(true);
+      const collapsed = sizerHeight(host);
+      expect(collapsed).toBe("1180px");
+      act(() => deliver(previousObserver!, previous, 900));
+      expect(sizerHeight(host)).toBe(collapsed);
 
-      render(wrap(strict, detailTable(rows, [id])));
+      render(wrap(strict, detailTable(rows, [id, 1])));
       const replacement = detail()!;
       expect(replacement).not.toBe(previous);
       expect(activeTargets(previous)).toHaveLength(0);
@@ -189,10 +207,33 @@ describe("automatic height registry", () => {
       act(() => deliver(previousObserver!, previous, 900));
       expect(sizerHeight(host)).toBe(expanded);
       resize(replacement, 180);
-      expect(sizerHeight(host)).toBe("1260px");
+      expect(sizerHeight(host)).toBe("1360px");
 
       unmount();
       expect(measuredTargets(observers)).toEqual([]);
+    });
+  });
+
+  it.each([false, true])("stops observing an expanded NaN Detail that switches from auto to fixed height with StrictMode=%s", strict => {
+    withLayout(({ render, host, observers, activeTargets, deliver }) => {
+      const rows = createRows(NaN);
+      const detail = () => host.querySelector<HTMLElement>('[data-testid="row-detail-content-NaN"]')!;
+      render(wrap(strict, detailTable(rows, [NaN, 1])));
+      const automatic = detail();
+      const kept = host.querySelector<HTMLElement>('[data-testid="row-detail-content-1"]')!;
+      expect(activeTargets(automatic)).toHaveLength(1);
+      const [observer] = activeTargets(automatic);
+
+      render(wrap(strict, detailTable(rows, [NaN, 1], 120)));
+      expect(detail().style.height).toBe("120px");
+      expect(activeTargets(automatic)).toHaveLength(0);
+      expect(activeTargets(detail())).toHaveLength(0);
+      const fixed = sizerHeight(host);
+      act(() => deliver(observer!, automatic, 900));
+      expect(sizerHeight(host)).toBe(fixed);
+
+      render(wrap(strict, detailTable(rows, [NaN, 1], 120)));
+      expect(measuredTargets(observers).filter(target => target !== kept)).toEqual([]);
     });
   });
 
@@ -228,11 +269,12 @@ describe("automatic height registry", () => {
     withLayout(({ render, host, observers, unmount }) => {
       const rows = Array.from({ length: 1000 }, (_, id) => ({ id, name: `Row ${id}` }));
       render(<CominsTable data={rows} columns={columns} getRowId={row => row.id} rowHeight={36} getRowHeight={() => "auto"} />);
-      const autoRows = host.querySelectorAll('[data-comins-row-auto-height="true"]');
+      const autoRows = [...host.querySelectorAll('[data-comins-row-auto-height="true"]')];
       expect(autoRows).toHaveLength(1000);
-      const observed = new Set(measuredTargets(observers));
+      const rowObserveCalls = observers.flatMap(observer => observer.observeCalls).filter(target => target.matches("tr"));
+      expect(rowObserveCalls).toHaveLength(1000);
+      expect(new Set(rowObserveCalls)).toEqual(new Set(autoRows));
       expect(measuredTargets(observers)).toHaveLength(1000);
-      for (const row of autoRows) expect(observed.has(row)).toBe(true);
       unmount();
       expect(measuredTargets(observers)).toEqual([]);
     });

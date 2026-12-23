@@ -2100,7 +2100,7 @@ function createDetailElementRegistrar(
   registrationToken: object,
 ) {
   const { detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef } = resources;
-  return createCominsDetailElementRegistrar(resources, registrationToken, () => {
+  return CominsLifetime.createCominsDetailElementRegistrar(resources, registrationToken, () => {
     CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
   });
 }
@@ -7148,6 +7148,7 @@ const CominsLifetime = Object.freeze({
   createTableUnmountEffect,
   createDetailObserver,
   createDetailElementRegistrar,
+  createCominsDetailElementRegistrar,
   createDetailObserverCleanupEffect,
   createColumnInteractionCleanupEffect,
   createCominsLazyLoadCleanup,

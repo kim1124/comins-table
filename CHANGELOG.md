@@ -6,7 +6,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 
 ### Fixed
 
-- A row with automatic height or an automatic-height row detail whose row ID is `NaN` stops being measured when it is removed, collapsed, replaced, or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
+- An automatic-height row whose ID is `NaN`, or its automatic-height row detail, stops being measured when it is removed, replaced, collapsed (details), or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
 
 ### Performance
 
