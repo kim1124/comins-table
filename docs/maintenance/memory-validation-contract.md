@@ -85,11 +85,13 @@ N/A는 실행 전에 근거를 남긴 승인 목록에서 필수 제외로 선�
 | cross-table-drag-gesture-unmount | SDK drag 리스너·마커·전송 대상 refs; 소비자 transfer callback | held pointer 실제 SPA exit/물리 해제, flat/group 변형. 전역 리스너 root와 저장소 누적 전체는 미검증 |
 | loading-pending-unmount | SDK lazy/viewport 요청 refs·중단 정책; 소비자 pending Promise와 callback | initial/refetch/lazy의 실제 pending·늦은 완료, 별도 ownership resolve/reject 회귀. 취소 불가능 소비자 Promise 자체 제거를 강제하지 않음 |
 | portal-menu-tooltip-teardown-case8 | SDK Portal/tooltip anchor·document 리스너·callback refs | 실제 열린 UI 종료; visible-tooltip 표본 회귀. 모든 menu 경로/내부 원시 캐시는 미검증 |
-| column-groups-open-ui-unmount | SDK 그룹 UI·메뉴 refs/리스너; 소비자 column config | 열린 UI SPA 종료 회귀. 모든 그룹 metadata/Portal 표본 해제는 미검증 |
+| column-groups-open-ui-unmount | SDK 그룹 UI·메뉴 refs/리스너; 소비자 column config | 열린 UI SPA 종료 회귀. 모든 그룹 metadata/Portal 표본 해제는 미검증. mounted 측정이 약 8,840B 낮게 나오는 이중 상태는 표 요소 인라인 스타일 래퍼의 V8 회수 여부로 귀속했다(2026-12-23, `docs/plans/0.2.7-candidates.md` Q1). 판정 기준은 바꾸지 않으며 REVIEW가 나오면 그 실행에서 같은 귀속을 재확인한다. |
 | selection-clipboard-gesture-unmount | SDK selection drag·pending clipboard가 보유한 data/ref; 소비자 clipboard Promise | 현재 workload는 범위·비연속 선택 제스처와 종료를 관측한다. 복사·붙여넣기 동작과 pending-copy ownership resolve/reject는 별도 증거로 기록한다. |
 | column-filtering-open-ui-unmount-case2 | SDK filter popup/선택/포커스 refs·document 리스너; 소비자 filter state | 실제 열린 UI 종료와 focused-filter dismissal 표본 회귀. 전체 map/cache 수명은 미검증 |
 
 기존 근거: `test/playwright/helpers/memory-unmount-workloads.ts`, `memory-loading-workload.ts`와 각 ownership/lifetime spec. 이 테스트의 통과만으로 위 미검증 항목을 VERIFIED로 승격하지 않는다. 소스/번들/런타임/조건이 같은 범위에서만 기존 증거를 재사용한다.
+
+mounted 측정이 한 시점만 일정량 낮고 다음 시점에 돌아오면, 낮은/높은 상태 스냅샷에서 같은 개수의 native 객체 크기 차이(JS 래퍼 유무)를 먼저 확인한다. 래퍼는 native 노드에 합쳐 표시되므로 객체 수 비교만으로는 보이지 않는다. 보조 진단으로 `--js-flags=--no-reclaim-unmodified-wrappers` 대조를 쓸 수 있으나 판정 실행에 섞지 않는다.
 
 ## 컬럼 그룹 레이아웃 동작의 L3 추가 coverage
 
