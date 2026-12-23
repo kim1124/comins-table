@@ -46,6 +46,57 @@ describe("documentation contract", () => {
     );
   });
 
+  it("keeps the shipped SSR boundary separate from unsupported server integrations", () => {
+    const ssr = manifest.features.find((feature) => feature.id === "ssr");
+    const serverComponents = manifest.features.find((feature) => feature.id === "react-server-components");
+
+    expect(ssr).toMatchObject({
+      status: "shipped",
+      description: expect.stringContaining("same initial data and props"),
+      playgroundRoutes: [],
+      tests: expect.arrayContaining(["test/ssr.test.tsx", "scripts/verify-ssr.mjs"]),
+    });
+    expect(serverComponents).toMatchObject({
+      status: "unsupported",
+      playgroundRoutes: [],
+      description: expect.stringContaining("React Server Components and Next.js App Router are outside the supported SSR contract."),
+    });
+    expect(serverComponents?.description).toContain("Streaming SSR integrations have not been validated.");
+  });
+
+  it("requires a Playground route if any SSR guide is outside the hydration restriction list", () => {
+    const nextManifest = structuredClone(manifest);
+    const ssr = nextManifest.features.find((feature) => feature.id === "ssr");
+    ssr!.guides.ko.push("docs/ko/02-data-and-crud.md");
+
+    expect(validate(nextManifest)).toContain("shipped feature has no Playground route: ssr");
+  });
+
+  it("requires a Playground route when an SSR guide is removed from the hydration restriction list", () => {
+    const nextManifest = structuredClone(manifest);
+    nextManifest.restrictions["ssr-hydration"] = ["docs/user/01-quick-start.md"];
+
+    expect(validate(nextManifest)).toContain("shipped feature has no Playground route: ssr");
+  });
+
+  it.each(["en", "ko"] as const)("requires a Playground route when SSR has no %s guides", (language) => {
+    const nextManifest = structuredClone(manifest);
+    const ssr = nextManifest.features.find((feature) => feature.id === "ssr");
+    ssr!.guides[language] = [];
+
+    expect(validate(nextManifest)).toContain("shipped feature has no Playground route: ssr");
+  });
+
+  it("requires a Playground route for other shipped runtime-boundary entries", () => {
+    const nextManifest = structuredClone(manifest);
+    const ssr = nextManifest.features.find((feature) => feature.id === "ssr");
+    ssr!.id = "other-runtime-boundary";
+
+    expect(validate(nextManifest)).toContain(
+      "shipped feature has no Playground route: other-runtime-boundary",
+    );
+  });
+
   it("fails when a shipped guide evidence path does not exist", () => {
     const nextManifest = structuredClone(manifest);
     const pinning = nextManifest.features.find((feature) => feature.id === "column-pinning");
