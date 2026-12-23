@@ -2093,6 +2093,53 @@ describe("comins-table keyboard interaction", () => {
     }
   });
 
+  it("restores a NaN fixed row ID anchor and its in-row offset after data reorders", () => {
+    const data = Array.from({ length: 100 }, (_, index) => ({ id: index === 50 ? Number.NaN : index }));
+    const getRowId = (row: { id: number }) => row.id;
+    const render = (rows: typeof data) => (
+      <CominsTable
+        data={rows}
+        columns={[{ field: "id", label: "ID" }]}
+        getRowId={getRowId}
+        rowHeight={36}
+        data-testid="nan-fixed-anchor"
+        buffer-size={0}
+        virtualized
+      />
+    );
+    // With no buffer the first rendered body row is the anchor row, so a stale render window cannot pass.
+    const firstRenderedRowId = (element: HTMLElement) =>
+      element.querySelector<HTMLElement>("tbody tr[data-testid^='row-']")?.dataset.testid;
+    const restore = installTestResizeObserver(180);
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => { cb(0); return 1; });
+    try {
+      const element = renderTableElement(render(data));
+      const viewport = element.querySelector<HTMLElement>("[data-testid='nan-fixed-anchor']")!;
+      Object.defineProperties(viewport, {
+        clientHeight: { configurable: true, value: 180 },
+        scrollHeight: { configurable: true, value: 3600 },
+        scrollTop: { configurable: true, value: 50 * 36 + 12, writable: true },
+      });
+      act(() => { viewport.dispatchEvent(new Event("scroll", { bubbles: true })); });
+      expect(firstRenderedRowId(element)).toBe("row-NaN");
+
+      const earlier = data.slice();
+      earlier.splice(30, 0, ...earlier.splice(50, 1));
+      act(() => { root?.render(render(earlier)); });
+      expect(viewport.scrollTop).toBe(30 * 36 + 12);
+      expect(firstRenderedRowId(element)).toBe("row-NaN");
+
+      const later = earlier.slice();
+      later.splice(70, 0, ...later.splice(30, 1));
+      act(() => { root?.render(render(later)); });
+      expect(viewport.scrollTop).toBe(70 * 36 + 12);
+      expect(firstRenderedRowId(element)).toBe("row-NaN");
+    } finally {
+      frame.mockRestore();
+      restore();
+    }
+  });
+
   it("uses the previous owner when a mixed-to-fixed anchor is removed", () => {
     const detailRows = manyRows.slice(0, 100);
     const withoutAnchor = detailRows.filter((row) => row.id !== "row-50");
