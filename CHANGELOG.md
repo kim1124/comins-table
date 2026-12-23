@@ -2,6 +2,16 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
+## Unreleased
+
+### Performance
+
+- Value-list filter options, summary rows, and tree and group sorting parse a column's `field` path once instead of for every row or comparison.
+
+### Fixed
+
+- Value-list and condition filters, tree and group sorting, and summary rows read a `field` path segment `__proto__` that is not an own property as empty, as copying does. Previously a text value list showed an `[object Object]` option, `isEmpty` skipped those rows, and sort comparators and summary aggregates received the object prototype or one of its inherited members.
+
 ## 0.2.6 - 2026-12-19
 
 ### Performance
