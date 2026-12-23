@@ -64,6 +64,12 @@ describe("long-run memory verdict", () => {
     expect(result).toMatchObject({ status: "REVIEW", reviews: ["heap-slope-floor"] });
     expect(result.levels?.floor?.slopes[1]).toBe(80);
   });
+  it("does not pass a low-level leak when the middle window has only one low sample", () => {
+    const heap = (index: number) => index % 20 === 0 && (index <= 180 || index >= 300) ? 6_680_000 + index * 80 : 6_725_000;
+    const result = assessLongRunHeap(heapRun(heap), forty, forty);
+    expect(result).toMatchObject({ status: "REVIEW", reviews: ["heap-slope-floor"] });
+    expect(result.levels?.floor).toMatchObject({ average: 80, minimums: [6_680_000, 6_694_400, 6_708_800] });
+  });
   it("ignores a single deep dip in a later window", () => {
     expect(assessLongRunHeap(heapRun(index => index === 300 ? 6_690_000 : 6_722_508), forty, forty).status).toBe("PASS");
   });

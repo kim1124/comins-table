@@ -48,7 +48,8 @@ function findInvalidity(times: readonly number[], values: readonly number[], cou
  * 10분 구간의 힙을 비교한다. 중앙값의 두 구간이 모두 주기당 50B를 넘거나 마지막이 처음보다 1% 넘게 크면 FAIL이다.
  * 힙이 두 수준을 오가면 중앙값이 누수를 가릴 수 있다. 낮은 수준(10%)도 같은 방식으로 판정한다.
  * 낮은 수준·중앙값·높은 수준(90%) 중 하나라도 뒤 구간이나 전체 평균이 50B를 넘으면 REVIEW로 남기고 합격시키지 않는다.
- * 낮은 수준이 표본의 10%보다 드물면 10% 분위수가 가린다. 구간마다 두 번째로 작은 값(floor)도 뒤 구간 기울기와 증가율로 보고 REVIEW로만 남긴다.
+ * 낮은 수준이 표본의 10%보다 드물면 10% 분위수가 가린다. 구간마다 두 번째로 작은 값(floor)도 뒤 구간·전체 평균 기울기와 증가율로 보고 REVIEW로만 남긴다.
+ * 저점이 구간에 한 번뿐이면 floor도 보지 못하므로 구간 최솟값(minimums)을 결과에 남겨 사람이 확인한다.
  * 같은 화면 상태에서 잰 DOM 노드와 리스너는 늘지 않아야 한다.
  */
 export function assessLongRunHeap(samples: readonly LongRunSample[], elapsedMs: number, requiredMs: number) {
@@ -74,8 +75,9 @@ export function assessLongRunHeap(samples: readonly LongRunSample[], elapsedMs: 
   const picks = windows.map(items => [...items].sort((a, b) => a.sample.heap - b.sample.heap)[1]!);
   const floors = picks.map(({ sample }) => sample.heap);
   const floorSlope = (from: number, to: number) => (floors[to]! - floors[from]!) / (picks[to]!.index - picks[from]!.index);
-  const floor = { heaps: floors, indexes: picks.map(({ index }) => index), slopes: [floorSlope(0, 1), floorSlope(1, 2)], growth: floors[2]! / floors[0]! - 1 };
-  if (floor.slopes[1]! > maxRetainedBytesPerCycle) reviews.push("heap-slope-floor");
+  const floor = { heaps: floors, indexes: picks.map(({ index }) => index), slopes: [floorSlope(0, 1), floorSlope(1, 2)], average: floorSlope(0, 2), minimums: windows.map(items => Math.min(...items.map(({ sample }) => sample.heap))), growth: floors[2]! / floors[0]! - 1 };
+  // 가운데 구간에만 저점이 드물면 뒤 구간 기울기가 음수가 되므로 첫→마지막 평균도 본다.
+  if (floor.slopes[1]! > maxRetainedBytesPerCycle || floor.average > maxRetainedBytesPerCycle) reviews.push("heap-slope-floor");
   if (floor.growth > longRunLimits.heapGrowth + ratioTolerance) reviews.push("heap-growth-floor");
   Object.assign(levels, { floor });
   for (const key of ["nodes", "listeners"] as const) {

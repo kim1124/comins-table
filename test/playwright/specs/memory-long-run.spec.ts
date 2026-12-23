@@ -348,18 +348,28 @@ async function runLong(mode: Mode, baseURL: string) {
     const heaps: LongRunSample[] = [], interactions: LongRunLatency[] = [];
     // INVALID 원인을 result.json에서 바로 볼 수 있게 측정 불가 사유를 조작별로 센다.
     const unmeasured: Record<string, number> = {};
+    // 조작이 도중에 실패한 주기의 사유도 남도록 센 뒤에는 비운다.
+    const countUnmeasured = (prefix = "") => {
+      for (const [name, reason] of Object.entries(reasons)) unmeasured[`${prefix}${name}: ${reason}`] = (unmeasured[`${prefix}${name}: ${reason}`] ?? 0) + 1;
+      reasons = {};
+    };
+    let warming = true;
     // 조작이나 확인이 실패해도 result.json은 남긴다. 실패는 INVALID 사유로 기록하고 시험은 그 뒤에 실패한다.
     let aborted: string | undefined;
     let start = performance.now();
     const runMs = trialMs ?? requiredMs;
     try {
-    for (let index = 0; index < warmup; index += 1) await cycle();
+    for (let index = 0; index < warmup; index += 1) {
+      await cycle();
+      countUnmeasured("warmup ");
+    }
+    warming = false;
     start = performance.now();
     for (let index = 0; performance.now() - start < runMs; index += 1) {
       const at = performance.now() - start, measured = await cycle();
       if (mode === "heap-control") await inject(index);
       interactions.push({ at, latencies: measured.latencies });
-      for (const [name, reason] of Object.entries(measured.reasons)) unmeasured[`${name}: ${reason}`] = (unmeasured[`${name}: ${reason}`] ?? 0) + 1;
+      countUnmeasured();
       const metrics = mode === "latency" ? undefined : await sample();
       if (metrics) heaps.push({ at, ...metrics });
       await appendFile(path.join(directory, "samples.ndjson"), `${JSON.stringify({ index, at, ...measured, metrics })}\n`);
@@ -370,6 +380,7 @@ async function runLong(mode: Mode, baseURL: string) {
     }
     } catch (error) {
       aborted = error instanceof Error ? error.message : String(error);
+      countUnmeasured(warming ? "warmup " : "");
     }
     const elapsedMs = performance.now() - start;
     const reloaded = await page.evaluate(() => performance.timeOrigin).then(value => value !== origin, () => true);
@@ -378,7 +389,9 @@ async function runLong(mode: Mode, baseURL: string) {
     const assessed = mode === "latency" ? assessLongRunLatency(interactions, elapsedMs, requiredMs, longRunLatencyNames) : assessLongRunHeap(heaps, elapsedMs, requiredMs);
     // 조작이 빠졌거나 잴 수 없었던 실행, 전원이나 열 조건이 깨졌거나 확인할 수 없는 실행, 예행은 합격도 불합격도 아니다.
     const finalized = finalizeLongRunVerdict({ assessed, power: power.map(item => item.state), trial: trialMs !== undefined, samples: interactions, names: longRunLatencyNames });
-    const runErrors = [aborted && `Run aborted: ${aborted}`, reloaded && "The document reloaded", bundlesChanged && "Bundle files changed during the run"].filter((item): item is string => Boolean(item));
+    // 워밍업 표본은 판정에 들어가지 않으므로 그때 잴 수 없던 조작은 따로 INVALID 사유로 남긴다.
+    const warmupProblems = Object.keys(unmeasured).filter(key => key.startsWith("warmup "));
+    const runErrors = [warmupProblems.length > 0 && `Unmeasured interaction during warmup: ${warmupProblems.join(", ")}`, aborted && `Run aborted: ${aborted}`, reloaded && "The document reloaded", bundlesChanged && "Bundle files changed during the run"].filter((item): item is string => Boolean(item));
     const verdict = runErrors.length ? { ...finalized, status: "INVALID" as const, errors: [...finalized.errors, ...runErrors] } : finalized;
     await writeFile(path.join(directory, "result.json"), JSON.stringify({ ...config, finishedAt: new Date().toISOString(), elapsedMs, cycles: interactions.length, verdict, unmeasured, power, errors }, null, 2));
     console.log(`${mode} verdict ${JSON.stringify(verdict)}`);
@@ -403,7 +416,7 @@ if (process.env.MEMORY_LONG_RUN === "1") {
       const verdict = await runLong(mode, baseURL);
       expect(verdict.status, JSON.stringify(verdict)).toBe(trialMs === undefined ? expected[mode] : "INVALID");
       // 예행은 INVALID가 정상이므로, 조작이 빠지거나 잴 수 없었던 문제가 그 뒤에 가려지지 않게 따로 본다.
-      expect(verdict.errors.filter(error => /unmeasured|do not match/u.test(error)), JSON.stringify(verdict)).toEqual([]);
+      expect(verdict.errors.filter(error => /unmeasured|do not match/iu.test(error)), JSON.stringify(verdict)).toEqual([]);
       if (mode === "heap-control" && trialMs === undefined) expect(verdict.failures, "The heap check itself must detect the injected leak").toContain("heap-slope");
     });
   }
