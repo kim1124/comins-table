@@ -25,6 +25,21 @@
 
 알려진 한계(요구사항 예외로 승인됨): 화면에서 고친 행이 있고 data는 그대로인 채 그룹을 켜는 커밋에서 한 프레임 원본 data가 보인다(행·그룹 세대는 일치). 첫 커밋의 layout·자식 effect 동안 DOM은 새 세대, getter는 이전 세대다. 그룹 소속만 바뀌는 교체의 선택 정리 시점 차이.
 
+## 설계 보정(2026-12-24 Opus 반박 검토, 위 설계보다 우선)
+
+줄 번호는 `19e53bd` 기준이다.
+
+1. `pair`는 렌더 클로저의 `groupingRequested`를 읽지 않는다. `sourceDataRef.current = groupingRequested ? effectiveData : null`을 초기값과 `:2802` 자리에서만 정하고, `pair(t) = { table: t, source: src !== null && t.rows !== src ? src : null }`의 `src`는 ref에서만 읽는다. 그룹을 켜기 전에 보관한 핸들이나 시작한 크기 조절이 `commitState`를 불러도 원본 표시가 굳지 않는다.
+2. 미조정 커밋의 렌더용 table은 `columns`·`columnGroups`까지 현재 입력으로 조정한다(`reconcileReactState`). 이전 열 정의가 새 행을 받지 않게 한다. 이력 입력은 ref 대신 `box.table.columnOrder`를 쓰고 `getRowIdChanged`는 `false`로 둔다. `viewportIndices`는 그룹 경로에 해당하지 않아 넘기지 않는다.
+3. 핸들의 `getColumnLayout`·`getSortModel`·`getSortState`(`:4605-4607`)는 렌더용 table이 아니라 `box.table`을 읽는다.
+4. 요구사항 3-2: 미조정 렌더에서만 만든 작은 표식 객체를 조정 effect가 해제하고, 해제되기 전에는 행을 바꾸는 `commitState` 경로와 채우기·붙여넣기를 실행하지 않는다. 표식은 행이나 렌더 값을 갖지 않는다.
+5. `:3044`의 `initial?.state === state` 비교는 고치지 않는다.
+6. 렌더용 table 계산은 컴포넌트 밖 모듈 함수로 두고 `CominsLifetime`에 등록한다. 미조정이 아닐 때 memo 의존성은 모두 `null`로 둔다. `stateRef`와 `columnOrderHistoryRef`의 초기값은 `box.table` 기준이다.
+7. 설계 7번(rowIds 재사용)은 하지 않는다. 첫 커밋에서 투영 전체를 계산하는 비용을 "`data`만 교체 + 정렬 + 집계 + 대량 행"으로 측정해 기록한다.
+8. 전송 endpoint 등록은 루트의 마지막 자식이라 앞선 자식의 layout effect는 이전 endpoint를 볼 수 있다. 완료 조건의 "첫 커밋 자식 layout에서 endpoint는 현재 입력"을 시험으로 확인하고, 맞지 않으면 결과를 보고한다.
+
+추가 회귀 시험: 켜기 전 핸들·크기 조절로 켠 뒤 `commitState`, `data`+`groups`+`columns` 동시 교체에서 이전 열×새 행 조합 0회, `controlled-data-commit-ref`의 그룹 표 판, 표식 해제 전 채우기·붙여넣기 차단과 해제 뒤 정상 동작, 같은 `data` 재렌더 뒤 비제어 수정 유지, 그룹+필터의 선택 알림, 그룹 미사용 표의 커밋 수.
+
 ## 바꿀 파일
 
 - `src/index.tsx`: `:2488–2503`, `:2802–2803`, `:3029–3044`, 렌더 table 선택 한 곳.
@@ -72,3 +87,4 @@
   - 중간: 장부 커밋 비용·no-op setter의 커밋 생략 손실·가상화 앵커와 포커스의 판정 조건.
 - Gemini Neon high: 사용 한도로 미검토.
 - 4안(B안): 설계 서브 에이전트(Opus) 검토에서 3안 차단 1·2·5·6 구조적 해소, 3·4는 승인된 예외로 남음. 2026-12-23 유지관리자 채택과 요구사항 문구 변경. Codex 확인은 사용 한도(2026-12-27 08:57 초기화)로 대기 중. 이후 유지관리자가 조건을 바꿔, Codex 확인을 기다리지 않고 Opus로 설계 검토·구현·시험·리뷰를 마친 뒤 draft PR로 올린다. 병합은 Codex 교차 검증 뒤에 한다.
+- Opus 반박 검토(2026-12-24): 문서 그대로는 차단 2건·높음 1건이었다. 설계 보정과 요구사항 3-1~3-3으로 해소하고 구현한다. Codex는 미검토다.

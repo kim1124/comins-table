@@ -8,7 +8,7 @@
 
 1. 진행 중인 행 드래그, 그룹 드래그, 셀 범위 드래그, 열·열 그룹 이동, 열·열 그룹 크기 조절은 시작 렌더의 `data`, 행, 그룹, 열 정의, 렌더 클로저를 보유하지 않는다. 게시값으로 보유하는 것은 마지막 커밋 렌더 한 세대뿐이다.
 2. 행 드래그(승인): 원본 행이 사라진 커밋에서 즉시 `onAfterDragRow({ result: "cancelled", reason: "stale-target" })`를 보낸다. payload `row`는 현재 행이다. 드래그 중 바뀐 lifecycle 콜백을 호출한다.
-3. 그룹 드래그: 드롭은 놓는 시점의 최신 `rowGrouping.groups`·`getGroupId`로 계산하고, 대상 index는 최신 커밋의 groupIds로 해석한다. 원본 그룹이 사라졌을 때의 즉시 취소(Q1)와 드래그 중 바뀐 `onChangeGroups` 호출(Q2)은 유지관리자 답을 기다린다.
+3. 그룹 드래그: 드롭은 놓는 시점의 최신 `rowGrouping.groups`·`getGroupId`로 계산하고, 대상 index는 최신 커밋의 groupIds로 해석한다. 원본 그룹이 사라지면 즉시 취소하고(알림 없음), 드래그 중 바뀐 `onChangeGroups`를 호출한다(2026-12-24 유지관리자 결정).
 4. 셀 범위, 열 이동, 크기 조절의 공개 동작은 바뀌지 않는다. 셀 범위의 종료 계약(`docs/user/10-selection.md:53`)을 유지한다.
 5. 공개 API, 타입, 옵션은 바꾸지 않는다(0.x PATCH). 오래 사는 리스너, rAF, timer, 감시 콜백은 `CominsLifetime`을 거친 모듈 팩토리에서 만든다.
 6. unmount, Activity 숨김, StrictMode 재연결에서 기존 정리와 알림(행 드래그 unmount 시 `pointer-cancel`)을 유지한다.

@@ -4,12 +4,24 @@
 
 중대(공통 모듈, 전역 리스너, 메모리 수명). 설계는 Opus가 했다. Codex 교차 검증은 2026-12-27 이후로 미검토다. 줄 번호는 `19e53bd` 기준이다.
 
-## 유지관리자 답 대기
+## 유지관리자 결정(2026-12-24)
 
-- Q1: 그룹 드래그 중 원본 그룹이 사라지면 놓기를 기다리지 않고 즉시 취소할지.
-- Q2: 그룹 드래그 중 바뀐 `onChangeGroups`를 호출할지.
+- Q1: 그룹 드래그 중 원본 그룹이 사라지면 즉시 취소한다. 알림은 보내지 않는다.
+- Q2: 그룹 드래그 중 바뀐 `onChangeGroups`를 호출한다.
 
-PR-1은 이 답과 무관하다.
+## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)
+
+1. `gestureOwnerRef`와 `gestureCommitRef`는 컴포넌트 상단에서 `useRef(null)`로 먼저 만든다. 정리 effect(`src/index.tsx:2813`)가 렌더 중 인자로 읽기 때문이다.
+2. 게시와 검증을 나눈다. 게시는 루트의 첫 자식인 null 컴포넌트의 layout effect(의존성·cleanup 없음), 검증은 Table 본체의 마지막 layout effect에서 한다. 자식 layout effect는 부모보다 먼저 실행된다.
+3. owner는 `createTablePointerGestureCleanupEffect`에서 `cleanup(true)` 뒤에만 null로 만든다.
+4. `lastPointerEvent`는 커밋 검증에서 바꾸지 않는다. null로 만들면 포인터를 멈춘 자동 스크롤이 끊긴다. 회수 시험에서 실제 보유가 나오면 진행 표시를 따로 두고 이벤트만 바꾼다.
+5. 원본 행이 사라졌는지는 `state.rowIds`(전체 데이터)로만 판정한다. 정렬, 접힘, 페이지, 가상화 창, 필터로 화면에서 빠진 행은 취소하지 않는다. 함수 이름은 `findSourceRowEntry`로 하고, 행 참조가 그대로면 검사를 건너뛴다.
+6. 핸들러는 시작할 때 owner를 지역 변수로 잡고, 콜백을 부른 뒤 `finished`를 다시 확인한다. `finish`만 `ownerRef.current ?? owner`를 써서 콜백 안에서 표가 제거돼도 `onAfterDragRow`를 한 번 보낸다.
+7. 종료 순서는 리스너·rAF·감시·commitRef 해제, 상태 초기화, `finished = true`, 콜백이다. commitRef는 원본 검증 뒤 등록하고 자기 것일 때만 지운다.
+8. 대상 유효성은 현재 행의 그룹으로 판정한다. payload의 `sourceGroupId`는 시작 값을 유지한다.
+9. 게시된 행 ID와 `stateRef`의 행 ID가 대상 위치에서 다르면 커밋하지 않고 기존 이유 값 `rejected`/`stale-target`으로 끝낸다.
+10. `getRowId`가 없는 표는 위치가 ID라 중간 행 삭제를 알 수 없다. 동작은 바꾸지 않고 문서에 적는다.
+11. 순서는 PR-1, B1, PR-2다. PR-2는 PR-1과 B1 위에 쌓는다.
 
 ## 제스처 전수 목록
 
