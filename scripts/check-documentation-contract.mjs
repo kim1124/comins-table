@@ -49,6 +49,7 @@ export function validateDocumentationContract(root, manifest, evidence) {
   if (!Array.isArray(manifest?.features)) violations.push("features must be an array");
 
   const features = Array.isArray(manifest?.features) ? manifest.features : [];
+  const ssrRestrictionGuides = arrayValue(manifest?.restrictions?.["ssr-hydration"]);
   const featureIds = new Set();
   const classifiedApiSymbols = new Set();
 
@@ -77,14 +78,21 @@ export function validateDocumentationContract(root, manifest, evidence) {
 
     const englishGuides = arrayValue(feature?.guides?.en);
     const koreanGuides = arrayValue(feature?.guides?.ko);
+    const guides = [...englishGuides, ...koreanGuides];
     const routes = arrayValue(feature?.playgroundRoutes);
     const tests = arrayValue(feature?.tests);
     const evidencePaths = arrayValue(feature?.evidence);
+    const usesSsrGuideEvidence = featureLabel === "ssr"
+      && feature?.category === "runtime-boundary"
+      && routes.length === 0
+      && englishGuides.length > 0
+      && koreanGuides.length > 0
+      && guides.every((path) => ssrRestrictionGuides.includes(path));
 
     if (feature?.status === "shipped") {
       if (arrayValue(feature?.apiSymbols).length === 0) violations.push(`shipped feature has no API symbol: ${featureLabel}`);
       if (englishGuides.length === 0 || koreanGuides.length === 0) violations.push(`shipped feature has incomplete language guides: ${featureLabel}`);
-      if (routes.length === 0) violations.push(`shipped feature has no Playground route: ${featureLabel}`);
+      if (routes.length === 0 && !usesSsrGuideEvidence) violations.push(`shipped feature has no Playground route: ${featureLabel}`);
       if (tests.length === 0) violations.push(`shipped feature has no test evidence: ${featureLabel}`);
     }
 
@@ -92,14 +100,14 @@ export function validateDocumentationContract(root, manifest, evidence) {
       violations.push(`unsupported feature exposes a Playground route: ${featureLabel}`);
     }
 
-    for (const path of [...englishGuides, ...koreanGuides, ...tests, ...evidencePaths]) {
+    for (const path of [...guides, ...tests, ...evidencePaths]) {
       if (typeof path !== "string" || !existsSync(resolve(root, path))) {
         violations.push(`missing evidence path for ${featureLabel}: ${String(path)}`);
       }
     }
 
-    if (feature?.status === "shipped") {
-      for (const guidePath of [...englishGuides, ...koreanGuides]) {
+    if (feature?.status === "shipped" && !usesSsrGuideEvidence) {
+      for (const guidePath of guides) {
         if (typeof guidePath !== "string" || !existsSync(resolve(root, guidePath))) continue;
         const guide = readFileSync(resolve(root, guidePath), "utf8");
         if (!routes.some((route) => typeof route === "string" && guide.includes(route))) {

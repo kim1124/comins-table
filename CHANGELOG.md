@@ -2,6 +2,12 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
+## Unreleased
+
+### Fixed
+
+- Corrected the feature manifest to record initial server HTML and hydration with matching initial data and props in React 18 and 19. React Server Components and Next.js App Router are outside the supported SSR contract. Streaming SSR integrations have not been validated.
+
 ## 0.2.6 - 2026-12-19
 
 ### Performance
