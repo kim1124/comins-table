@@ -1,4 +1,5 @@
 import type { CominsRowId, CominsSortModel, CominsTableRuntimeColumn } from "../model";
+import { createCominsFieldPathReader } from "../state/access";
 export type CominsRowGroupAggregation = "avg" | "count" | "max" | "min" | "sum";
 export type CominsRowGroupDropPosition = "after" | "before";
 export type CominsRowGroupingConfig<TData, TGroup> = {
@@ -248,6 +249,7 @@ export function orderCominsGroupModel<TData, TGroup>(input: {
 }): CominsOrderedGroupModel<TGroup> {
   const columnById = new Map(input.columns.map((column) => [column.id, column] as const));
   const orderedLeafSourceIndexesById = new Map<CominsRowId, readonly number[]>();
+  const readFields = input.sortModel.map(() => createCominsFieldPathReader());
   const sortLeafIndexes = (rowIndexes: readonly number[]) => [...rowIndexes].sort((leftIndex, rightIndex) => {
     const leftRow = input.rows[leftIndex];
     const rightRow = input.rows[rightIndex];
@@ -256,15 +258,17 @@ export function orderCominsGroupModel<TData, TGroup>(input: {
       return leftIndex - rightIndex;
     }
 
-    for (const rule of input.sortModel) {
+    for (let ruleIndex = 0; ruleIndex < input.sortModel.length; ruleIndex++) {
+      const rule = input.sortModel[ruleIndex]!;
       const column = columnById.get(rule.columnId);
 
       if (!column?.sort) {
         continue;
       }
 
-      const leftValue = getColumnValue(leftRow, column);
-      const rightValue = getColumnValue(rightRow, column);
+      const readField = readFields[ruleIndex]!;
+      const leftValue = readField(leftRow, column.field);
+      const rightValue = readField(rightRow, column.field);
       const result = typeof column.sort === "function"
         ? column.sort(leftValue, rightValue, leftRow, rightRow)
         : defaultCompare(leftValue, rightValue);

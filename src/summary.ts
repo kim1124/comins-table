@@ -1,6 +1,7 @@
 import type React from "react";
 
 import type { CominsTableRuntimeColumn } from "./react/core-compat";
+import { createCominsFieldPathReader } from "./core/state/access";
 
 export type CominsSummaryBuiltin = "avg" | "count" | "max" | "min" | "sum";
 
@@ -43,16 +44,6 @@ export type CominsTableSummaryConfig<TData> = {
   style?: React.CSSProperties;
 };
 
-function getNestedFieldValue(row: unknown, field: string): unknown {
-  return field.split(".").reduce<unknown>((value, key) => {
-    if (value == null || typeof value !== "object") {
-      return undefined;
-    }
-
-    return (value as Record<string, unknown>)[key];
-  }, row);
-}
-
 import { getBuiltinSummaryValue } from "./core/rows/summary";
 
 export function resolveCominsSummaryValues<TData>(
@@ -74,7 +65,8 @@ export function resolveCominsSummaryValues<TData>(
       typeof configuredColumn === "object" && configuredColumn !== null
         ? configuredColumn.aggregate
         : configuredColumn;
-    const values = rows.map((row) => getNestedFieldValue(row, column.field));
+    const readField = createCominsFieldPathReader();
+    const values = rows.map((row) => readField(row, column.field));
     const value =
       typeof aggregate === "function" ? aggregate({ column, rows, values }) : getBuiltinSummaryValue(aggregate, values);
     const formattedValue = config?.format ? config.format({ column, rows, value, values }) : value;
