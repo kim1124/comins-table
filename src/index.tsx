@@ -21,7 +21,7 @@ import {
 import { reconcileReactState, notifyReactInputChanges, notifyReactStateChanges } from "./react/state";
 import { CominsCellTooltip, useCominsCellTooltip } from "./react/cell-tooltip";
 import { createCominsRowFontChangeHandler } from "./react/row-font";
-import { renderCominsHeaderRows, renderCominsColumnSizing } from "./react/header-renderer";
+import { renderCominsHeaderRows, renderCominsColumnSizing, type CominsColumnResizeActions } from "./react/header-renderer";
 import { deferredDefaultCellValue, renderCominsBodyRows, type CominsBodyRenderOutput, type CominsTreeToggleOwner } from "./react/body-renderer";
 import { getSortedReactTree, projectCoreViewportWindow, getCorePageProjection } from "./react/rows";
 import type { CominsEventRow } from "./model";
@@ -446,15 +446,14 @@ type CominsColumnMoveTarget = CominsColumnMoveHeader & {
   status: CominsColumnDropStatus;
 };
 type CominsColumnPointerOptions = {
-  activateImmediately?: boolean;
-  activate: (x: number, y: number) => void;
-  commitTarget: (target: CominsColumnMoveHeader) => void;
+  activateImmediately: boolean;
   event: React.PointerEvent<HTMLElement>;
-  id: string;
-  kind: "column" | "group";
-  resolveTarget: (target: CominsColumnMoveHeader) => CominsColumnDropStatus;
-  sortColumnId?: string;
   source: CominsColumnMoveHeader;
+};
+/** 열 이동이 시작할 때 고정하는 값. 열 정의와 렌더 클로저를 넣지 않는다. */
+type CominsColumnMoveGesture = {
+  source: CominsColumnMoveHeader;
+  visibleColumnIds: readonly string[];
 };
 type CominsSuppressedSortClick = {
   cleanup: () => void;
@@ -1738,6 +1737,18 @@ type TableLifecycleRef<T> = { current: T };
 
 type TablePointerGestureCleanup = (unmounting?: boolean) => void;
 
+/** 여러 렌더에 걸친 포인터 제스처가 부르는 최신 커밋의 동작. 제스처는 이 값을 ref로만 읽는다. */
+type CominsGestureActions<TData> = {
+  // 셀 범위 드래그
+  getCellAddressFromPoint: (clientX: number, clientY: number) => CominsCellAddress | null;
+  updateCellRangeDrag: (address: CominsCellAddress) => void;
+  // 열과 열 그룹 이동
+  activateColumnMove: (source: CominsColumnMoveHeader, x: number, y: number) => void;
+  updateColumnMove: (gesture: CominsColumnMoveGesture, x: number, y: number) => void;
+  dropColumnMove: (gesture: CominsColumnMoveGesture, x: number, y: number) => void;
+  clearColumnPointerInteraction: () => void;
+} & CominsColumnResizeActions<TData>;
+
 type HorizontalViewportMeasurement = {
   scrollWidth: number;
   outerWidth: number;
@@ -1890,6 +1901,7 @@ function createTablePointerGestureCleanupEffect<TData>(
   activePointerGestureCleanupRef: TableLifecycleRef<TablePointerGestureCleanup | null>,
   rangeDragAnchorRef: TableLifecycleRef<CominsCellAddress | null>,
   rangeDragMovedRef: TableLifecycleRef<boolean>,
+  gestureOwnerRef: TableLifecycleRef<CominsGestureActions<TData> | null>,
 ): React.EffectCallback {
   return () => () => {
     handleOwner.current = null;
@@ -1899,7 +1911,295 @@ function createTablePointerGestureCleanupEffect<TData>(
 
     activePointerGestureCleanupRef.current = null;
     cleanup?.(true);
+    // 언마운트 취소도 최신 동작을 쓰므로 정리한 뒤에만 비운다.
+    gestureOwnerRef.current = null;
   };
+}
+
+/** 자식의 layout effect는 부모보다 먼저 실행된다. 표 루트의 첫 자식으로 두어 다른 자식의 effect도 최신 동작을 쓰게 한다. */
+function CominsGestureOwnerPublisher<TData>({ actions, ownerRef }: {
+  actions: CominsGestureActions<TData>;
+  ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
+}) {
+  useCominsLayoutEffect(() => {
+    ownerRef.current = actions;
+  });
+  return null;
+}
+
+function createCominsCellRangePointerGesture<TData>({ ownerRef, activePointerGestureCleanupRef, rangeDragPointerCleanupRef, rangeDragAnchorRef }: {
+  ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
+  activePointerGestureCleanupRef: TableLifecycleRef<TablePointerGestureCleanup | null>;
+  rangeDragPointerCleanupRef: TableLifecycleRef<(() => void) | null>;
+  rangeDragAnchorRef: TableLifecycleRef<CominsCellAddress | null>;
+}) {
+  const handlePointerMove = (moveEvent: PointerEvent) => {
+    if (moveEvent.buttons !== 1) {
+      return;
+    }
+
+    const owner = ownerRef.current;
+    const nextAddress = owner?.getCellAddressFromPoint(moveEvent.clientX, moveEvent.clientY);
+
+    if (nextAddress) {
+      owner?.updateCellRangeDrag(nextAddress);
+    }
+  };
+  const cleanup = () => {
+    window.removeEventListener("pointermove", handlePointerMove);
+    window.removeEventListener("pointerup", handlePointerEnd);
+    window.removeEventListener("pointercancel", handlePointerEnd);
+    window.removeEventListener("blur", handlePointerEnd);
+
+    if (activePointerGestureCleanupRef.current === cleanup) {
+      activePointerGestureCleanupRef.current = null;
+    }
+    if (rangeDragPointerCleanupRef.current === cleanup) {
+      rangeDragPointerCleanupRef.current = null;
+    }
+  };
+  const handlePointerEnd = () => {
+    cleanup();
+    rangeDragAnchorRef.current = null;
+  };
+  const attach = () => {
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
+    window.addEventListener("blur", handlePointerEnd);
+  };
+
+  return { attach, cleanup };
+}
+
+function doNothing() {}
+
+function clearCominsSuppressedSortClick(suppressedRef: TableLifecycleRef<CominsSuppressedSortClick | null>) {
+  const suppressed = suppressedRef.current;
+
+  if (!suppressed) {
+    return;
+  }
+
+  suppressed.cleanup();
+
+  if (suppressed.timer !== null) {
+    window.clearTimeout(suppressed.timer);
+  }
+
+  suppressedRef.current = null;
+}
+
+function suppressCominsNextSortClick(suppressedRef: TableLifecycleRef<CominsSuppressedSortClick | null>, columnId: string) {
+  if (suppressedRef.current?.columnId === columnId) {
+    return;
+  }
+
+  CominsLifetime.clearCominsSuppressedSortClick(suppressedRef);
+  suppressedRef.current = { cleanup: doNothing, columnId, timer: null };
+}
+
+function scheduleCominsSuppressedSortClickClear(suppressedRef: TableLifecycleRef<CominsSuppressedSortClick | null>) {
+  const suppressed = suppressedRef.current;
+
+  if (!suppressed) {
+    return;
+  }
+
+  suppressed.cleanup();
+  suppressed.cleanup = doNothing;
+  delete suppressed.pendingPointerId;
+  suppressed.timer = window.setTimeout(() => {
+    if (suppressedRef.current === suppressed) {
+      suppressedRef.current = null;
+    }
+  }, 0);
+}
+
+function keepCominsSuppressedSortClickUntilPointerEnd(
+  suppressedRef: TableLifecycleRef<CominsSuppressedSortClick | null>,
+  pointerId: number,
+) {
+  const suppressed = suppressedRef.current;
+
+  if (!suppressed) {
+    return;
+  }
+
+  const handlePointerUp = (event: PointerEvent) => {
+    if (event.pointerId === pointerId) CominsLifetime.scheduleCominsSuppressedSortClickClear(suppressedRef);
+  };
+  const handlePointerCancel = (event: PointerEvent) => {
+    if (event.pointerId === pointerId) CominsLifetime.clearCominsSuppressedSortClick(suppressedRef);
+  };
+  const handleWindowBlur = () => CominsLifetime.clearCominsSuppressedSortClick(suppressedRef);
+
+  suppressed.cleanup();
+  suppressed.pendingPointerId = pointerId;
+  suppressed.cleanup = () => {
+    window.removeEventListener("pointerup", handlePointerUp);
+    window.removeEventListener("pointercancel", handlePointerCancel);
+    window.removeEventListener("blur", handleWindowBlur);
+  };
+  window.addEventListener("pointerup", handlePointerUp);
+  window.addEventListener("pointercancel", handlePointerCancel);
+  window.addEventListener("blur", handleWindowBlur, { once: true });
+}
+
+function startCominsColumnPointerGesture<TData>({
+  ownerRef, interactionRef, suppressedRef, gesture, pointerId, pointerType, isMousePointer, startX, startY, activateImmediately,
+}: {
+  ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
+  interactionRef: TableLifecycleRef<CominsColumnPointerInteraction | null>;
+  suppressedRef: TableLifecycleRef<CominsSuppressedSortClick | null>;
+  gesture: CominsColumnMoveGesture;
+  pointerId: number;
+  pointerType: string;
+  isMousePointer: boolean;
+  startX: number;
+  startY: number;
+  activateImmediately: boolean;
+}) {
+  const { source } = gesture;
+  const suppressPendingSort = () => {
+    if (source.kind === "column") {
+      CominsLifetime.suppressCominsNextSortClick(suppressedRef, source.id);
+    }
+  };
+  const activateCurrent = (x: number, y: number) => {
+    const current = interactionRef.current;
+
+    if (!current || current !== interaction || current.active || current.blocked) {
+      return;
+    }
+
+    current.active = true;
+    current.cancelSort = true;
+    suppressPendingSort();
+    ownerRef.current?.activateColumnMove(source, x, y);
+  };
+  const handlePointerMove = (moveEvent: PointerEvent) => {
+    const current = interactionRef.current;
+
+    if (current !== interaction || moveEvent.pointerId !== pointerId) {
+      return;
+    }
+
+    if (!current.active && !current.blocked && isMousePointer) {
+      const intent = getCominsColumnMouseIntent({
+        clientX: moveEvent.clientX,
+        clientY: moveEvent.clientY,
+        startX: current.startX,
+        startY: current.startY,
+      });
+
+      if (intent === "activate") {
+        activateCurrent(moveEvent.clientX, moveEvent.clientY);
+      } else if (intent === "cancel") {
+        current.blocked = true;
+        current.cancelSort = true;
+        suppressPendingSort();
+      }
+    }
+
+    if (!current.active && !current.blocked && !isMousePointer) {
+      const distance = Math.hypot(moveEvent.clientX - current.startX, moveEvent.clientY - current.startY);
+
+      if (distance > 4) {
+        current.blocked = true;
+        current.cancelSort = true;
+        window.clearTimeout(current.timer ?? undefined);
+        suppressPendingSort();
+      }
+    }
+
+    if (current.active) {
+      moveEvent.preventDefault();
+      ownerRef.current?.updateColumnMove(gesture, moveEvent.clientX, moveEvent.clientY);
+    }
+  };
+  const handlePointerUp = (upEvent: PointerEvent) => {
+    const current = interactionRef.current;
+
+    if (current !== interaction || upEvent.pointerId !== pointerId) return;
+
+    const owner = ownerRef.current;
+
+    try {
+      if (current.active) {
+        owner?.dropColumnMove(gesture, upEvent.clientX, upEvent.clientY);
+      }
+    } finally {
+      // A throwing layout callback must not leave the gesture's listeners and preview behind.
+      if (interactionRef.current === interaction) {
+        if (current.cancelSort) {
+          CominsLifetime.scheduleCominsSuppressedSortClickClear(suppressedRef);
+        }
+
+        owner?.clearColumnPointerInteraction();
+      }
+    }
+  };
+  const handlePointerCancel = (cancelEvent: PointerEvent) => {
+    if (interactionRef.current !== interaction || cancelEvent.pointerId !== pointerId) return;
+    CominsLifetime.clearCominsSuppressedSortClick(suppressedRef);
+    ownerRef.current?.clearColumnPointerInteraction();
+  };
+  const handleKeyDown = (keyEvent: KeyboardEvent) => {
+    if (keyEvent.key === "Escape") {
+      keyEvent.preventDefault();
+
+      if (interactionRef.current === interaction && interaction.cancelSort) {
+        CominsLifetime.keepCominsSuppressedSortClickUntilPointerEnd(suppressedRef, pointerId);
+      }
+
+      ownerRef.current?.clearColumnPointerInteraction();
+    }
+  };
+  const handleWindowBlur = () => {
+    CominsLifetime.clearCominsSuppressedSortClick(suppressedRef);
+    ownerRef.current?.clearColumnPointerInteraction();
+  };
+  const interaction: CominsColumnPointerInteraction = {
+    active: false,
+    blocked: false,
+    cancelSort: false,
+    cleanup: () => {
+      window.removeEventListener("pointermove", handlePointerMove, true);
+      window.removeEventListener("pointerup", handlePointerUp, true);
+      window.removeEventListener("pointercancel", handlePointerCancel, true);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", handleWindowBlur);
+    },
+    id: source.id,
+    kind: source.kind,
+    pointerId,
+    pointerType,
+    startX,
+    startY,
+    timer: null,
+  };
+
+  if (!isMousePointer) {
+    interaction.timer = window.setTimeout(() => {
+      const current = interactionRef.current;
+
+      if (current === interaction && !current.active && !current.blocked) {
+        activateCurrent(current.startX, current.startY);
+      }
+    }, 1000);
+  }
+
+  interactionRef.current = interaction;
+  window.addEventListener("pointermove", handlePointerMove, true);
+  window.addEventListener("pointerup", handlePointerUp, true);
+  window.addEventListener("pointercancel", handlePointerCancel, true);
+  window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("blur", handleWindowBlur);
+
+  if (activateImmediately) {
+    activateCurrent(interaction.startX, interaction.startY);
+  }
 }
 
 function createTableScrollCleanupEffect(scrollFrameRef: TableLifecycleRef<number | null>): React.EffectCallback {
@@ -2371,6 +2671,7 @@ function CominsTableInner<TData, TGroup>(
   const detailRegistrationToken = {};
   const rowDetailToggleElementsRef = useRef(new Map<CominsRowId, HTMLButtonElement>());
   const activePointerGestureCleanupRef = useRef<TablePointerGestureCleanup | null>(null);
+  const gestureOwnerRef = useRef<CominsGestureActions<TData> | null>(null);
   const columnPointerInteractionRef = useRef<CominsColumnPointerInteraction | null>(null);
   const columnInteractionResetPendingRef = useRef(false);
   const columnMoveAnimationCleanupRef = useRef<(() => void) | null>(null);
@@ -2811,7 +3112,7 @@ function CominsTableInner<TData, TGroup>(
   }, [state.rows.length]);
 
   useCominsLayoutEffect(CominsLifetime.createTablePointerGestureCleanupEffect(
-    handleOwner, activePointerGestureCleanupRef, rangeDragAnchorRef, rangeDragMovedRef,
+    handleOwner, activePointerGestureCleanupRef, rangeDragAnchorRef, rangeDragMovedRef, gestureOwnerRef,
   ), []);
   useCominsLayoutEffect(CominsLifetime.createTableScrollCleanupEffect(scrollFrameRef), []);
 
@@ -4352,79 +4653,14 @@ function CominsTableInner<TData, TGroup>(
       return selectRows(current, rowIds);
     });
   };
-  const clearSuppressedSortClick = () => {
-    const suppressed = suppressedSortClickRef.current;
-
-    if (!suppressed) {
-      return;
-    }
-
-    suppressed.cleanup();
-
-    if (suppressed.timer !== null) {
-      window.clearTimeout(suppressed.timer);
-    }
-
-    suppressedSortClickRef.current = null;
-  };
-  const suppressNextSortClick = (columnId: string) => {
-    if (suppressedSortClickRef.current?.columnId === columnId) {
-      return;
-    }
-
-    clearSuppressedSortClick();
-    suppressedSortClickRef.current = { cleanup: () => undefined, columnId, timer: null };
-  };
-  const scheduleSuppressedSortClickClear = () => {
-    const suppressed = suppressedSortClickRef.current;
-
-    if (!suppressed) {
-      return;
-    }
-
-    suppressed.cleanup();
-    suppressed.cleanup = () => undefined;
-    delete suppressed.pendingPointerId;
-    suppressed.timer = window.setTimeout(() => {
-      if (suppressedSortClickRef.current === suppressed) {
-        suppressedSortClickRef.current = null;
-      }
-    }, 0);
-  };
   const suppressSortClickAfterResize = (columnId: string) => {
     // A canceled column drag still owns the suppression until its own pointer ends.
     if (suppressedSortClickRef.current?.pendingPointerId !== undefined) {
       return;
     }
 
-    suppressNextSortClick(columnId);
-    scheduleSuppressedSortClickClear();
-  };
-  const keepSuppressedSortClickUntilPointerEnd = (pointerId: number) => {
-    const suppressed = suppressedSortClickRef.current;
-
-    if (!suppressed) {
-      return;
-    }
-
-    const handlePointerUp = (event: PointerEvent) => {
-      if (event.pointerId === pointerId) scheduleSuppressedSortClickClear();
-    };
-    const handlePointerCancel = (event: PointerEvent) => {
-      if (event.pointerId === pointerId) clearSuppressedSortClick();
-    };
-    const handleWindowBlur = () => clearSuppressedSortClick();
-
-    suppressed.cleanup();
-    suppressed.pendingPointerId = pointerId;
-    suppressed.cleanup = () => {
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerCancel);
-      window.removeEventListener("blur", handleWindowBlur);
-    };
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerCancel);
-    window.addEventListener("blur", handleWindowBlur, { once: true });
+    CominsLifetime.suppressCominsNextSortClick(suppressedSortClickRef, columnId);
+    CominsLifetime.scheduleCominsSuppressedSortClickClear(suppressedSortClickRef);
   };
   const consumeSuppressedSortClick = (columnId: string) => {
     if (suppressedSortClickRef.current?.columnId !== columnId) {
@@ -4433,7 +4669,7 @@ function CominsTableInner<TData, TGroup>(
 
     // The canceled pointer is still down, so this click came from another pointer.
     if (suppressedSortClickRef.current.pendingPointerId === undefined) {
-      clearSuppressedSortClick();
+      CominsLifetime.clearCominsSuppressedSortClick(suppressedSortClickRef);
     }
 
     return true;
@@ -4485,13 +4721,13 @@ function CominsTableInner<TData, TGroup>(
 
     return groupId ? { depth, id: groupId, kind: "group" } : null;
   };
-  const getColumnMoveTargetIndex = (target: CominsColumnMoveHeader) => {
+  const getColumnMoveTargetIndex = (target: CominsColumnMoveHeader, visibleColumnIds: readonly string[]) => {
     const targetColumnId =
       target.kind === "column"
         ? target.id
         : stateRef.current.columnGroups
             .find((group) => group.id === target.id)
-            ?.children.find((childId) => visibleColumns.some((column) => column.id === childId));
+            ?.children.find((childId) => visibleColumnIds.includes(childId));
 
     return targetColumnId
       ? stateRef.current.columnOrder.indexOf(targetColumnId)
@@ -4505,6 +4741,27 @@ function CominsTableInner<TData, TGroup>(
     return header.parentGroupId
       ? stateRef.current.columnGroupState[header.parentGroupId]?.pinned
       : stateRef.current.columnState[header.id]?.pinned;
+  };
+  const getColumnMoveResult = ({ source, visibleColumnIds }: CominsColumnMoveGesture, target: CominsColumnMoveHeader) => {
+    if (getColumnMoveHeaderPinned(target) !== getColumnMoveHeaderPinned(source)) {
+      return null;
+    }
+
+    const targetIndex = getColumnMoveTargetIndex(target, visibleColumnIds);
+
+    if (targetIndex < 0) {
+      return null;
+    }
+
+    const current = stateRef.current;
+    const next = source.kind === "column"
+      ? moveCominsColumn(current, source.id, targetIndex)
+      : moveCominsColumnGroup(current, source.id, targetIndex);
+
+    return {
+      next,
+      orderChanged: next.columnOrder.some((columnId, index) => columnId !== current.columnOrder[index]),
+    };
   };
 
   useImperativeHandle(
@@ -4792,164 +5049,56 @@ function CominsTableInner<TData, TGroup>(
     return cleanup;
   }, [state.columnOrder]);
 
-  const beginColumnPointerInteraction = (options: CominsColumnPointerOptions) => {
-    const { pointerId } = options.event;
+  const activateColumnMove = (source: CominsColumnMoveHeader, x: number, y: number) => {
+    setColumnMovePointer({ x, y });
+    setMovingColumnId(source.kind === "column" ? source.id : null);
+    setMovingGroupId(source.kind === "group" ? source.id : null);
+    setColumnMoveTarget({ ...source, status: "neutral" });
+  };
+  const updateColumnMove = (gesture: CominsColumnMoveGesture, x: number, y: number) => {
+    setColumnMovePointer({ x, y });
+    const target = getColumnMoveTarget(x, y);
+    const result = target && getColumnMoveResult(gesture, target);
+    setColumnMoveTarget(target && {
+      ...target,
+      status: result ? getCominsColumnDropStatus(gesture.source, target, result.orderChanged) : "invalid",
+    });
+  };
+  const dropColumnMove = (gesture: CominsColumnMoveGesture, x: number, y: number) => {
+    const target = getColumnMoveTarget(x, y);
+    const result = target && getColumnMoveResult(gesture, target);
+
+    if (result && getCominsColumnDropStatus(gesture.source, target, result.orderChanged) === "valid") {
+      captureColumnMoveAnimationSnapshot();
+      commitState(result.next, { columnLayoutChanged: true });
+    }
+  };
+
+  const beginColumnPointerInteraction = ({ activateImmediately, event, source }: CominsColumnPointerOptions) => {
+    const { pointerId } = event;
     const previous = columnPointerInteractionRef.current;
     const pendingPointerId = suppressedSortClickRef.current?.pendingPointerId;
-    if (options.event.button !== 0 || (previous && previous.pointerId !== pointerId) ||
+    if (event.button !== 0 || (previous && previous.pointerId !== pointerId) ||
         (pendingPointerId !== undefined && pendingPointerId !== pointerId)) {
       return;
     }
 
-    const pointerType: string = options.event.pointerType;
-    const isMousePointer = pointerType === "mouse" || pointerType === "";
-    const suppressPendingSort = () => {
-      if (options.sortColumnId) {
-        suppressNextSortClick(options.sortColumnId);
-      }
-    };
-    const activateCurrent = (x: number, y: number) => {
-      const current = columnPointerInteractionRef.current;
-
-      if (!current || current !== interaction || current.active || current.blocked) {
-        return;
-      }
-
-      current.active = true;
-      current.cancelSort = true;
-      suppressPendingSort();
-      options.activate(x, y);
-      setColumnMoveTarget({ ...options.source, status: "neutral" });
-    };
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      const current = columnPointerInteractionRef.current;
-
-      if (current !== interaction || moveEvent.pointerId !== pointerId) {
-        return;
-      }
-
-      if (!current.active && !current.blocked && isMousePointer) {
-        const intent = getCominsColumnMouseIntent({
-          clientX: moveEvent.clientX,
-          clientY: moveEvent.clientY,
-          startX: current.startX,
-          startY: current.startY,
-        });
-
-        if (intent === "activate") {
-          activateCurrent(moveEvent.clientX, moveEvent.clientY);
-        } else if (intent === "cancel") {
-          current.blocked = true;
-          current.cancelSort = true;
-          suppressPendingSort();
-        }
-      }
-
-      if (!current.active && !current.blocked && !isMousePointer) {
-        const distance = Math.hypot(moveEvent.clientX - current.startX, moveEvent.clientY - current.startY);
-
-        if (distance > 4) {
-          current.blocked = true;
-          current.cancelSort = true;
-          window.clearTimeout(current.timer ?? undefined);
-          suppressPendingSort();
-        }
-      }
-
-      if (current.active) {
-        moveEvent.preventDefault();
-        setColumnMovePointer({ x: moveEvent.clientX, y: moveEvent.clientY });
-        const target = getColumnMoveTarget(moveEvent.clientX, moveEvent.clientY);
-        setColumnMoveTarget(target ? { ...target, status: options.resolveTarget(target) } : null);
-      }
-    };
-    const handlePointerUp = (upEvent: PointerEvent) => {
-      const current = columnPointerInteractionRef.current;
-
-      if (current !== interaction || upEvent.pointerId !== pointerId) return;
-
-      try {
-        if (current.active) {
-          const target = getColumnMoveTarget(upEvent.clientX, upEvent.clientY);
-
-          if (target && options.resolveTarget(target) === "valid") {
-            options.commitTarget(target);
-          }
-        }
-      } finally {
-        // A throwing layout callback must not leave the gesture's listeners and preview behind.
-        if (columnPointerInteractionRef.current === interaction) {
-          if (current.cancelSort) {
-            scheduleSuppressedSortClickClear();
-          }
-
-          clearColumnPointerInteraction();
-        }
-      }
-    };
-    const handlePointerCancel = (cancelEvent: PointerEvent) => {
-      if (columnPointerInteractionRef.current !== interaction || cancelEvent.pointerId !== pointerId) return;
-      clearSuppressedSortClick();
-      clearColumnPointerInteraction();
-    };
-    const handleKeyDown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === "Escape") {
-        keyEvent.preventDefault();
-
-        if (columnPointerInteractionRef.current === interaction && interaction.cancelSort) {
-          keepSuppressedSortClickUntilPointerEnd(pointerId);
-        }
-
-        clearColumnPointerInteraction();
-      }
-    };
-    const handleWindowBlur = () => {
-      clearSuppressedSortClick();
-      clearColumnPointerInteraction();
-    };
-    const interaction: CominsColumnPointerInteraction = {
-      active: false,
-      blocked: false,
-      cancelSort: false,
-      cleanup: () => {
-        window.removeEventListener("pointermove", handlePointerMove, true);
-        window.removeEventListener("pointerup", handlePointerUp, true);
-        window.removeEventListener("pointercancel", handlePointerCancel, true);
-        window.removeEventListener("keydown", handleKeyDown);
-        window.removeEventListener("blur", handleWindowBlur);
-      },
-      id: options.id,
-      kind: options.kind,
-      pointerId,
-      pointerType,
-      startX: options.event.clientX,
-      startY: options.event.clientY,
-      timer: null,
-    };
+    const pointerType: string = event.pointerType;
 
     clearColumnPointerInteraction();
-    clearSuppressedSortClick();
-
-    if (!isMousePointer) {
-      interaction.timer = window.setTimeout(() => {
-        const current = columnPointerInteractionRef.current;
-
-        if (current === interaction && !current.active && !current.blocked) {
-          activateCurrent(current.startX, current.startY);
-        }
-      }, 1000);
-    }
-
-    columnPointerInteractionRef.current = interaction;
-    window.addEventListener("pointermove", handlePointerMove, true);
-    window.addEventListener("pointerup", handlePointerUp, true);
-    window.addEventListener("pointercancel", handlePointerCancel, true);
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("blur", handleWindowBlur);
-
-    if (options.activateImmediately) {
-      activateCurrent(interaction.startX, interaction.startY);
-    }
+    CominsLifetime.clearCominsSuppressedSortClick(suppressedSortClickRef);
+    CominsLifetime.startCominsColumnPointerGesture({
+      ownerRef: gestureOwnerRef,
+      interactionRef: columnPointerInteractionRef,
+      suppressedRef: suppressedSortClickRef,
+      gesture: { source, visibleColumnIds: visibleColumns.map((column) => column.id) },
+      pointerId,
+      pointerType,
+      isMousePointer: pointerType === "mouse" || pointerType === "",
+      startX: event.clientX,
+      startY: event.clientY,
+      activateImmediately,
+    });
   };
 
   const beginHeaderPointerInteraction = (
@@ -4972,59 +5121,7 @@ function CominsTableInner<TData, TGroup>(
       kind: "column",
       parentGroupId: cell.groupId,
     };
-    beginColumnPointerInteraction({
-      activateImmediately,
-      activate: (x, y) => {
-        setColumnMovePointer({ x, y });
-        setMovingGroupId(null);
-        setMovingColumnId(column.id);
-      },
-      commitTarget: (target) => {
-        if (getColumnMoveHeaderPinned(target) !== getColumnMoveHeaderPinned(source)) {
-          return;
-        }
-
-        const targetIndex = getColumnMoveTargetIndex(target);
-
-        if (targetIndex >= 0) {
-          const current = stateRef.current;
-          const next = moveCominsColumn(current, column.id, targetIndex);
-
-          if (
-            next !== current &&
-            next.columnOrder.some((columnId, index) => columnId !== current.columnOrder[index])
-          ) {
-            captureColumnMoveAnimationSnapshot();
-            commitState(next, { columnLayoutChanged: true });
-          }
-        }
-      },
-      event,
-      id: column.id,
-      kind: "column",
-      resolveTarget: (target) => {
-        if (getColumnMoveHeaderPinned(target) !== getColumnMoveHeaderPinned(source)) {
-          return "invalid";
-        }
-
-        const targetIndex = getColumnMoveTargetIndex(target);
-
-        if (targetIndex < 0) {
-          return "invalid";
-        }
-
-        const current = stateRef.current;
-        const next = moveCominsColumn(current, column.id, targetIndex);
-
-        return getCominsColumnDropStatus(
-          source,
-          target,
-          next.columnOrder.some((columnId, index) => columnId !== current.columnOrder[index]),
-        );
-      },
-      sortColumnId: column.id,
-      source,
-    });
+    beginColumnPointerInteraction({ activateImmediately, event, source });
   };
 
   const beginGroupPointerInteraction = (
@@ -5037,58 +5134,7 @@ function CominsTableInner<TData, TGroup>(
     }
 
     const source: CominsColumnMoveHeader = { depth: 0, id: group.id, kind: "group" };
-    beginColumnPointerInteraction({
-      activateImmediately,
-      activate: (x, y) => {
-        setColumnMovePointer({ x, y });
-        setMovingColumnId(null);
-        setMovingGroupId(group.id);
-      },
-      commitTarget: (target) => {
-        if (getColumnMoveHeaderPinned(target) !== getColumnMoveHeaderPinned(source)) {
-          return;
-        }
-
-        const targetIndex = getColumnMoveTargetIndex(target);
-
-        if (targetIndex >= 0) {
-          const current = stateRef.current;
-          const next = moveCominsColumnGroup(current, group.id, targetIndex);
-
-          if (
-            next !== current &&
-            next.columnOrder.some((columnId, index) => columnId !== current.columnOrder[index])
-          ) {
-            captureColumnMoveAnimationSnapshot();
-            commitState(next, { columnLayoutChanged: true });
-          }
-        }
-      },
-      event,
-      id: group.id,
-      kind: "group",
-      resolveTarget: (target) => {
-        if (getColumnMoveHeaderPinned(target) !== getColumnMoveHeaderPinned(source)) {
-          return "invalid";
-        }
-
-        const targetIndex = getColumnMoveTargetIndex(target);
-
-        if (targetIndex < 0) {
-          return "invalid";
-        }
-
-        const current = stateRef.current;
-        const next = moveCominsColumnGroup(current, group.id, targetIndex);
-
-        return getCominsColumnDropStatus(
-          source,
-          target,
-          next.columnOrder.some((columnId, index) => columnId !== current.columnOrder[index]),
-        );
-      },
-      source,
-    });
+    beginColumnPointerInteraction({ activateImmediately, event, source });
   };
 
   type CominsRowSelectionModifierEvent = Pick<
@@ -5387,38 +5433,12 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.buttons !== 1) {
-        return;
-      }
-
-      const nextAddress = getCellAddressFromPoint(moveEvent.clientX, moveEvent.clientY);
-
-      if (nextAddress) {
-        updateCellRangeDrag(nextAddress);
-      }
-    };
-    const cleanup = () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerCancel);
-      window.removeEventListener("blur", handlePointerCancel);
-
-      if (activePointerGestureCleanupRef.current === cleanup) {
-        activePointerGestureCleanupRef.current = null;
-      }
-      if (rangeDragPointerCleanupRef.current === cleanup) {
-        rangeDragPointerCleanupRef.current = null;
-      }
-    };
-    const handlePointerUp = () => {
-      cleanup();
-      endCellRangeDrag();
-    };
-    const handlePointerCancel = () => {
-      cleanup();
-      endCellRangeDrag();
-    };
+    const { attach, cleanup } = CominsLifetime.createCominsCellRangePointerGesture({
+      ownerRef: gestureOwnerRef,
+      activePointerGestureCleanupRef,
+      rangeDragPointerCleanupRef,
+      rangeDragAnchorRef,
+    });
 
     if (!registerActivePointerGesture(cleanup)) return;
     if (!isCurrentCellRangeAnchor(cell, tableRoot, address)) {
@@ -5429,10 +5449,7 @@ function CominsTableInner<TData, TGroup>(
     rangeDragAnchorRef.current = address;
     rangeDragMovedRef.current = false;
     rangeDragPointerCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerCancel);
-    window.addEventListener("blur", handlePointerCancel);
+    attach();
   };
   const beginRowHandlePointerDrag = (
     event: React.PointerEvent<HTMLElement>,
@@ -6520,7 +6537,7 @@ function CominsTableInner<TData, TGroup>(
     columnPinning,
     containerWidth,
     setResizingColumnId,
-    commitState,
+    gestureOwnerRef,
     activePointerGestureCleanupRef,
     registerActivePointerGesture,
     movingGroup,
@@ -6532,7 +6549,6 @@ function CominsTableInner<TData, TGroup>(
     filteringRequested,
     normalizedColumnFilterById,
     consumeSuppressedSortClick,
-    suppressSortClickAfterResize,
     activateHeaderSort,
     beginHeaderPointerInteraction,
     filterSourceRows,
@@ -6716,6 +6732,19 @@ function CominsTableInner<TData, TGroup>(
       style={{ ...currentTheme.style, ...style }}
       tabIndex={-1}
     >
+      <CominsGestureOwnerPublisher
+        actions={{
+          getCellAddressFromPoint,
+          updateCellRangeDrag,
+          activateColumnMove,
+          updateColumnMove,
+          dropColumnMove,
+          clearColumnPointerInteraction,
+          commitState,
+          suppressSortClickAfterResize,
+        }}
+        ownerRef={gestureOwnerRef}
+      />
       {cellFill.menu}
       {renderedHeaderVisible ? (
         <div
@@ -7165,6 +7194,12 @@ const CominsLifetime = Object.freeze({
   exposeCominsHandle,
   createViewportMeasurementEffect,
   createTablePointerGestureCleanupEffect,
+  createCominsCellRangePointerGesture,
+  clearCominsSuppressedSortClick,
+  suppressCominsNextSortClick,
+  scheduleCominsSuppressedSortClickClear,
+  keepCominsSuppressedSortClickUntilPointerEnd,
+  startCominsColumnPointerGesture,
   createTableScrollCleanupEffect,
   createCominsTransferRejectionTimeout,
   createCominsCrossTableDropTarget,

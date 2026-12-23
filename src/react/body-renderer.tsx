@@ -12,7 +12,7 @@ import type { useCominsTreeDrag } from "../tree-drag";
 import type { useCominsCellFill } from "../cell-fill";
 import type { useCominsCellTooltip } from "./cell-tooltip";
 import type { createCominsDetailFocusRestorer } from "../browser/scroll";
-import type { CominsHeaderRenderEnvironment } from "./header-renderer";
+import type { CominsColumnResizeActions, CominsHeaderRenderEnvironment } from "./header-renderer";
 import { CominsRowDetailRow, CominsRowDetailToggle, createCominsRowDetailToggleHandler, type CominsRowDetailToggleOwner } from "../row-detail";
 import { CominsTableIconButton } from "../table-icons";
 import { isCominsCellInSelectedRange, isCominsCellSelected, selectCell, selectCellRange, selectRow, selectRows, updateCominsRows } from "./core-compat";
@@ -99,7 +99,7 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   rowSelectionOnClick: boolean;
   selectRowFromInteraction: (event: Pick<React.KeyboardEvent | React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">, entry: RowEntry<TData>) => void;
   onClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
-  commitState: CominsHeaderRenderEnvironment<TData>["commitState"];
+  commitState: CominsColumnResizeActions<TData>["commitState"];
   lastRowAnchorRef: MutableRef<CominsRowId | null>;
   onContextMenuRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
   onDoubleClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;

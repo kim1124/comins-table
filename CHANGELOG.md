@@ -2,6 +2,12 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
+## Unreleased
+
+### Fixed
+
+- A cell range drag, a column or column-group move, and a column or column-group resize that are still in progress no longer keep the data from the render that started them after the `data` prop is replaced. Previously those rows stayed in memory until the pointer was released or the gesture was canceled.
+
 ## 0.2.6 - 2026-12-19
 
 ### Performance

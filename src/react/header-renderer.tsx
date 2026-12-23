@@ -75,6 +75,72 @@ function applyVisibleWidths<TData>(
   return { ...state, columnState };
 }
 
+/** 크기 조절 리스너가 부르는 최신 커밋의 동작. */
+export type CominsColumnResizeActions<TData> = {
+  commitState: (updater: CominsTableState<TData> | ((current: CominsTableState<TData>) => CominsTableState<TData>), options?: { columnLayoutChanged?: boolean }) => void;
+  suppressSortClickAfterResize: (columnId: string) => void;
+};
+
+/** 리스너가 렌더의 열 정의와 데이터를 잡지 않도록 시작할 때 정한 값만 받는다. */
+function createCominsColumnResizeGesture<TData>({
+  ownerRef, activePointerGestureCleanupRef, setResizingColumnId, kind, id, startX, startWidth, minWidth, maxWidth, widthSnapshot,
+}: {
+  ownerRef: MutableRef<CominsColumnResizeActions<TData> | null>;
+  activePointerGestureCleanupRef: MutableRef<PointerGestureCleanup | null>;
+  setResizingColumnId: React.Dispatch<React.SetStateAction<string | null>>;
+  kind: "column" | "group";
+  id: string;
+  startX: number;
+  startWidth: number;
+  minWidth: number;
+  maxWidth: number;
+  widthSnapshot: ReadonlyMap<string, number>;
+}) {
+  const handlePointerMove = (moveEvent: PointerEvent) => {
+    ownerRef.current?.commitState(
+      (current) => {
+        const next = applyVisibleWidths(current, widthSnapshot);
+        const width = Math.min(maxWidth, Math.max(minWidth, startWidth + moveEvent.clientX - startX));
+
+        return kind === "group"
+          ? setCominsColumnGroupWidth(next, id, width)
+          : setColumnWidthInsideParentGroup(next, id, width);
+      },
+      { columnLayoutChanged: true },
+    );
+  };
+  const cleanup = () => {
+    window.removeEventListener("pointermove", handlePointerMove);
+    window.removeEventListener("pointerup", handlePointerUp);
+    window.removeEventListener("pointercancel", handlePointerCancel);
+    window.removeEventListener("blur", handlePointerCancel);
+
+    if (activePointerGestureCleanupRef.current === cleanup) {
+      activePointerGestureCleanupRef.current = null;
+    }
+  };
+  const handlePointerUp = () => {
+    cleanup();
+    if (kind === "column") {
+      // Releasing away from the handle makes the browser click the header itself.
+      ownerRef.current?.suppressSortClickAfterResize(id);
+    }
+    setResizingColumnId(null);
+  };
+  const handlePointerCancel = () => {
+    cleanup();
+    setResizingColumnId(null);
+  };
+  const attach = () => {
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("blur", handlePointerCancel);
+  };
+
+  return { attach, cleanup };
+}
+
 /** Per-render input only. No module cache, renderer factory, or deferred action publication. */
 export type CominsHeaderRenderEnvironment<TData> = {
   state: HeaderState<TData>;
@@ -97,7 +163,7 @@ export type CominsHeaderRenderEnvironment<TData> = {
   columnPinning: CominsResolvedColumnPinning;
   containerWidth: number;
   setResizingColumnId: React.Dispatch<React.SetStateAction<string | null>>;
-  commitState: (updater: CominsTableState<TData> | ((current: CominsTableState<TData>) => CominsTableState<TData>), options?: { columnLayoutChanged?: boolean }) => void;
+  gestureOwnerRef: MutableRef<CominsColumnResizeActions<TData> | null>;
   activePointerGestureCleanupRef: MutableRef<PointerGestureCleanup | null>;
   registerActivePointerGesture: (cleanup: PointerGestureCleanup) => boolean;
   createHeaderComponentPayload: (state: HeaderState<TData>, column: CominsTableRuntimeColumn<TData>, columnIndex: number, sortRule: ReturnType<typeof getSortRule>) => CominsHeaderComponentPayload<TData>;
@@ -107,7 +173,6 @@ export type CominsHeaderRenderEnvironment<TData> = {
   filteringRequested: boolean;
   normalizedColumnFilterById: Map<string, CominsNormalizedColumnFilterRule<TData>>;
   consumeSuppressedSortClick: (columnId: string) => boolean;
-  suppressSortClickAfterResize: (columnId: string) => void;
   activateHeaderSort: (column: CominsTableRuntimeColumn<TData>, additive: boolean) => void;
   filterSourceRows: CominsColumnFilterOptionsInput<TData>["rows"];
   columnFiltering: CominsColumnFilteringConfig | undefined;
@@ -137,7 +202,7 @@ export function renderCominsHeaderCell<TData>(
     columnPinning,
     containerWidth,
     setResizingColumnId,
-    commitState,
+    gestureOwnerRef,
     activePointerGestureCleanupRef,
     registerActivePointerGesture,
     movingGroup,
@@ -148,7 +213,6 @@ export function renderCominsHeaderCell<TData>(
     filteringRequested,
     normalizedColumnFilterById,
     consumeSuppressedSortClick,
-    suppressSortClickAfterResize,
     activateHeaderSort,
     beginHeaderPointerInteraction,
     filterSourceRows,
@@ -278,45 +342,22 @@ export function renderCominsHeaderCell<TData>(
               `group:${cell.groupId}`,
               containerWidth,
             );
-            const handlePointerMove = (moveEvent: PointerEvent) => {
-              commitState(
-                (current) => {
-                  const next = applyVisibleWidths(current, visibleWidthSnapshot);
-
-                  return setCominsColumnGroupWidth(
-                    next,
-                    cell.groupId,
-                    Math.min(resizeMaxWidth ?? Number.POSITIVE_INFINITY, startWidth + moveEvent.clientX - startX),
-                  );
-                },
-                { columnLayoutChanged: true },
-              );
-            };
-            const cleanup = () => {
-              window.removeEventListener("pointermove", handlePointerMove);
-              window.removeEventListener("pointerup", handlePointerUp);
-              window.removeEventListener("pointercancel", handlePointerCancel);
-              window.removeEventListener("blur", handlePointerCancel);
-
-              if (activePointerGestureCleanupRef.current === cleanup) {
-                activePointerGestureCleanupRef.current = null;
-              }
-            };
-            const handlePointerUp = () => {
-              cleanup();
-              setResizingColumnId(null);
-            };
-            const handlePointerCancel = () => {
-              cleanup();
-              setResizingColumnId(null);
-            };
+            const { attach, cleanup } = CominsLifetime.createCominsColumnResizeGesture({
+              ownerRef: gestureOwnerRef,
+              activePointerGestureCleanupRef,
+              setResizingColumnId,
+              kind: "group",
+              id: cell.groupId,
+              startX,
+              startWidth,
+              minWidth: Number.NEGATIVE_INFINITY,
+              maxWidth: resizeMaxWidth ?? Number.POSITIVE_INFINITY,
+              widthSnapshot: visibleWidthSnapshot,
+            });
             if (!registerActivePointerGesture(cleanup)) return;
 
             setResizingColumnId(cell.groupId);
-            window.addEventListener("pointermove", handlePointerMove);
-            window.addEventListener("pointerup", handlePointerUp);
-            window.addEventListener("pointercancel", handlePointerCancel);
-            window.addEventListener("blur", handlePointerCancel);
+            attach();
           }}
         >
           <span className="comins-table__resize-line" />
@@ -581,51 +622,22 @@ export function renderCominsHeaderCell<TData>(
                 `column:${column.id}`,
                 containerWidth,
               );
-          const handlePointerMove = (moveEvent: PointerEvent) => {
-            commitState(
-              (current) => {
-                const next = applyVisibleWidths(current, visibleWidthSnapshot);
-
-                return setColumnWidthInsideParentGroup(
-                  next,
-                  column.id,
-                  Math.min(
-                    resizeMaxWidth ?? Number.POSITIVE_INFINITY,
-                    getEffectiveColumnMaxWidth(column),
-                    Math.max(getEffectiveColumnMinWidth(column), startWidth + moveEvent.clientX - startX),
-                  ),
-                );
-              },
-              { columnLayoutChanged: true },
-            );
-          };
-          const cleanup = () => {
-            window.removeEventListener("pointermove", handlePointerMove);
-            window.removeEventListener("pointerup", handlePointerUp);
-            window.removeEventListener("pointercancel", handlePointerCancel);
-            window.removeEventListener("blur", handlePointerCancel);
-
-            if (activePointerGestureCleanupRef.current === cleanup) {
-              activePointerGestureCleanupRef.current = null;
-            }
-          };
-          const handlePointerUp = () => {
-            cleanup();
-            // Releasing away from the handle makes the browser click the header itself.
-            suppressSortClickAfterResize(column.id);
-            setResizingColumnId(null);
-          };
-          const handlePointerCancel = () => {
-            cleanup();
-            setResizingColumnId(null);
-          };
+          const { attach, cleanup } = CominsLifetime.createCominsColumnResizeGesture({
+            ownerRef: gestureOwnerRef,
+            activePointerGestureCleanupRef,
+            setResizingColumnId,
+            kind: "column",
+            id: column.id,
+            startX,
+            startWidth,
+            minWidth: getEffectiveColumnMinWidth(column),
+            maxWidth: Math.min(resizeMaxWidth ?? Number.POSITIVE_INFINITY, getEffectiveColumnMaxWidth(column)),
+            widthSnapshot: visibleWidthSnapshot,
+          });
           if (!registerActivePointerGesture(cleanup)) return;
 
           setResizingColumnId(column.id);
-          window.addEventListener("pointermove", handlePointerMove);
-          window.addEventListener("pointerup", handlePointerUp);
-          window.addEventListener("pointercancel", handlePointerCancel);
-          window.addEventListener("blur", handlePointerCancel);
+          attach();
         }}
       >
         <span className="comins-table__resize-line" />
@@ -685,3 +697,6 @@ export function renderCominsColumnSizing<TData>(
   }
   return <colgroup>{columns}</colgroup>;
 }
+
+// 압축기가 리스너를 헤더 렌더 안으로 합치지 못하게 한다. src/index.tsx의 CominsLifetime과 같은 이유다.
+const CominsLifetime = Object.freeze({ createCominsColumnResizeGesture });

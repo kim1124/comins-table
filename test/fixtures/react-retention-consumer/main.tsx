@@ -53,6 +53,8 @@ const columnFiltering = { model: [], openColumnId: "id", onChangeModel: ignoreCh
 const lazyPending = query.has("lazy-pending");
 const pendingLazyLoad = new Promise<void>(() => undefined);
 const startPendingLazyLoad = () => { document.body.dataset.lazyPending = "true"; return pendingLazyLoad; };
+// column-groups는 열 그룹 이동과 크기 조절 중에 데이터를 교체하는 경우다.
+const columnGroups = query.has("column-groups") ? [{ id: "pair", label: "Pair", children: ["id", "value"] }] : undefined;
 const transferOptions = { onTransfer: () => undefined };
 const viewportOptions = { rowCount: 0, queryKey: "retention", getRows: () => [] };
 const handleRef: { current: CominsTableRef<Row> | null } = { current: null };
@@ -107,7 +109,7 @@ function Consumer() {
       ? <CominsTable data={data} columns={filterColumns} getRowId={getRowId} columnFiltering={columnFiltering} style={{ height: 260 }} />
       : treeData
       ? <CominsTable tree data={treeData} onChangeData={nodes => setData(nodes.map(node => node.item))} columns={columns} getRowId={getRowId} treeRowDrag={treeDrag} style={{ height: 260 }} />
-      : <CominsTable data={data} onChangeData={setData} columns={features ? featureColumns : columns} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
+      : <CominsTable data={data} onChangeData={setData} columns={features ? featureColumns : columns} columnGroups={columnGroups} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
         expandedRowIds={strictDetails ? expanded : features ? featureExpanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails || features ? detail : undefined}
         {...(features ? { rowProps: featureRowProps, tableTransfer } : {})}
         {...(lifetimePaths && index === 0 ? { ref: handleRef, getRowHeight: noRowHeight, lazyLoad: true, onLazyLoad: resolveLazyLoad, hasMoreRows: false } : {})} />}
@@ -138,7 +140,8 @@ const controller = {
   },
   releaseControl() { control = null; },
   handleHeld: () => heldHandle !== null,
-  inspect() {
+  // prune이 false면 죽은 cohort를 남겨 이후 검사에서 같은 cohort를 다시 볼 수 있다.
+  inspect({ prune = true }: { prune?: boolean } = {}) {
     const liveRows = new Set(current ?? []);
     const prior = previous?.deref();
     const results = cohorts.map(cohort => {
@@ -156,7 +159,7 @@ const controller = {
       currentArrayAlive: Boolean(currentArrayReference?.deref()),
       controlAlive: Boolean(controlRef.deref()) };
     // 전수 검사한 dead cohort의 wrapper는 매 회차 버려 계측 메모리의 무한 증가를 방지한다.
-    cohorts = cohorts.filter((_, index) => {
+    if (prune) cohorts = cohorts.filter((_, index) => {
       const item = results[index]!;
       return item.obsoleteRows > 0 || item.currentRows > 0 || item.obsoleteArray || item.previousArray;
     });
