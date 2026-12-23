@@ -13,6 +13,7 @@ import type { useCominsCellFill } from "../cell-fill";
 import type { useCominsCellTooltip } from "./cell-tooltip";
 import type { createCominsDetailFocusRestorer } from "../browser/scroll";
 import type { CominsHeaderRenderEnvironment } from "./header-renderer";
+import type { CominsDetailElementRegister } from "./detail-registry";
 import { CominsRowDetailRow, CominsRowDetailToggle, createCominsRowDetailToggleHandler, type CominsRowDetailToggleOwner } from "../row-detail";
 import { CominsTableIconButton } from "../table-icons";
 import { isCominsCellInSelectedRange, isCominsCellSelected, selectCell, selectCellRange, selectRow, selectRows, updateCominsRows } from "./core-compat";
@@ -42,7 +43,7 @@ type CominsBodyRenderHelpers<TData> = {
   getCominsTransferIdentity: (id: CominsRowId) => string;
   createDisclosureElementRef: (elementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>, rowId: CominsRowId) => (element: HTMLButtonElement | null) => void;
   createAutoHeightRowRef: (
-    register: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void,
+    register: CominsDetailElementRegister,
     rowId: CominsRowId,
   ) => (element: HTMLTableRowElement | null) => void;
   resolveRowProps: (props: CominsTableRowProps<TData> | undefined, row: TData, index: number) => RowRuntimeProps;
@@ -94,7 +95,7 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   isRowExpandable: ((params: CominsRowDetailParams<TData>) => boolean) | undefined;
   effectiveExpandedRowIdSet: ReadonlySet<CominsRowId>;
   rowDetailIdPrefix: string;
-  registerDetailElement: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void;
+  registerDetailElement: CominsDetailElementRegister;
   treeContext: TreeRenderContext<TData> | undefined;
   rowSelectionOnClick: boolean;
   selectRowFromInteraction: (event: Pick<React.KeyboardEvent | React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">, entry: RowEntry<TData>) => void;

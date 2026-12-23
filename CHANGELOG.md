@@ -2,6 +2,16 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
+## Unreleased
+
+### Fixed
+
+- An automatic-height row whose ID is `NaN`, or its automatic-height row detail, stops being measured when it is removed, replaced, collapsed (details), or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
+
+### Performance
+
+- Mounting many rows with automatic height or automatic-height row details registers each element without scanning the elements already registered.
+
 ## 0.2.6 - 2026-12-19
 
 ### Performance

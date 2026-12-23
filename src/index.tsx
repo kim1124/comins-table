@@ -23,6 +23,7 @@ import { CominsCellTooltip, useCominsCellTooltip } from "./react/cell-tooltip";
 import { createCominsRowFontChangeHandler } from "./react/row-font";
 import { renderCominsHeaderRows, renderCominsColumnSizing } from "./react/header-renderer";
 import { deferredDefaultCellValue, renderCominsBodyRows, type CominsBodyRenderOutput, type CominsTreeToggleOwner } from "./react/body-renderer";
+import { createCominsDetailElementRegistrar, disconnectDetailObserverIfIdle, type CominsDetailElementIndex, type CominsDetailElementRegister, type CominsDetailElementRelease } from "./react/detail-registry";
 import { getSortedReactTree, projectCoreViewportWindow, getCorePageProjection } from "./react/rows";
 import type { CominsEventRow } from "./model";
 export type { CominsEventRow } from "./model";
@@ -1494,11 +1495,16 @@ function createDisclosureElementRef(elementsRef: TableLifecycleRef<Map<CominsRow
 }
 
 // 종료된 자동 높이 행의 ref도 행 데이터와 렌더 컨텍스트를 보유하지 않게 한다.
+// DOM 대신 자기 등록의 해제 함수만 보관해 늦은 null 호출이 새 등록을 지우지 않게 한다.
 function createAutoHeightRowRef(
-  registerDetailElement: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void,
+  registerDetailElement: CominsDetailElementRegister,
   rowId: CominsRowId,
 ) {
-  return (element: HTMLTableRowElement | null) => registerDetailElement(rowId, "auto", element, "row");
+  let release: CominsDetailElementRelease | null = null;
+  return (element: HTMLTableRowElement | null) => {
+    release?.();
+    release = element ? registerDetailElement(rowId, "auto", element, "row") : null;
+  };
 }
 
 function blockCominsColumnPlaceholderInteraction(event: React.SyntheticEvent<HTMLElement>) {
@@ -1806,6 +1812,7 @@ type DetailObserverResources<TData> = {
   applyDetailMeasurementUpdatesRef: TableLifecycleRef<((updates: ReadonlyArray<CominsDetailMeasurementUpdate>) => void) | null>;
   detailObserverRef: TableLifecycleRef<ReturnType<typeof createMeasurementObserver> | null>;
   detailElementsRef: TableLifecycleRef<Map<Element, CominsObservedDetail>>;
+  detailElementIndexRef: TableLifecycleRef<CominsDetailElementIndex>;
   fallbackMeasuredDetailElementsRef: TableLifecycleRef<Set<Element>>;
   committedDetailObserverSnapshotRef: TableLifecycleRef<CominsCommittedDetailObserverSnapshot<TData> | null>;
   committedDetailRegistrationRef: TableLifecycleRef<object | null>;
@@ -2087,50 +2094,15 @@ function createDetailObserver({ detailObserverRef, detailElementsRef, applyDetai
   return observer;
 }
 
-function disconnectDetailObserverIfIdle(
-  detailObserverRef: DetailObserverResources<unknown>["detailObserverRef"],
-  detailElementsRef: DetailObserverResources<unknown>["detailElementsRef"],
-) {
-  if (detailElementsRef.current.size === 0) {
-    detailObserverRef.current?.dispose();
-    detailObserverRef.current = null;
-  }
-}
-
 // 자동 높이 행의 ref가 이 함수를 잡으므로 렌더의 data 대신 refs와 이번 렌더의 token만 보유한다.
 function createDetailElementRegistrar(
-  { detailObserverRef, detailElementsRef, fallbackMeasuredDetailElementsRef, committedDetailRegistrationRef, applyDetailMeasurementUpdatesRef }: Omit<
-    DetailObserverResources<unknown>, "committedDetailObserverSnapshotRef"
-  >,
+  resources: Omit<DetailObserverResources<unknown>, "committedDetailObserverSnapshotRef">,
   registrationToken: object,
 ) {
-  return (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => {
-    for (const [currentElement, observed] of detailElementsRef.current) {
-      if (observed.rowId === rowId && observed.kind === kind && currentElement !== element) {
-        detailObserverRef.current?.unobserve(currentElement);
-        detailElementsRef.current.delete(currentElement);
-        fallbackMeasuredDetailElementsRef.current.delete(currentElement);
-      }
-    }
-
-    if (!element || mode === "fixed") {
-      disconnectDetailObserverIfIdle(detailObserverRef, detailElementsRef);
-      return;
-    }
-
-    detailElementsRef.current.set(element, { element, rowId, kind });
-
-    // A child layout effect can reconnect after the parent has committed.
-    // Registrations before the parent commit still wait for its new snapshot.
-    if (committedDetailRegistrationRef.current === registrationToken && hasCominsResizeObserver()) {
-      const observer = detailObserverRef.current;
-      if (observer) {
-        observer.observe(element);
-      } else {
-        CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
-      }
-    }
-  };
+  const { detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef } = resources;
+  return CominsLifetime.createCominsDetailElementRegistrar(resources, registrationToken, () => {
+    CominsLifetime.createDetailObserver({ detailObserverRef, detailElementsRef, applyDetailMeasurementUpdatesRef });
+  });
 }
 
 function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResources<TData>): React.EffectCallback {
@@ -2139,6 +2111,7 @@ function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResou
     resources.detailObserverRef.current = null;
     resources.applyDetailMeasurementUpdatesRef.current = null;
     resources.detailElementsRef.current.clear();
+    resources.detailElementIndexRef.current.clear();
     resources.fallbackMeasuredDetailElementsRef.current.clear();
     resources.committedDetailObserverSnapshotRef.current = null;
     resources.committedDetailRegistrationRef.current = null;
@@ -2361,6 +2334,7 @@ function CominsTableInner<TData, TGroup>(
   const detailElementsRef = useRef(
     new Map<Element, CominsObservedDetail>(),
   );
+  const detailElementIndexRef = useRef<CominsDetailElementIndex>(new Map());
   const fallbackMeasuredDetailElementsRef = useRef(new Set<Element>());
   const detailObserverRef = useRef<ReturnType<typeof createMeasurementObserver> | null>(null);
   const applyDetailMeasurementUpdatesRef = useRef<((updates: ReadonlyArray<CominsDetailMeasurementUpdate>) => void) | null>(null);
@@ -3005,6 +2979,7 @@ function CominsTableInner<TData, TGroup>(
     applyDetailMeasurementUpdatesRef,
     detailObserverRef,
     detailElementsRef,
+    detailElementIndexRef,
     fallbackMeasuredDetailElementsRef,
     committedDetailObserverSnapshotRef,
     committedDetailRegistrationRef,
@@ -3014,6 +2989,7 @@ function CominsTableInner<TData, TGroup>(
     applyDetailMeasurementUpdatesRef,
     detailObserverRef,
     detailElementsRef,
+    detailElementIndexRef,
     fallbackMeasuredDetailElementsRef,
     committedDetailRegistrationRef,
   }, detailRegistrationToken);
@@ -7172,6 +7148,7 @@ const CominsLifetime = Object.freeze({
   createTableUnmountEffect,
   createDetailObserver,
   createDetailElementRegistrar,
+  createCominsDetailElementRegistrar,
   createDetailObserverCleanupEffect,
   createColumnInteractionCleanupEffect,
   createCominsLazyLoadCleanup,
