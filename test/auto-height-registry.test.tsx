@@ -141,7 +141,8 @@ describe("automatic height registry", () => {
       expect(connected).toHaveLength(1);
       const afterRemoval = sizerHeight(host);
 
-      // A late notification for the retired row must not change the layout while an observer stays connected.
+      // The removed row has no layout slot, so this only checks that a late notification is harmless.
+      // The registration itself is judged by the activeTargets assertions above.
       act(() => deliver(connected[0]!, row, 300));
       act(() => deliver(observer!, row, 300));
       expect(sizerHeight(host)).toBe(afterRemoval);
@@ -214,7 +215,7 @@ describe("automatic height registry", () => {
     });
   });
 
-  it.each([false, true])("stops observing an expanded NaN Detail that switches from auto to fixed height with StrictMode=%s", strict => {
+  it.each([false, true])("stops observing expanded Details, including a NaN one, that switch from auto to fixed height with StrictMode=%s", strict => {
     withLayout(({ render, host, observers, activeTargets, deliver }) => {
       const rows = createRows(NaN);
       const detail = () => host.querySelector<HTMLElement>('[data-testid="row-detail-content-NaN"]')!;
@@ -233,7 +234,8 @@ describe("automatic height registry", () => {
       expect(sizerHeight(host)).toBe(fixed);
 
       render(wrap(strict, detailTable(rows, [NaN, 1], 120)));
-      expect(measuredTargets(observers).filter(target => target !== kept)).toEqual([]);
+      expect(activeTargets(kept)).toHaveLength(0);
+      expect(measuredTargets(observers)).toEqual([]);
     });
   });
 
