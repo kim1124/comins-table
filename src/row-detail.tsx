@@ -85,7 +85,8 @@ export function CominsRowDetailRow(props: {
   contentId: string;
   fixedHeight?: number;
   labelId: string;
-  onContentElement: (element: HTMLDivElement | null) => void;
+  /** Returns the release for this registration; cleanup calls the release from its own setup. */
+  onContentElement: (element: HTMLDivElement) => () => void;
   ownerId: string;
   testId: string;
   getToggleElement: () => HTMLButtonElement | null;
@@ -103,10 +104,9 @@ export function CominsRowDetailRow(props: {
 
   useCominsLayoutEffect(() => {
     const element = contentRef.current;
+    const release = element ? onContentElementRef.current(element) : undefined;
 
-    onContentElementRef.current(element);
-
-    return () => onContentElementRef.current(null);
+    return () => release?.();
   }, [automatic]);
 
   useCominsLayoutEffect(() => {
