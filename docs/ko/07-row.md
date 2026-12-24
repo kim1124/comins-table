@@ -69,7 +69,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 
 `setMoveTargetRow(targetIdx, sourceIdx)`는 현재 화면에 보이는 row index 기준으로 source row를 target 위치로 이동한다.
 sort가 적용된 상태에서는 sort를 해제한 뒤 이동 결과를 data 순서에 반영한다.
-pagination을 사용하는 비가상 테이블에서 두 index는 현재 페이지 기준으로 0부터 시작하며 다른 페이지의 Row 순서는 유지한다. 가상화 테이블은 정렬된 전체 Row의 위치를 사용한다. 어느 한쪽이라도 이 범위를 벗어나면 아무 동작도 하지 않는다.
+pagination을 사용하는 비가상 테이블에서 두 index는 현재 페이지 기준으로 0부터 시작하며 다른 페이지의 Row 순서는 유지한다. 가상화 테이블은 정렬된 전체 Row의 위치를 사용한다. 어느 한쪽이라도 이 범위를 벗어나거나, Table이 새 `data`를 받았지만 아직 적용하지 않았으면 아무 동작도 하지 않는다.
 
 <!-- comins-doc-example: move-row -->
 ```tsx

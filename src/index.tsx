@@ -2914,15 +2914,25 @@ function useCominsRenderTable<TData>(
 }
 
 /** Rendered first so earlier handles are blocked before sibling cleanups, refs, and layout effects run. */
-function CominsRowsPending<TData>({ data, pagination, pendingRef, reconciledRef }: {
+function CominsRowsPending<TData>({ data, grouped, pagination, pendingRef, reconciledRef, tableRef }: {
   data: readonly TData[];
+  grouped: boolean;
   pagination: unknown;
   pendingRef: { current: boolean };
   reconciledRef: { readonly current: { data: readonly TData[]; pagination: unknown } };
+  tableRef: { readonly current: { rows: readonly TData[] } };
 }) {
   useInsertionEffect(() => {
     // An urgent render can precede the reconciled update. Its effect has already run and will not unblock again.
-    if (reconciledRef.current.data !== data || reconciledRef.current.pagination !== pagination) pendingRef.current = true;
+    if (grouped) {
+      if (reconciledRef.current.data !== data || reconciledRef.current.pagination !== pagination) pendingRef.current = true;
+      return;
+    }
+    // Rows the table already has are not new. Tree and Viewport tables pass them back in a new array.
+    const { rows } = tableRef.current;
+    if (reconciledRef.current.data !== data && (rows.length !== data.length || rows.some((row, index) => row !== data[index]))) {
+      pendingRef.current = true;
+    }
   });
   return null;
 }
@@ -6770,7 +6780,8 @@ function CominsTableInner<TData, TGroup>(
     event.preventDefault(); event.stopPropagation();
     if (rowsPendingRef.current) return;
     const current = stateRef.current;
-    let target = { rowId: current.rowIds[Number(element.dataset.cominsDataIndex)]!, columnId: element.dataset.cominsCellColumnId! };
+    // The cell on screen can still show the previous row order.
+    let target = { rowId: state.rowIds[Number(element.dataset.cominsDataIndex)]!, columnId: element.dataset.cominsCellColumnId! };
     if (current.selection.range) {
       const { anchor, focus } = current.selection.range;
       const firstRow = Math.min(editingRowIds.indexOf(anchor.rowId), editingRowIds.indexOf(focus.rowId));
@@ -7011,9 +7022,10 @@ function CominsTableInner<TData, TGroup>(
       style={{ ...currentTheme.style, ...style }}
       tabIndex={-1}
     >
-      {rowsPending ? (
+      {rowsPending || (!groupingRequested && state.rows !== effectiveData) ? (
         <CominsRowsPending
-          data={effectiveData} pagination={effectivePagination} pendingRef={rowsPendingRef} reconciledRef={stateInputRef}
+          data={effectiveData} grouped={groupingRequested} pagination={effectivePagination}
+          pendingRef={rowsPendingRef} reconciledRef={stateInputRef} tableRef={stateRef}
         />
       ) : null}
       <CominsGestureOwnerPublisher

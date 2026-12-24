@@ -117,6 +117,8 @@ Dragging previews the destination, supports vertical and horizontal edge scrolli
 
 Click the handle to open **Fill down** / **Fill right** actions, or use `ref.current.fillSelection("down" | "right")` from an application button. Fill down repeats the selection's first Row over the selected Rows; Fill right repeats its first Column over the selected Columns. The Ref method returns `true` only when data changed. The menu supports native keyboard buttons and Escape with focus recovery; it provides an alternative to dragging.
 
+Fill and paste do nothing while the Table has received new `data` but has not applied it yet, for example in a parent layout effect of the same commit. The new `data` is kept, and `fillSelection` returns `false`.
+
 `fillCominsCellRange(state, { source, target }, rowIds?)` accepts either a Cell address (compatible with previous versions) or a rectangular `source`. Automatic height, pinning, virtualization, Tree business Rows, and visible grouped leaves use the same edit path. Viewport edits require a contiguous loaded target; they never request missing data or cross cache gaps. Parser callbacks receive absolute Viewport indexes. Cache/model replacement during a drag cancels it; durable storage and refresh remain application-owned.
 
 [Paste & Fill Handle Playground](http://127.0.0.1:4002/examples/fill-handle)

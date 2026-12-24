@@ -114,6 +114,8 @@ const columns: CominsTableColumn<Row>[] = [
 
 핸들을 클릭하면 **Fill down / Fill right** 버튼이 나타납니다. 애플리케이션 버튼에서 `ref.current.fillSelection("down" | "right")`도 호출할 수 있습니다. 아래로 채우기는 선택의 첫 Row를 나머지 선택 Row에, 오른쪽으로 채우기는 첫 Column을 나머지 선택 Column에 반복합니다. Ref는 실제 데이터가 변경되었을 때만 `true`를 반환합니다. 메뉴는 기본 키보드 버튼 조작과 Escape 포커스 복귀를 제공하므로 드래그 없이도 사용할 수 있습니다.
 
+Table이 새 `data`를 받았지만 아직 적용하지 않은 동안(예: 같은 commit의 부모 layout effect)에는 채우기와 붙여넣기를 적용하지 않습니다. 새 `data`를 유지하며 `fillSelection`은 `false`를 반환합니다.
+
 `fillCominsCellRange(state, { source, target }, rowIds?)`의 `source`는 기존 Cell 주소 또는 사각형을 받습니다. 자동 높이, pinning, 가상화, Tree business Row, 펼쳐진 Group leaf에도 같은 변경 경로를 적용합니다. Viewport 대상은 연속하여 로딩된 범위여야 하며 미로딩 데이터를 요청하거나 캐시 공백을 건너뛰지 않습니다. Parser에는 절대 Viewport 인덱스를 전달합니다. 드래그 중 캐시/모델 교체는 취소 처리하며 영속 저장과 재조회는 애플리케이션이 담당합니다.
 
 [Paste & Fill Handle Playground](http://127.0.0.1:4002/examples/fill-handle)
