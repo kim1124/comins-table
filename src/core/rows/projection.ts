@@ -1,6 +1,7 @@
 import type { CominsPaginationState, CominsRowId, CominsSortModel, CominsTableColumn } from "../model";
 import type { CominsGroupingProjectionEntry, projectCominsGroups } from "./grouping";
 import { sortCominsTreeSiblings, type CominsTreeNode } from "../../tree";
+import { createCominsFieldPathReader } from "../state/access";
 
 type Source<TData> = { rows: readonly TData[]; rowIds: readonly CominsRowId[] };
 export type CoreDataEntry<TData> = {
@@ -72,20 +73,20 @@ export function projectCoreRows<TData, TGroup = unknown>(input: CoreProjectionIn
   };
 }
 
-function getTreeNestedFieldValue(row: unknown, field: string): unknown {
-  return field.split(".").reduce<unknown>((value, key) => value == null || typeof value !== "object" ? undefined : (value as Record<string, unknown>)[key], row);
-}
 function compareTreeValues(left: unknown, right: unknown) {
   return typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""));
 }
 export function getSortedCoreTree<TData>(data: readonly CominsTreeNode<TData>[], columns: readonly CominsTableColumn<TData>[], sortModel: CominsSortModel) {
   if (sortModel.length === 0) return data;
+  const readFields = sortModel.map(() => createCominsFieldPathReader());
   return sortCominsTreeSiblings(data, (leftRow, rightRow) => {
-    for (const rule of sortModel) {
+    for (let ruleIndex = 0; ruleIndex < sortModel.length; ruleIndex++) {
+      const rule = sortModel[ruleIndex]!;
       const column = columns.find(candidate => (candidate.id ?? candidate.field) === rule.columnId);
       if (!column?.sort) continue;
-      const leftValue = getTreeNestedFieldValue(leftRow, column.field);
-      const rightValue = getTreeNestedFieldValue(rightRow, column.field);
+      const readField = readFields[ruleIndex]!;
+      const leftValue = readField(leftRow, column.field);
+      const rightValue = readField(rightRow, column.field);
       const result = typeof column.sort === "function" ? column.sort(leftValue, rightValue, leftRow, rightRow) : compareTreeValues(leftValue, rightValue);
       if (result !== 0) return rule.direction === "desc" ? result * -1 : result;
     }

@@ -35,6 +35,21 @@ export function getCominsFieldPathValue(row: unknown, path: string | readonly st
   return value;
 }
 
+/** Reads `field` paths with a one-slot cache: the parsed path is reused only while the field string is unchanged. */
+export function createCominsFieldPathReader() {
+  let hasPath = false;
+  let cachedField = "";
+  let cachedPath: readonly string[] = [];
+  return (row: unknown, field: string): unknown => {
+    if (!hasPath || field !== cachedField) {
+      cachedPath = field.split(".");
+      cachedField = field;
+      hasPath = true;
+    }
+    return getCominsFieldPathValue(row, cachedPath);
+  };
+}
+
 export function getNestedFieldValue(row: unknown, field: string): unknown {
   return getCominsFieldPathValue(row, field.split("."));
 }
