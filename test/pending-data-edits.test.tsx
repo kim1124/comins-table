@@ -327,10 +327,11 @@ describe.each([false, true])("committing a cell input while the table receives n
   it.each([
     { by: "Enter", grouped: false }, { by: "blur", grouped: false }, { by: "Enter", grouped: true }, { by: "blur", grouped: true },
   ] as const)("keeps the new data and still reports the value on $by (grouped: $grouped)", ({ by, grouped }) => {
-    const changed = vi.fn<(rows: Row[]) => void>(), valueChanged = vi.fn();
+    const changed = vi.fn<(rows: Row[]) => void>(), valueChanged = vi.fn(), componentChanged = vi.fn();
     let inFirstCommit: (() => void) | null = null;
     const inputColumns = [{ field: "name", cell: { components: [
-      { type: "input", props: ({ value }: { value: unknown }) => ({ value: String(value) }), onValueChange: ({ value }: { value: string }) => valueChanged(value) },
+      { type: "input", props: ({ value }: { value: unknown }) => ({ value: String(value) }), onChange: () => componentChanged(),
+        onValueChange: ({ value }: { value: string }) => valueChanged(value) },
     ] } }, { field: "id" }];
     function Parent({ data }: { data: Row[] }) {
       useLayoutEffect(() => { const run = inFirstCommit; inFirstCommit = null; run?.(); });
@@ -349,6 +350,7 @@ describe.each([false, true])("committing a cell input while the table receives n
     expect(commit).toHaveBeenCalledOnce();
     expect(changed).not.toHaveBeenCalled();
     expect(valueChanged.mock.calls).toEqual([["typed"]]);
+    expect(componentChanged).toHaveBeenCalledOnce();
 
     // 조정 뒤의 같은 편집은 새 data에 한 번 반영한다.
     act(() => click(host.querySelector("[data-testid='cell-a-id']")!));
