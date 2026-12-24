@@ -90,7 +90,7 @@ tableRef.current?.expandGroups(["east"]);
 tableRef.current?.foldGroups(["west"]);
 ```
 
-Omitting IDs targets all current Groups. An empty ID array is a no-op and unknown IDs are ignored. Methods taken from `ref.current` and called later use the latest Groups, `expandedGroupIds` and callback; calls after the Table unmounts are ignored. Tree Grid continues to use the separate `expand` and `fold` methods.
+Omitting IDs targets all current Groups. An empty ID array is a no-op and unknown IDs are ignored. Methods taken from `ref.current` and called later use the latest Groups, `expandedGroupIds` and callback; calls while the Table is unmounted or hidden by React `Activity` are ignored. Tree Grid continues to use the separate `expand` and `fold` methods.
 
 ## Group Row and custom content
 

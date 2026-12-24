@@ -90,7 +90,7 @@ tableRef.current?.expandGroups(["east"]);
 tableRef.current?.foldGroups(["west"]);
 ```
 
-ID를 생략하면 현재 Group 전체가 대상입니다. 빈 ID 배열은 no-op이며 unknown ID는 무시합니다. `ref.current`에서 꺼내 두었다가 나중에 호출해도 최신 Group, `expandedGroupIds`, callback을 사용하며, 표가 언마운트된 뒤의 호출은 무시합니다. Tree Grid는 별도 `expand`, `fold` 메서드를 계속 사용합니다.
+ID를 생략하면 현재 Group 전체가 대상입니다. 빈 ID 배열은 no-op이며 unknown ID는 무시합니다. `ref.current`에서 꺼내 두었다가 나중에 호출해도 최신 Group, `expandedGroupIds`, callback을 사용하며, 표가 언마운트됐거나 React `Activity`로 숨겨진 동안의 호출은 무시합니다. Tree Grid는 별도 `expand`, `fold` 메서드를 계속 사용합니다.
 
 ## Group Row와 custom content
 
