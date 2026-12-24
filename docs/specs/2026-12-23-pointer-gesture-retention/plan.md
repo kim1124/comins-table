@@ -13,8 +13,9 @@
   - 한계: 새 `data`를 받는 커밋에서 표보다 앞선 형제의 layout cleanup이나 insertion effect가 부른 호출은 막지 못한다. 표가 막기 시작하기 전에 실행되기 때문이다.
 - Q5: 셀 `input`도 같은 순간의 Enter·blur는 행에 적용하지 않고 새 `data`를 보존한다. `onChange`/`onValueChange`는 그대로 호출한다.
 - Q6: Tree 행 이동은 표가 새 트리를 반영하기 전에 놓으면 `cancelled`/`stale-target`으로 끝낸다. 보이는 행이 같은 새 트리·Viewport snapshot이 도착한 순간의 셀 편집은 새 모델에 적용한다. Q4의 한계(앞선 형제의 layout cleanup·insertion effect)는 같고, 표 안 셀의 layout·ref cleanup에서 부른 채우기·붙여넣기도 이전 모델을 넘길 수 있다.
-  - 미결정: `ref.current`에서 미리 꺼내 둔 `expand`/`fold`는 data 갱신 순간이 아니어도 꺼낸 시점의 트리를 넘긴다. 고치면 평상시 동작이 바뀌므로 이번에 고치지 않았다. 꺼내 둔 `expandGroups`/`foldGroups`도 이전 펼침 목록을 넘긴다(코드로 확인).
   - 앱 계약: Viewport에서 `onChangeData` 값을 함수형 갱신 없이 저장하면 먼저 큐에 든 응답을 덮어쓸 수 있다. 25번 가이드가 함수형 갱신을 안내한다.
+- Q7: `ref.current`에서 꺼내 둔 `expand`, `fold`, `expandGroups`, `foldGroups`는 항상 최신 트리·그룹·펼침 목록·콜백으로 동작한다. 표가 언마운트됐거나 숨겨진 동안의 호출은 무시한다. `ref.current`에서 매번 읽는 호출은 그대로다.
+  - 한계: 한 이벤트에서 렌더 없이 `fold(["a"])`, `fold(["b"])`를 연달아 부르면 뒤 호출이 앞 결과를 덮는다. 펼침 상태를 앱이 제어하기 때문이며 이번 범위가 아니다.
 
 ## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)
 

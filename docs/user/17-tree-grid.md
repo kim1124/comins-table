@@ -84,7 +84,7 @@ tableRef.current?.expand(); // expand all branches
 tableRef.current?.fold(); // fold all branches
 ```
 
-Expanding a descendant is blocked while an ancestor remains folded. Include the folded ancestor and descendant in the same `expand` call when both must open together. The methods are safe no-ops on a flat table.
+Expanding a descendant is blocked while an ancestor remains folded. Include the folded ancestor and descendant in the same `expand` call when both must open together. The methods are safe no-ops on a flat table. Methods taken from `ref.current` and called later use the latest `data` and `onChangeData`; calls after the Table unmounts are ignored.
 
 ## Styles, components, and renderers
 

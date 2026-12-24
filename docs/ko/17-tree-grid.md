@@ -84,7 +84,7 @@ tableRef.current?.expand(); // 전체 branch 펼치기
 tableRef.current?.fold(); // 전체 branch 접기
 ```
 
-상위 node가 접힌 상태에서는 하위 node만 펼치는 요청을 차단한다. 접힌 상위와 하위를 함께 열어야 하면 같은 `expand` 호출의 배열에 두 id를 모두 포함한다. Flat Table에서 이 method를 호출하면 안전하게 아무 작업도 하지 않는다.
+상위 node가 접힌 상태에서는 하위 node만 펼치는 요청을 차단한다. 접힌 상위와 하위를 함께 열어야 하면 같은 `expand` 호출의 배열에 두 id를 모두 포함한다. Flat Table에서 이 method를 호출하면 안전하게 아무 작업도 하지 않는다. `ref.current`에서 꺼내 두었다가 나중에 호출해도 최신 `data`와 `onChangeData`를 사용하며, 표가 언마운트된 뒤의 호출은 무시한다.
 
 ## Style, Component, Renderer
 

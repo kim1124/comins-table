@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { JSDOM } from "jsdom";
-import { createElement } from "react";
+import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { build } from "vite";
@@ -71,6 +71,7 @@ globalThis.window = window;
 const root = createRoot(document.querySelector("div"));
 const getRowId = row => row.id;
 const columns = [{ field: "name", label: "Name" }];
+const tableRef = createRef();
 const callback = generation => () => generation;
 
 let retainHandlers = false;
@@ -83,7 +84,7 @@ function render(generation) {
   const child = { id: `child-${generation}`, name: `child-${generation}` };
   const data = [{ item: { id: "parent", name: `parent-${generation}` }, expand: false, children: [{ item: child }] }];
   const onChangeData = callback(generation);
-  flushSync(() => root.render(createElement(CominsTable, { tree: true, columns, data, getRowId, onChangeData })));
+  flushSync(() => root.render(createElement(CominsTable, { ref: tableRef, tree: true, columns, data, getRowId, onChangeData })));
   return Object.entries({ data, child, onChangeData }).map(([name, value]) => [name, new WeakRef(value)]);
 }
 
@@ -110,12 +111,15 @@ try {
   assert.deepEqual(reachable(replaced), [], "The original disclosure callbacks retain the replaced Tree props");
   assert.deepEqual(reachable(current), current.map(([name]) => name));
 
+  const { expand, fold, expandGroups, foldGroups } = tableRef.current;
+  const copied = [expand, fold, expandGroups, foldGroups];
   flushSync(() => root.render(createElement("p", null, "Tree removed")));
   await setImmediate();
   flushSync(() => root.render(createElement("p", null, "Next view")));
   await collect();
   assert.equal(handlers.length, 3, "Keep the original disclosure callbacks alive through both collections");
-  assert.deepEqual(reachable(current), [], "The retained disclosure callbacks must release the unmounted Tree props");
+  assert.deepEqual(reachable(current), [], "The retained disclosure callbacks and copied ref methods must release the unmounted Tree props");
+  for (const method of copied) assert.equal(method(), undefined);
 } finally {
   root.unmount();
   delete globalThis[retain];

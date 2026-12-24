@@ -102,6 +102,7 @@ import {
   normalizeCominsRowGrouping,
   orderCominsGroupModel,
   projectCominsGroups,
+  type CominsOrderedGroupModel,
 } from "./grouping";
 import {
   getCominsFilteredRowIndexes,
@@ -667,15 +668,98 @@ export type CominsTableRef<TData = unknown> = {
 };
 
 type CominsHandleOwner<TData> = {
-  current: WeakMap<object, CominsTableRef<TData>> | null;
+  current: WeakMap<object, Omit<CominsTableRef<TData>, keyof CominsExpansionActions>> | null;
 };
 
-function exposeCominsHandle<TData>(owner: CominsHandleOwner<TData>, implementation: CominsTableRef<TData>): CominsTableRef<TData> {
+type CominsExpansionActions = Pick<CominsTableRef<unknown>, "expand" | "expandGroups" | "fold" | "foldGroups">;
+
+/** Publishes the expansion methods of the latest commit. The app controls the tree and the expanded ids, so copied methods must not send back older ones. */
+function createCominsExpansionOwnerEffect<TData, TGroup>(
+  expansionOwner: TableLifecycleRef<CominsExpansionActions | null>,
+  treeContext: CominsTreeRenderContext<TData> | undefined,
+  rowGrouping: CominsRowGroupingConfig<TData, TGroup> | undefined,
+  orderedGroupModel: CominsOrderedGroupModel<TGroup> | null,
+  normalizedExpandedGroupIds: readonly CominsRowId[],
+): React.EffectCallback {
+  return () => {
+    expansionOwner.current = {
+      expand: (nodeIds) => treeContext?.onExpand(nodeIds),
+      expandGroups: (groupIds) => {
+        const onChangeExpandedGroupIds = rowGrouping?.onChangeExpandedGroupIds;
+
+        if (!orderedGroupModel || typeof onChangeExpandedGroupIds !== "function") {
+          return;
+        }
+
+        const requestedIds = groupIds === undefined
+          ? orderedGroupModel.groupIds
+          : groupIds.filter((groupId) => orderedGroupModel.groupsById.has(groupId));
+
+        if (requestedIds.length === 0) {
+          return;
+        }
+
+        const nextGroupIds = [...normalizedExpandedGroupIds];
+        const nextGroupIdSet = new Set(nextGroupIds);
+
+        for (const groupId of requestedIds) {
+          if (!nextGroupIdSet.has(groupId)) {
+            nextGroupIdSet.add(groupId);
+            nextGroupIds.push(groupId);
+          }
+        }
+
+        if (nextGroupIds.length !== normalizedExpandedGroupIds.length) {
+          onChangeExpandedGroupIds(nextGroupIds);
+        }
+      },
+      fold: (nodeIds) => treeContext?.onFold(nodeIds),
+      foldGroups: (groupIds) => {
+        const onChangeExpandedGroupIds = rowGrouping?.onChangeExpandedGroupIds;
+
+        if (!orderedGroupModel || typeof onChangeExpandedGroupIds !== "function") {
+          return;
+        }
+
+        if (groupIds === undefined) {
+          if (normalizedExpandedGroupIds.length > 0) {
+            onChangeExpandedGroupIds([]);
+          }
+          return;
+        }
+
+        if (groupIds.length === 0) {
+          return;
+        }
+
+        const groupIdSet = new Set(
+          groupIds.filter((groupId) => orderedGroupModel.groupsById.has(groupId)),
+        );
+        const nextGroupIds = normalizedExpandedGroupIds.filter(
+          (groupId) => !groupIdSet.has(groupId),
+        );
+
+        if (nextGroupIds.length !== normalizedExpandedGroupIds.length) {
+          onChangeExpandedGroupIds(nextGroupIds);
+        }
+      },
+    };
+    return () => { expansionOwner.current = null; };
+  };
+}
+
+function exposeCominsHandle<TData>(
+  owner: CominsHandleOwner<TData>,
+  expansionOwner: TableLifecycleRef<CominsExpansionActions | null>,
+  implementation: Omit<CominsTableRef<TData>, keyof CominsExpansionActions>,
+): CominsTableRef<TData> {
   // Copied methods capture only the owner and token. Unmount drops all implementations.
   const token = {};
   owner.current ??= new WeakMap();
   owner.current.set(token, implementation);
   const get = () => owner.current?.get(token);
+  // The owner is empty while the Table is unmounted or hidden.
+  const getExpansion = () => owner.current ? expansionOwner.current : null;
   return {
     releaseFocus: () => get()?.releaseFocus() ?? false,
     copySelection: (target) => get()?.copySelection(target) ?? Promise.resolve(null),
@@ -684,10 +768,10 @@ function exposeCominsHandle<TData>(owner: CominsHandleOwner<TData>, implementati
     getSelectedCells: () => get()?.getSelectedCells() ?? [],
     getSelection: () => get()?.getSelection() ?? { cell: null, range: null, rowIds: [] },
     clearSort: () => get()?.clearSort(),
-    expand: (ids) => get()?.expand(ids),
-    expandGroups: (ids) => get()?.expandGroups(ids),
-    fold: (ids) => get()?.fold(ids),
-    foldGroups: (ids) => get()?.foldGroups(ids),
+    expand: (ids) => getExpansion()?.expand(ids),
+    expandGroups: (ids) => getExpansion()?.expandGroups(ids),
+    fold: (ids) => getExpansion()?.fold(ids),
+    foldGroups: (ids) => getExpansion()?.foldGroups(ids),
     getColumnLayout: () => get()?.getColumnLayout() ?? { columns: {}, order: [] },
     getSortModel: () => get()?.getSortModel() ?? [],
     getSortState: () => get()?.getSortState() ?? null,
@@ -2994,7 +3078,8 @@ function CominsTableInner<TData, TGroup>(
   const horizontalScrollbarRef = useRef<HTMLDivElement | null>(null);
   const synchronizedScrollLeftRef = useRef(0);
   const tableRootRef = useRef<HTMLDivElement | null>(null);
-  const handleOwner = useRef<WeakMap<object, CominsTableRef<TData>> | null>(null);
+  const handleOwner = useRef<CominsHandleOwner<TData>["current"]>(null);
+  const expansionOwner = useRef<CominsExpansionActions | null>(null);
   const changeCallbacksRef = CominsLifetime.useCommittedTableChangeCallbacks<TData>({
     onChangeColumnLayout,
     onChangeData,
@@ -5139,9 +5224,14 @@ function CominsTableInner<TData, TGroup>(
     };
   };
 
+  // Before layout effects of earlier siblings, which can call methods copied from the ref.
+  useInsertionEffect(
+    CominsLifetime.createCominsExpansionOwnerEffect(expansionOwner, treeContext, rowGrouping, orderedGroupModel, normalizedExpandedGroupIds),
+    [treeContext, rowGrouping, orderedGroupModel, normalizedExpandedGroupIds],
+  );
   useImperativeHandle(
     tableRef,
-    () => CominsLifetime.exposeCominsHandle(handleOwner, {
+    () => CominsLifetime.exposeCominsHandle(handleOwner, expansionOwner, {
       releaseFocus: () => {
         const root = tableRootRef.current;
         const doc = root?.ownerDocument;
@@ -5174,66 +5264,6 @@ function CominsTableInner<TData, TGroup>(
           range: selection.range ? { anchor: { ...selection.range.anchor }, focus: { ...selection.range.focus } } : null };
       },
       clearSort: () => commitState((current) => clearCominsSortState(current)),
-      expand: (nodeIds) => treeContext?.onExpand(nodeIds),
-      expandGroups: (groupIds) => {
-        const onChangeExpandedGroupIds = rowGrouping?.onChangeExpandedGroupIds;
-
-        if (!orderedGroupModel || typeof onChangeExpandedGroupIds !== "function") {
-          return;
-        }
-
-        const requestedIds = groupIds === undefined
-          ? orderedGroupModel.groupIds
-          : groupIds.filter((groupId) => orderedGroupModel.groupsById.has(groupId));
-
-        if (requestedIds.length === 0) {
-          return;
-        }
-
-        const nextGroupIds = [...normalizedExpandedGroupIds];
-        const nextGroupIdSet = new Set(nextGroupIds);
-
-        for (const groupId of requestedIds) {
-          if (!nextGroupIdSet.has(groupId)) {
-            nextGroupIdSet.add(groupId);
-            nextGroupIds.push(groupId);
-          }
-        }
-
-        if (nextGroupIds.length !== normalizedExpandedGroupIds.length) {
-          onChangeExpandedGroupIds(nextGroupIds);
-        }
-      },
-      fold: (nodeIds) => treeContext?.onFold(nodeIds),
-      foldGroups: (groupIds) => {
-        const onChangeExpandedGroupIds = rowGrouping?.onChangeExpandedGroupIds;
-
-        if (!orderedGroupModel || typeof onChangeExpandedGroupIds !== "function") {
-          return;
-        }
-
-        if (groupIds === undefined) {
-          if (normalizedExpandedGroupIds.length > 0) {
-            onChangeExpandedGroupIds([]);
-          }
-          return;
-        }
-
-        if (groupIds.length === 0) {
-          return;
-        }
-
-        const groupIdSet = new Set(
-          groupIds.filter((groupId) => orderedGroupModel.groupsById.has(groupId)),
-        );
-        const nextGroupIds = normalizedExpandedGroupIds.filter(
-          (groupId) => !groupIdSet.has(groupId),
-        );
-
-        if (nextGroupIds.length !== normalizedExpandedGroupIds.length) {
-          onChangeExpandedGroupIds(nextGroupIds);
-        }
-      },
       getColumnLayout: () => serializeCominsColumnLayout(committedTable),
       getSortModel: () => committedTable.sortModel,
       getSortState: () => committedTable.sort,
@@ -7481,6 +7511,7 @@ const CominsLifetime = Object.freeze({
   boxCominsTable,
   useCominsRenderTable,
   createCominsDetailFocusRestorer,
+  createCominsExpansionOwnerEffect,
   exposeCominsHandle,
   createViewportMeasurementEffect,
   createTablePointerGestureCleanupEffect,
