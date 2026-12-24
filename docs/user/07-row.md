@@ -54,7 +54,7 @@ Rows support click, double click, keyboard payloads, context menus, selection, a
 
 `onRowDrag` and `onAfterDragRow` always use the callbacks from the latest render, and their `row` is the current Row, not the one from the start of the drag. When the Row was removed, `row` holds its last value. While sorting, a collapsed Group, pagination, or filtering hides the dragged Row, `row.index` keeps the last position it was displayed at.
 
-A drop can also end with `result: "rejected"` and `reason: "stale-target"` when it lands while the Table is still applying new `data`.
+A drop can also end with `result: "rejected"` and `reason: "stale-target"` when it lands while the Table is still applying new `data`. Passing a new array on every render counts as new `data` even if its contents are the same, so keep the array reference stable while the Rows do not change.
 
 Without `getRowId`, a Row's ID is its position in `data`, so the Table cannot tell that a Row in the middle was removed: the drag continues with the Row that took its position. Provide `getRowId` when `data` can change during a drag.
 
