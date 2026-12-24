@@ -3446,6 +3446,8 @@ function CominsTableInner<TData, TGroup>(
       previousInput.pagination === effectivePagination &&
       previousInput.showHeader === showHeader
     ) {
+      // Data replaced while hidden can return to the reconciled input before this effect runs again.
+      rowsPendingRef.current = false;
       return;
     }
 
@@ -6998,7 +7000,7 @@ function CominsTableInner<TData, TGroup>(
       style={{ ...currentTheme.style, ...style }}
       tabIndex={-1}
     >
-      {rowsPending || (!groupingRequested && state.rows !== effectiveData) ? (
+      {rowsPending || !groupingRequested ? (
         <CominsRowsPending
           data={effectiveData} grouped={groupingRequested} pagination={effectivePagination}
           pendingRef={rowsPendingRef} reconciledRef={stateInputRef} tableRef={stateRef}
