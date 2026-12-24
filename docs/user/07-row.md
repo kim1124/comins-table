@@ -52,7 +52,9 @@ Rows support click, double click, keyboard payloads, context menus, selection, a
 
 `CominsBeforeRowDragPayload`, `CominsRowDragPayload`, and `CominsAfterDragRowPayload` keep the typed source Row, optional source Group/Table identity, pointer event, and target identity. Returning `false` from the before callback never mutates Rows. Same-Table, cross-Group, and Cross-Table Row gestures use the same lifecycle contract; Cross-Table model updates still belong to the Coordinator.
 
-`onRowDrag` and `onAfterDragRow` always use the callbacks from the latest render, and their `row` is the current Row, not the one from the start of the drag. When the Row was removed, `row` holds its last value.
+`onRowDrag` and `onAfterDragRow` always use the callbacks from the latest render, and their `row` is the current Row, not the one from the start of the drag. When the Row was removed, `row` holds its last value. While sorting, a collapsed Group, pagination, or filtering hides the dragged Row, `row.index` keeps the last position it was displayed at.
+
+A drop can also end with `result: "rejected"` and `reason: "stale-target"` when it lands while the Table is still applying new `data`.
 
 Without `getRowId`, a Row's ID is its position in `data`, so the Table cannot tell that a Row in the middle was removed: the drag continues with the Row that took its position. Provide `getRowId` when `data` can change during a drag.
 

@@ -741,6 +741,123 @@ it("transfers or cancels a cross-table row drag after its source is replaced", (
   expect(liveGestureEvents()).toEqual([]);
 });
 
+it.each([
+  { source: "removed", ids: ["b", "c"], transfers: 0, end: { result: "rejected", reason: "stale-target" } },
+  { source: "kept", ids: ["c", "a", "b"], transfers: 1, end: { result: "moved", reason: "drop" } },
+])("handles a cross-table row drop between the table update and its display when the row is $source", ({ ids, transfers, end }) => {
+  const onTransfer = vi.fn(), onAfterDragRow = vi.fn();
+  const coordinator = createCominsTableTransferCoordinator<Row>({ onTransfer });
+  const columns = createColumns("1"), targetRows = createRows("t", ["x", "y"]);
+  let replace = (_: Row[]) => {};
+  function Consumer() {
+    const [data, setData] = useState(() => createRows("1"));
+    replace = setData;
+    // 부모의 effect는 표가 새 데이터를 받아들인 뒤, 새 행을 그리기 전에 실행된다.
+    useEffect(() => { if (data[0]!.city === "2") window.dispatchEvent(new MouseEvent("pointerup")); }, [data]);
+    return <>
+      <CominsTable columns={columns} data={data} getRowId={getRowId} {...draggable} onAfterDragRow={onAfterDragRow}
+        tableTransfer={{ coordinator, scope: "drag", tableId: "source" }} />
+      <CominsTable columns={columns} data={targetRows} getRowId={getRowId} tableTransfer={{ coordinator, scope: "drag", tableId: "target" }} />
+    </>;
+  }
+  act(() => root.render(<Consumer />));
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = find("cell-x-name");
+  fire(window, "pointermove");
+  expect(find("row-x").dataset.cominsRowDropValid).toBe("true");
+  act(() => replace(createRows("2", ids)));
+  expect(onTransfer).toHaveBeenCalledTimes(transfers);
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(end));
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it("stops auto-scrolling the target table when a cross-table row drag loses its row", () => {
+  const onAfterDragRow = vi.fn();
+  const coordinator = createCominsTableTransferCoordinator<Row>({ onTransfer: vi.fn() });
+  const columns = createColumns("1"), targetRows = createRows("t", ["x", "y"]);
+  const show = (data: Row[]) => act(() => root.render(<StrictMode>
+    <CominsTable columns={columns} data={data} getRowId={getRowId} {...draggable} onAfterDragRow={onAfterDragRow}
+      tableTransfer={{ coordinator, scope: "drag", tableId: "source" }} />
+    <CominsTable columns={columns} data={targetRows} getRowId={getRowId} tableTransfer={{ coordinator, scope: "drag", tableId: "target" }} />
+  </StrictMode>));
+  show(createRows("1"));
+  const frames = trackAutoScroll(host.querySelectorAll<HTMLElement>(".comins-table__body-viewport")[1]!);
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = find("cell-x-name");
+  fireAt("pointermove", 95);
+  expect(frames()).toBe(1);
+  show(createRows("2", ["b", "c"]));
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason: "stale-target" }));
+  expect({ events: liveGestureEvents(), frames: frames() }).toEqual({ events: [], frames: 0 });
+});
+
+/** 행마다 같은 ID의 그룹에 넣은 두 표를 그린다. onCommit은 원본 데이터가 바뀐 커밋의 단계마다 불린다. */
+function createGroupTables(targetIds: string[], canTransfer = () => true) {
+  const onTransfer = vi.fn(), onChangeGroups = vi.fn();
+  const coordinator = createCominsTableTransferCoordinator<Row, RowGroup>({ onTransfer });
+  let onCommit: (phase: string) => void = () => {};
+  function Name({ value }: { value: string }) {
+    useLayoutEffect(() => onCommit("cell layout"), [value]);
+    return value;
+  }
+  const columns = [{ ...createColumns("1")[0]!, cell: { renderer: ({ value }: { value: unknown }) => <Name value={String(value)} /> } }];
+  const table = (tableId: string, data: Row[], groups: RowGroup[], props: object = {}) => <CominsTable {...{
+    columns, data, getRowId, tableTransfer: { coordinator, scope: "drag", tableId, ...props },
+    rowGrouping: {
+      expandedGroupIds: groups.map(group => group.id), getGroupId: (group: RowGroup) => group.id, getRowGroupId: getRowId, groupDraggable: true, groups,
+      ...(tableId === "source" ? { onChangeGroups } : {}),
+    },
+  } as unknown as CominsTableProps<Row>} />;
+  const targetRows = createRows("t", targetIds), targetGroups = createRowGroups("t", targetIds);
+  function Parent({ data, groups }: { data: Row[]; groups: RowGroup[] }) {
+    useLayoutEffect(() => onCommit("parent layout"), [data]);
+    useEffect(() => onCommit("parent effect"), [data]);
+    return <>{table("source", data, groups)}{table("target", targetRows, targetGroups, { canTransfer })}</>;
+  }
+  const show = (version: string, ids?: string[], commit: (phase: string) => void = () => {}) => {
+    const data = createRows(version, ids), groups = createRowGroups(version, ids);
+    onCommit = commit;
+    act(() => root.render(<StrictMode><Parent data={data} groups={groups} /></StrictMode>));
+    return { data, groups };
+  };
+  const targetGroup = (id: string) => host.querySelectorAll("[data-comins-table-instance-id]")[1]!.querySelector<HTMLElement>(`[data-testid="group-row-${id}"]`)!;
+  return { onChangeGroups, onTransfer, show, targetGroup };
+}
+
+it("transfers the current row group and rows after the source is replaced", () => {
+  const { onChangeGroups, onTransfer, show, targetGroup } = createGroupTables(["x", "y"]);
+  show("1");
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = targetGroup("x");
+  vi.spyOn(hit, "getBoundingClientRect").mockReturnValue({ top: 10, height: 10 } as DOMRect);
+  fire(window, "pointermove");
+  const { data, groups } = show("2", ["b", "a", "c"]);
+  expect(liveGestureEvents()).toEqual(gestureEvents);
+  fire(window, "pointerup");
+  expect(onTransfer).toHaveBeenCalledOnce();
+  const { source, target } = onTransfer.mock.calls[0]![0];
+  expect(source).toMatchObject({ data: [data[0], data[2]], groups: [groups[0], groups[2]] });
+  expect(target.groups[0]).toBe(groups[1]);
+  expect(target.data).toContain(data[1]);
+  expect(onChangeGroups).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it.each(["cell layout", "parent layout", "parent effect"])("does not transfer a removed row group that is dropped from a %s of the first commit", phase => {
+  const { onChangeGroups, onTransfer, show, targetGroup } = createGroupTables(["x", "y"]);
+  show("1");
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = targetGroup("x");
+  fire(window, "pointermove");
+  expect(hit.getAttribute("data-comins-group-drop-valid")).toBe("true");
+  let dropped = 0;
+  show("2", ["b", "c"], current => { if (current === phase && dropped++ === 0) window.dispatchEvent(new MouseEvent("pointerup")); });
+  expect(dropped).toBeGreaterThan(0);
+  expect(onTransfer).not.toHaveBeenCalled();
+  expect(onChangeGroups).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
 // 그룹 표는 새 행을 먼저 그리고, 표의 상태는 한 단계 뒤에 새 행으로 바꾼다. 그 사이와 이후의 드롭을 본다.
 describe.each([false, true])("replacing data and groups together during a drag (StrictMode: %s)", strict => {
   let inCellLayout: (() => void) | null = null;

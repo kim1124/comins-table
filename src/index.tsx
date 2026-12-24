@@ -6070,6 +6070,12 @@ function CominsTableInner<TData, TGroup>(
       return ["rejected", "invalid-target"];
     }
 
+    const { rowIds } = state, { rowIds: currentRowIds } = stateRef.current, { targetDataIndex } = moveState;
+    // 화면과 표의 상태 중 한쪽에서만 사라진 행도 다른 표로 보내지 않는다.
+    if (!rowIds.includes(sourceRowId) || !currentRowIds.includes(sourceRowId)) {
+      return ["rejected", "stale-target"];
+    }
+
     if (moveState.targetTableId && crossTarget && normalizedTableTransfer) {
       const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
       const targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId);
@@ -6128,11 +6134,9 @@ function CominsTableInner<TData, TGroup>(
       return ["rejected", "stale-target"];
     }
 
-    const { rowIds } = state, { rowIds: currentRowIds } = stateRef.current, { targetDataIndex } = moveState;
     // 화면과 표의 상태 중 한쪽만 새 데이터이면 사용자가 고른 위치와 실제 위치가 다를 수 있다.
     if (
       rowsPendingRef.current ||
-      !rowIds.includes(sourceRowId) || !currentRowIds.includes(sourceRowId) ||
       (targetDataIndex !== undefined && rowIds[targetDataIndex] !== currentRowIds[targetDataIndex])
     ) {
       return ["rejected", "stale-target"];
