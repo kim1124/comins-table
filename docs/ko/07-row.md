@@ -42,7 +42,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 
 `onRowDrag`와 `onAfterDragRow`는 항상 최신 render의 callback을 호출하고, `row`는 drag를 시작할 때의 Row가 아니라 현재 Row다. Row가 사라졌으면 `row`는 마지막 값이다. 정렬, 접힌 Group, pagination, filter로 끌던 Row가 화면에서 빠져 있는 동안 `row.index`는 마지막으로 보이던 위치를 유지한다.
 
-새 `data`가 화면에 모두 반영되기 전에 놓으면 `result: "rejected"`, `reason: "stale-target"`으로 끝날 수 있다.
+새 `data`가 화면에 모두 반영되기 전에 놓으면 `result: "rejected"`, `reason: "stale-target"`으로 끝날 수 있다. render마다 새 배열을 넘기면 내용이 같아도 새 `data`로 보므로, Row가 바뀌지 않았으면 같은 배열 참조를 유지한다.
 
 `getRowId`가 없으면 `data` 안의 위치가 Row ID이므로 중간 Row가 삭제된 것을 알 수 없다. 이때 drag는 그 위치로 옮겨 온 Row로 계속된다. drag 중에 `data`가 바뀔 수 있으면 `getRowId`를 지정한다.
 

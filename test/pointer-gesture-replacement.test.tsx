@@ -744,9 +744,9 @@ it("transfers or cancels a cross-table row drag after its source is replaced", (
 });
 
 it.each([
-  { source: "removed", ids: ["b", "c"], transfers: 0, end: { result: "rejected", reason: "stale-target" } },
-  { source: "kept", ids: ["c", "a", "b"], transfers: 1, end: { result: "moved", reason: "drop" } },
-])("handles a cross-table row drop between the table update and its display when the row is $source", ({ ids, transfers, end }) => {
+  { source: "removed", ids: ["b", "c"] },
+  { source: "kept", ids: ["c", "a", "b"] },
+])("rejects a cross-table row drop between the table update and its display when the row is $source", ({ ids }) => {
   const onTransfer = vi.fn(), onAfterDragRow = vi.fn();
   const coordinator = createCominsTableTransferCoordinator<Row>({ onTransfer });
   const columns = createColumns("1"), targetRows = createRows("t", ["x", "y"]);
@@ -768,8 +768,8 @@ it.each([
   fire(window, "pointermove");
   expect(find("row-x").dataset.cominsRowDropValid).toBe("true");
   act(() => replace(createRows("2", ids)));
-  expect(onTransfer).toHaveBeenCalledTimes(transfers);
-  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(end));
+  expect(onTransfer).not.toHaveBeenCalled();
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
   expect(liveGestureEvents()).toEqual([]);
 });
 
@@ -804,9 +804,10 @@ function createGroupTables(targetIds: string[], canTransfer = () => true) {
   }
   const columns = [{ ...createColumns("1")[0]!, cell: { renderer: ({ value }: { value: unknown }) => <Name value={String(value)} /> } }];
   const table = (tableId: string, data: Row[], groups: RowGroup[], props: object = {}) => <CominsTable {...{
-    columns, data, getRowId, tableTransfer: { coordinator, scope: "drag", tableId, ...props },
+    columns, data, getRowId, ...draggable, tableTransfer: { coordinator, scope: "drag", tableId, ...props },
     rowGrouping: {
       expandedGroupIds: groups.map(group => group.id), getGroupId: (group: RowGroup) => group.id, getRowGroupId: getRowId, groupDraggable: true, groups,
+      setRowGroupId: ({ row }: { row: Row }) => row,
       ...(tableId === "source" ? { onChangeGroups } : {}),
     },
   } as unknown as CominsTableProps<Row>} />;
@@ -857,6 +858,21 @@ it.each(["cell layout", "parent layout", "parent effect"])("does not transfer a 
   expect(dropped).toBeGreaterThan(0);
   expect(onTransfer).not.toHaveBeenCalled();
   expect(onChangeGroups).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+// 그룹 표는 첫 커밋부터 새 행을 그리므로 다른 표로 보내도 새 data를 덮어쓰지 않는다.
+it("transfers the current row of a grouped table from a parent layout effect of the first commit", () => {
+  const { onTransfer, show, targetGroup } = createGroupTables(["x", "y"]);
+  show("1");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = targetGroup("x");
+  fire(window, "pointermove");
+  let dropped = 0;
+  const { data } = show("2", undefined, phase => { if (phase === "parent layout" && dropped++ === 0) window.dispatchEvent(new MouseEvent("pointerup")); });
+  expect(onTransfer).toHaveBeenCalledOnce();
+  expect(onTransfer.mock.calls[0]![0].source.data).toEqual([data[1], data[2]]);
+  expect(onTransfer.mock.calls[0]![0].target.data).toContain(data[0]);
   expect(liveGestureEvents()).toEqual([]);
 });
 
@@ -975,5 +991,163 @@ describe.each([false, true])("replacing data and groups together during a drag (
     expect(onAfterDragRow).toHaveBeenCalledOnce();
     expect(onChangeData).not.toHaveBeenCalled();
     expect(placeholder()).toBeNull();
+  });
+});
+
+// 그룹 없는 표는 새 data를 받은 커밋에서도 이전 행을 그린다. 이때 놓으면 이전 행으로 새 data를 덮어쓴다.
+describe.each([false, true])("dropping a row while an ungrouped table receives new data (StrictMode: %s)", strict => {
+  const onAfterDragRow = vi.fn(), onChangeData = vi.fn(), onTransfer = vi.fn();
+  const release = vi.fn(() => { window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 })); });
+  const coordinator = createCominsTableTransferCoordinator<Row>({ onTransfer });
+  let inFirstCommit: (() => void) | null = null;
+  /** 부모의 effect는 표가 새 data를 조정한 뒤, 새 행을 그리기 전에 실행된다. */
+  let beforeDisplay: (() => void) | null = null;
+  const sourceRef = createRef<CominsTableRef<Row>>(), targetRef = createRef<CominsTableRef<Row>>();
+  type Input = { source: Row[]; target: Row[]; version?: string };
+  function Parent({ source, target, version = "1" }: Input) {
+    useLayoutEffect(() => { const run = inFirstCommit; inFirstCommit = null; run?.(); });
+    useEffect(() => { const run = beforeDisplay; beforeDisplay = null; run?.(); });
+    const columns = createColumns(version);
+    return <>
+      <CominsTable ref={sourceRef} columns={columns} data={source} getRowId={getRowId} {...draggable} tableTransfer={{ coordinator, scope: "drag", tableId: "source" }}
+        onAfterDragRow={payload => onAfterDragRow(payload, version)} onChangeData={rows => onChangeData(rows, version)} />
+      <CominsTable ref={targetRef} columns={columns} data={target} getRowId={getRowId} tableTransfer={{ coordinator, scope: "drag", tableId: "target" }} />
+    </>;
+  }
+  const show = (input: Input) => act(() => root.render(strict ? <StrictMode><Parent {...input} /></StrictMode> : <Parent {...input} />));
+  const drag = (to: string) => {
+    hit = find("cell-a-name");
+    fire(find("row-drag-handle-a"), "pointerdown");
+    hit = find(to);
+    fire(window, "pointermove");
+    expect(liveGestureEvents()).toEqual(gestureEvents);
+  };
+  const expectEnd = (end: object) => {
+    expect(onAfterDragRow).toHaveBeenCalledOnce();
+    expect(onAfterDragRow.mock.calls[0]![0]).toMatchObject(end);
+    expect(liveGestureEvents()).toEqual([]);
+    expect(placeholder()).toBeNull();
+  };
+  const rejected = { result: "rejected", reason: "stale-target" }, moved = { result: "moved", reason: "drop" };
+  let first: { source: Row[]; target: Row[] };
+
+  beforeEach(() => {
+    inFirstCommit = beforeDisplay = null;
+    for (const mock of [onAfterDragRow, onChangeData, onTransfer, release]) mock.mockClear();
+    first = { source: createRows("1"), target: createRows("1", ["x", "y"]) };
+    show(first);
+  });
+
+  it.each([
+    { change: "changes the rows", ids: ["a", "b", "c"] },
+    { change: "adds a row", ids: ["a", "b", "c", "d"] },
+    { change: "removes the dragged row", ids: ["b", "c"] },
+  ])("rejects a move within the table when the new data $change", ({ ids }) => {
+    drag("cell-b-name");
+    inFirstCommit = release;
+    const source = createRows("2", ids);
+    show({ ...first, source });
+    expect(release).toHaveBeenCalledOnce();
+    expect(onChangeData).not.toHaveBeenCalled();
+    expectEnd(rejected);
+    expect(find("cell-b-name").textContent).toBe("2-b");
+    if (!ids.includes("a")) return;
+
+    // 다음 드래그는 새 data를 한 번만 옮긴다.
+    onAfterDragRow.mockClear();
+    drag("cell-b-name");
+    fire(window, "pointerup");
+    expectEnd(moved);
+    expect(onChangeData).toHaveBeenCalledOnce();
+    expect(onChangeData.mock.calls[0]![0]).toEqual([source[1], source[0], ...source.slice(2)]);
+  });
+
+  it.each([
+    { change: "source still has the row", ids: ["a", "b", "c"], targetIds: null },
+    { change: "source loses the row", ids: ["b", "c"], targetIds: null },
+    { change: "target changes", ids: null, targetIds: ["x", "y", "z"] },
+  ])("rejects a transfer when the updating $change", ({ ids, targetIds }) => {
+    drag("cell-x-name");
+    inFirstCommit = release;
+    show({ source: ids ? createRows("2", ids) : first.source, target: targetIds ? createRows("2", targetIds) : first.target });
+    expect(release).toHaveBeenCalledOnce();
+    expect(onTransfer).not.toHaveBeenCalled();
+    expect(onChangeData).not.toHaveBeenCalled();
+    expectEnd(rejected);
+  });
+
+  it.each(["source", "target"])("rejects a transfer before the new rows of the %s are displayed and keeps its added row afterwards", side => {
+    drag("cell-x-name");
+    const next = side === "source"
+      ? { ...first, source: createRows("2", ["a", "b", "c", "d"]) }
+      : { ...first, target: createRows("2", ["x", "y", "z"]) };
+    beforeDisplay = () => { expect(find(side === "source" ? "cell-b-name" : "cell-x-name").textContent).toMatch(/^1-/); release(); };
+    show(next);
+    expect(release).toHaveBeenCalledOnce();
+    expect(onTransfer).not.toHaveBeenCalled();
+    expectEnd(rejected);
+
+    // 그려진 뒤에는 추가된 행을 포함해 옮긴다.
+    onAfterDragRow.mockClear();
+    drag("cell-x-name");
+    fire(window, "pointerup");
+    expectEnd(moved);
+    expect(onTransfer).toHaveBeenCalledOnce();
+    expect(onTransfer.mock.calls[0]![0].source.data).toEqual(next.source.slice(1));
+    expect(onTransfer.mock.calls[0]![0].target.data).toEqual([next.source[0], ...next.target]);
+  });
+
+  it("moves the new rows within the table before they are displayed when the drop position is unchanged", () => {
+    drag("cell-b-name");
+    const source = createRows("2", ["a", "b", "d", "c"]);
+    beforeDisplay = () => { expect(find("cell-b-name").textContent).toBe("1-b"); release(); };
+    show({ ...first, source });
+    expect(release).toHaveBeenCalledOnce();
+    expectEnd(moved);
+    expect(onChangeData).toHaveBeenCalledOnce();
+    expect(onChangeData.mock.calls[0]![0]).toEqual([source[1], source[0], source[2], source[3]]);
+  });
+
+  it.each([
+    { update: "selection", run: (ref: CominsTableRef<Row>) => ref.setSelectedRow(1) },
+    { update: "sorting", run: (ref: CominsTableRef<Row>) => ref.setSortState({ columnId: "name", direction: "desc" }) },
+    { update: "column layout", run: (ref: CominsTableRef<Row>) => ref.setColumnLayout({ ...ref.getColumnLayout(), order: ["city", "age", "name"] }) },
+  ])("transfers a row when only the $update of both tables changes before the drop", ({ run }) => {
+    drag("cell-x-name");
+    act(() => { run(sourceRef.current!); run(targetRef.current!); release(); });
+    expectEnd(moved);
+    expect(onTransfer).toHaveBeenCalledOnce();
+    expect(onTransfer.mock.calls[0]![0]).toMatchObject({ source: { data: first.source.slice(1) }, target: { data: [first.source[0], ...first.target] } });
+  });
+
+  it.each(["cell-b-name", "cell-x-name"])("moves the current rows to %s after both tables follow the new data", to => {
+    drag(to);
+    const source = createRows("2"), target = createRows("2", ["x", "y"]);
+    show({ source, target });
+    fire(window, "pointerup");
+    expectEnd(moved);
+    if (to === "cell-b-name") {
+      expect(onChangeData).toHaveBeenCalledOnce();
+      expect(onChangeData.mock.calls[0]![0]).toEqual([source[1], source[0], source[2]]);
+      expect(onTransfer).not.toHaveBeenCalled();
+    } else {
+      expect(onTransfer).toHaveBeenCalledOnce();
+      expect(onTransfer.mock.calls[0]![0]).toMatchObject({ source: { data: [source[1], source[2]] }, target: { data: [source[0], ...target] } });
+      expect(onChangeData).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    { to: "cell-b-name", version: "1" }, { to: "cell-b-name", version: "2" },
+    { to: "cell-x-name", version: "1" }, { to: "cell-x-name", version: "2" },
+  ])("moves a row to $to during a render that keeps the same data (columns and callbacks: $version)", ({ to, version }) => {
+    drag(to);
+    inFirstCommit = release;
+    show({ ...first, version });
+    expect(release).toHaveBeenCalledOnce();
+    expectEnd(moved);
+    expect(onAfterDragRow.mock.calls[0]![1]).toBe(version);
+    expect({ changed: onChangeData.mock.calls.length, transferred: onTransfer.mock.calls.length })
+      .toEqual(to === "cell-b-name" ? { changed: 1, transferred: 0 } : { changed: 0, transferred: 1 });
   });
 });

@@ -6107,7 +6107,9 @@ function CominsTableInner<TData, TGroup>(
       if (
         !sourceSnapshot ||
         !targetSnapshot ||
-        targetSnapshot.instanceId !== crossTarget.instanceId
+        targetSnapshot.instanceId !== crossTarget.instanceId ||
+        sourceSnapshot.updating ||
+        targetSnapshot.updating
       ) {
         return ["rejected", "stale-target"];
       }
@@ -6158,9 +6160,10 @@ function CominsTableInner<TData, TGroup>(
       return ["rejected", "stale-target"];
     }
 
-    // 화면과 표의 상태 중 한쪽만 새 데이터이면 사용자가 고른 위치와 실제 위치가 다를 수 있다.
+    // 새 data를 받는 중이면 이전 행으로 덮어쓰거나, 사용자가 고른 위치와 실제 위치가 다를 수 있다.
     if (
       rowsPendingRef.current ||
+      stateInputRef.current.data !== effectiveData ||
       (targetDataIndex !== undefined && rowIds[targetDataIndex] !== currentRowIds[targetDataIndex])
     ) {
       return ["rejected", "stale-target"];
@@ -7225,9 +7228,12 @@ function CominsTableInner<TData, TGroup>(
       {normalizedTableTransfer && transferEndpoint ? (
         <CominsTableTransferRegistrationEffects
           config={normalizedTableTransfer}
+          data={groupingRequested ? null : effectiveData}
           endpoint={transferEndpoint}
+          inputRef={stateInputRef}
           instanceId={tableInstanceId}
           root={tableRootRef}
+          tableRef={stateRef}
           viewport={containerRef}
         />
       ) : null}
