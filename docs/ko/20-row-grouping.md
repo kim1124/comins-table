@@ -64,6 +64,8 @@ Group 추가, 수정, 삭제 UI는 application이 소유합니다. Row가 없어
 
 `groupDraggable`을 설정하고 `onChangeGroups`를 제공하면 library-owned Group Drag handle이 활성화됩니다. Drop 성공 시 `groups`를 재배치하고 stable ID, `fromIndex`, `toIndex`를 전달합니다. Application은 next 배열을 controlled state에 반영해야 합니다.
 
+Group Drag 중에 `groups`나 `onChangeGroups`가 바뀌면 drop은 최신 값을 사용하므로 drag 중에 삭제한 Group이 되살아나지 않습니다. 끌던 Group이 삭제되면 `onChangeGroups`를 호출하지 않고 drag를 즉시 끝냅니다.
+
 Pointer 없이 application JavaScript에서 같은 before/after 결과를 만들 때는 root에서 export하는 pure `moveCominsRowGroup` helper를 사용합니다.
 
 Grouped `rowProps.draggable`은 기존 Row Drag handle을 사용합니다. 같은 Group drop은 `data` 순서만 바꿉니다. Cross-Group drop은 `setRowGroupId`도 호출하며 `setRowGroupId`와 `onChangeData`가 모두 있어야 유효합니다. Group Row에 drop하면 해당 Group 끝에 추가되므로 빈 Group과 접힌 Group도 target이 됩니다.

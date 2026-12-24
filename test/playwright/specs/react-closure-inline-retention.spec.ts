@@ -10,8 +10,11 @@ type Scenario = {
   query?: string;
   /** 놓지 않은 포인터 제스처를 만든다. */
   hold?: (page: Page) => Promise<void>;
-  /** 놓기 전에도 교체 전 데이터가 남지 않아야 한다. sourceRemoved는 시작 행이 사라진 뒤 제스처가 계속되는지다. */
-  beforeRelease?: { sourceRemoved: "continues" | "ends" };
+  /**
+   * 놓기 전에도 교체 전 데이터가 남지 않아야 한다. sourceRemoved는 시작 행이 사라진 뒤 제스처가 계속되는지다.
+   * autoScrolls는 포인터를 멈춘 채 자동 스크롤이 도는 동안 검사한다.
+   */
+  beforeRelease?: { sourceRemoved: "continues" | "ends"; autoScrolls?: boolean };
 };
 const scenarios: Scenario[] = [
   { name: "basic" },
@@ -19,7 +22,10 @@ const scenarios: Scenario[] = [
   { name: "tree", query: "tree" },
   { name: "public", query: "public" },
   { name: "features", query: "features" },
-  { name: "features-drag", query: "features", hold: holdRowDrag },
+  { name: "features-drag", query: "features", hold: holdRowDrag, beforeRelease: { sourceRemoved: "ends" } },
+  { name: "auto-scroll-drag", query: "auto-scroll", hold: holdAutoScroll, beforeRelease: { sourceRemoved: "ends", autoScrolls: true } },
+  { name: "grouped-drag", query: "grouped", hold: holdGroupedRowDrag, beforeRelease: { sourceRemoved: "ends" } },
+  { name: "row-group-drag", query: "grouped", hold: holdRowGroupDrag, beforeRelease: { sourceRemoved: "ends" } },
   { name: "tree-drag", query: "tree", hold: holdRowDrag },
   { name: "filter", query: "filter" },
   { name: "lazy-pending", query: "lazy-pending" },
@@ -63,6 +69,34 @@ async function holdRowDrag(page: Page) {
   const handles = page.locator("[data-testid^='row-drag-handle-'], [data-comins-tree-drag-handle]");
   await dragBetween(page, handles.nth(1), handles.nth(3));
   await expect(page.locator("[data-comins-row-drop-valid], [data-comins-tree-drop], .comins-row-move-placeholder").first()).toBeAttached();
+}
+
+const getScrollTop = (page: Page) => page.evaluate(() => document.querySelector(".comins-table__body-viewport")!.scrollTop);
+
+async function holdAutoScroll(page: Page) {
+  await page.evaluate(() => { document.querySelector(".comins-table__body-viewport")!.scrollTop = 0; });
+  const handle = page.locator("[data-testid^='row-drag-handle-'][data-testid$='-1']");
+  await expect(handle).toBeInViewport();
+  const from = (await handle.boundingBox({ timeout: 5000 }))!;
+  const viewport = (await page.locator(".comins-table__body-viewport").boundingBox({ timeout: 5000 }))!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(viewport.x + viewport.width / 4, viewport.y + viewport.height - 8, { steps: 8 });
+  // 시작 행이 화면 밖으로 나가도 드래그는 계속된다.
+  await expect.poll(() => getScrollTop(page)).toBeGreaterThan(400);
+  await expect(handle).toHaveCount(0);
+}
+
+async function holdGroupedRowDrag(page: Page) {
+  const handles = page.locator("[data-testid^='row-drag-handle-']");
+  await dragBetween(page, handles.nth(0), handles.nth(1));
+  await expect(page.locator(".comins-row-move-placeholder")).toBeAttached();
+}
+
+async function holdRowGroupDrag(page: Page) {
+  const handles = page.locator("[data-testid^='group-drag-handle-']");
+  await dragBetween(page, handles.nth(0), handles.nth(1));
+  await expect(page.locator("[data-comins-group-drop-position]")).toBeAttached();
 }
 
 async function holdCellRange(page: Page) {
@@ -148,15 +182,17 @@ for (const { scenario, library } of cases) {
       if (beforeRelease) {
         // ID가 같은 새 데이터로 바꿔 제스처가 살아 있는 동안 검사한다.
         for (const label of ["A2", "settleA1", "settleA2"]) await replaceData(page, label);
-        await moveToCurrentCell(page);
+        if (!beforeRelease.autoScrolls) await moveToCurrentCell(page);
         expect(await page.evaluate(() => window.activeGestures()), "The gesture must still be active").toBe(idleListeners + 1);
+        const scrollTop = await getScrollTop(page);
         await collectAfterJob(page, session);
+        if (beforeRelease.autoScrolls) await expect.poll(() => getScrollTop(page), "Auto-scroll must still run").toBeGreaterThan(scrollTop);
         const held = await page.evaluate(() => window.retention.inspect({ prune: false }));
         await testInfo.attach("before-release-retention", { body: JSON.stringify({ snapshot: held, provenance: site.provenance }), contentType: "application/json" });
         expect(held.controlAlive).toBe(false);
         expect(held.currentArrayAlive).toBe(true);
         expect(held.cohorts.length).toBeGreaterThan(0);
-        for (const cohort of held.cohorts) expect(cohort, `before release: ${cohort.label}`).toMatchObject({ obsoleteArray: false, obsoleteRows: 0 });
+        for (const cohort of held.cohorts) expect(cohort, `before release: ${cohort.label}`).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, obsoleteGroups: 0 });
       }
       for (const label of [...(beforeRelease ? [] : ["A2"]), "B1", "B2", "settle1", "settle2"]) await replaceData(page, label);
       if (beforeRelease) {
@@ -169,7 +205,7 @@ for (const { scenario, library } of cases) {
       expect(snapshot.controlAlive).toBe(false);
       expect(snapshot.currentArrayAlive).toBe(true);
       expect(snapshot.cohorts.length).toBeGreaterThan(0);
-      for (const cohort of snapshot.cohorts) expect(cohort, cohort.label).toMatchObject({ obsoleteArray: false, obsoleteRows: 0 });
+      for (const cohort of snapshot.cohorts) expect(cohort, cohort.label).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, obsoleteGroups: 0 });
       // paths는 소비자가 imperative handle을 계속 보유한 채 언마운트한다.
       expect(await page.evaluate(() => window.retention.handleHeld())).toBe(name === "paths");
       // 놓지 않은 제스처가 있는 채로 언마운트한다.
@@ -179,7 +215,7 @@ for (const { scenario, library } of cases) {
       await collectAfterJob(page, session);
       const released = await page.evaluate(() => window.retention.inspect());
       expect(released.cohorts.length).toBeGreaterThan(0);
-      for (const cohort of released.cohorts) expect(cohort, cohort.label).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, previousArray: false });
+      for (const cohort of released.cohorts) expect(cohort, cohort.label).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, obsoleteGroups: 0, previousArray: false });
     } finally {
       await session.detach();
       await page.goto("about:blank");

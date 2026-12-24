@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, Activity, StrictMode } from "react";
+import { act, Activity, createRef, StrictMode, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CominsTable, type CominsTableProps } from "../src";
+import { CominsTable, createCominsTableTransferCoordinator, type CominsTableProps, type CominsTableRef } from "../src";
 
 type Row = { id: string; name: string; age: number; city: string };
 type Props = Partial<CominsTableProps<Row>>;
@@ -301,4 +302,440 @@ it("ends every gesture when an Activity hides the table and starts new ones afte
   fire(window, "pointermove");
   fire(window, "pointerup");
   expect(headerOrder()).toEqual(["city", "name", "age"]);
+});
+
+const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+const draggable = { rowProps: { draggable: true } };
+const placeholder = () => find("row-move-placeholder");
+
+/** 사용자 콜백 안에서 표를 바꾸는 경우를 만든다. */
+function renderNow(node: React.ReactNode) {
+  flushSync(() => root.render(node));
+}
+const strictTable = (props: Props) => <StrictMode><Activity mode="visible">
+  <CominsTable columns={createColumns("1")} data={createRows("1")} getRowId={getRowId} {...draggable} {...props as object} />
+</Activity></StrictMode>;
+
+/** 자동 스크롤이 걸리도록 본문의 크기를 정하고, 예약된 프레임 수를 돌려준다. */
+function trackAutoScroll(viewport: HTMLElement) {
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 100, height: 100 } as DOMRect);
+  Object.defineProperties(viewport, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 100 } });
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++id, callback); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (frame: number) => frames.delete(frame));
+  return () => frames.size;
+}
+
+function fireAt(type: string, clientY: number) {
+  act(() => { window.dispatchEvent(new MouseEvent(type, { bubbles: true, buttons: type === "pointerup" ? 0 : 1, clientY })); });
+}
+
+it("drags the current row to the latest callbacks after replacement", () => {
+  const first = { onRowDrag: vi.fn(), onAfterDragRow: vi.fn(), onChangeData: vi.fn() };
+  const latest = { onRowDrag: vi.fn(), onAfterDragRow: vi.fn(), onChangeData: vi.fn() };
+  render({ ...draggable, ...first });
+  hit = find("cell-a-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  expect(first.onRowDrag).toHaveBeenCalledOnce();
+
+  // 같은 ID의 새 행이 다른 위치로 옮겨 온다.
+  const next = createRows("2", ["b", "a", "c"]);
+  render({ ...draggable, ...latest, data: next });
+  expect(liveGestureEvents()).toEqual(gestureEvents);
+  hit = find("cell-c-name");
+  fire(window, "pointermove");
+  const current = { id: "a", data: next[1], dataIndex: 1, index: 1 };
+  expect(latest.onRowDrag).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    row: current, target: expect.objectContaining({ rowId: "c", dataIndex: 2, valid: true }),
+  }));
+  expect(latest.onRowDrag.mock.calls[0]![0].row.data).toBe(next[1]);
+
+  fire(window, "pointerup");
+  expect(latest.onChangeData).toHaveBeenCalledExactlyOnceWith([next[0], next[2], next[1]]);
+  expect(latest.onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ row: current, result: "moved", reason: "drop" }));
+  expect(latest.onAfterDragRow.mock.calls[0]![0].row.data).toBe(next[1]);
+  expect(first.onRowDrag).toHaveBeenCalledOnce();
+  expect(first.onAfterDragRow).not.toHaveBeenCalled();
+  expect(first.onChangeData).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it("cancels a row drag once in the commit that removes its row", () => {
+  const onAfterDragRow = vi.fn(), onRowDrag = vi.fn(), onChangeData = vi.fn();
+  const props = { ...draggable, onAfterDragRow, onRowDrag, onChangeData };
+  render(props);
+  const frames = trackAutoScroll(host.querySelector<HTMLElement>(".comins-table__body-viewport")!);
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = find("cell-b-name");
+  fireAt("pointermove", 95);
+  expect(placeholder()).not.toBeNull();
+  expect(frames()).toBe(1);
+
+  const kept = createRows("2");
+  render({ ...props, data: kept });
+  expect(onAfterDragRow).not.toHaveBeenCalled();
+  render({ ...props, data: createRows("3", ["b", "c"]) });
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    event: null, result: "cancelled", reason: "stale-target", target: expect.objectContaining({ rowId: "b" }),
+  }));
+  // 사라진 행은 마지막으로 있던 값을 전달한다.
+  expect(onAfterDragRow.mock.calls[0]![0].row.data).toBe(kept[0]);
+  expect(placeholder()).toBeNull();
+  expect({ events: liveGestureEvents(), frames: frames() }).toEqual({ events: [], frames: 0 });
+
+  onRowDrag.mockClear();
+  render({ ...props, data: createRows("4") });
+  hit = find("cell-c-name");
+  fireAt("pointermove", 95);
+  fireAt("pointerup", 95);
+  expect(onAfterDragRow).toHaveBeenCalledOnce();
+  expect(onRowDrag).not.toHaveBeenCalled();
+  expect(onChangeData).not.toHaveBeenCalled();
+});
+
+it.each<{ change: string; index: number; props: Props }>([
+  { change: "sorting", index: 2, props: { columns: createColumns("1").map(column => column.field === "name" ? { ...column, sort: (left: unknown, right: unknown) => String(right).localeCompare(String(left)) } : column) } },
+  { change: "another page", index: 0, props: { pagination: { pageIndex: 1, pageSize: 1 } } },
+  { change: "a filter", index: 0, props: {
+    columns: createColumns("1").map(column => ({ ...column, filter: { kind: "text" as const } })),
+    columnFiltering: { model: [{ columnId: "name", kind: "text", operator: "contains", value: "-c" }], onChangeModel: () => {} },
+  } as Props },
+])("keeps a row drag when $change changes only the displayed rows", ({ change, index, props }) => {
+  const onAfterDragRow = vi.fn(), onChangeData = vi.fn();
+  const base = { ...draggable, onAfterDragRow, onChangeData };
+  render(base);
+  hit = find("cell-a-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  const next = createRows("2");
+  render({ ...base, data: next, ...props });
+  if (change === "sorting") fire(find("header-name"), "click");
+  else expect(find("row-a")).toBeNull();
+  expect(onAfterDragRow).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual(gestureEvents);
+  escape();
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    row: { id: "a", data: next[0], dataIndex: 0, index }, result: "cancelled", reason: "escape",
+  }));
+  expect(onAfterDragRow.mock.calls[0]![0].row.data).toBe(next[0]);
+});
+
+it("keeps a row drag when a virtual window or a collapsed group hides its row", () => {
+  const ids = Array.from({ length: 60 }, (_, index) => `r${index}`);
+  const onAfterDragRow = vi.fn();
+  const base = { ...draggable, onAfterDragRow, virtualized: true, "buffer-size": 0, data: createRows("1", ids) };
+  render(base);
+  hit = find("cell-r0-name");
+  fire(find("row-drag-handle-r0"), "pointerdown");
+  const viewport = host.querySelector<HTMLElement>(".comins-table__body-viewport")!;
+  act(() => { viewport.scrollTop = 1500; viewport.dispatchEvent(new Event("scroll")); vi.runAllTimers(); });
+  expect(find("row-r0")).toBeNull();
+  render({ ...base, data: createRows("2", ids) });
+  expect(onAfterDragRow).not.toHaveBeenCalled();
+  escape();
+  expect(onAfterDragRow).toHaveBeenCalledOnce();
+
+  onAfterDragRow.mockClear();
+  renderGroups({ onAfterDragRow, ...draggable });
+  hit = find("cell-a-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  renderGroups({ onAfterDragRow, ...draggable }, { expandedGroupIds: [] });
+  expect(find("row-a")).toBeNull();
+  expect(onAfterDragRow).not.toHaveBeenCalled();
+  escape();
+  expect(onAfterDragRow).toHaveBeenCalledOnce();
+});
+
+it("follows the position of a dragged row when the table has no getRowId", () => {
+  const onAfterDragRow = vi.fn();
+  const base = { ...draggable, onAfterDragRow, getRowId: undefined };
+  render(base);
+  hit = find("cell-1-name");
+  fire(find("row-drag-handle-1"), "pointerdown");
+  const next = createRows("2", ["a", "c"]);
+  render({ ...base, data: next });
+  expect(onAfterDragRow).not.toHaveBeenCalled();
+  render({ ...base, data: next.slice(0, 1) });
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason: "stale-target" }));
+  expect(onAfterDragRow.mock.calls[0]![0].row.data).toBe(next[1]);
+});
+
+it.each([
+  { end: "pointercancel", reason: "pointer-cancel" },
+  { end: "blur", reason: "blur" },
+  { end: "escape", reason: "escape" },
+  { end: "unmount", reason: "pointer-cancel" },
+  { end: "hide", reason: "pointer-cancel" },
+] as const)("reports $end of a replaced row drag once to the latest callback", ({ end, reason }) => {
+  const first = vi.fn(), latest = vi.fn();
+  render({ ...draggable, onAfterDragRow: first });
+  hit = find("cell-b-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  const props = { ...draggable, data: createRows("2"), onAfterDragRow: latest };
+  render(props);
+  if (end === "escape") escape();
+  else if (end === "unmount") act(() => root.render(null));
+  else if (end === "hide") render(props, "hidden");
+  else fire(window, end);
+  expect(latest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason }));
+  expect(latest.mock.calls[0]![0].row.data).toBe(props.data[0]);
+  expect(first).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+  if (end !== "hide") expect(placeholder()).toBeNull();
+  fire(window, "pointerup");
+  expect(latest).toHaveBeenCalledOnce();
+});
+
+it("ends a row drag once when its own callback removes the row or the table", () => {
+  const removed = vi.fn();
+  const onRowDrag = vi.fn(({ target }) => {
+    if (target.rowId === "b") renderNow(strictTable({ data: createRows("2", ["b", "c"]), onRowDrag, onAfterDragRow: removed }));
+  });
+  render({ ...draggable, onRowDrag, onAfterDragRow: removed });
+  hit = find("cell-a-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = find("cell-b-name");
+  fire(window, "pointermove");
+  expect(removed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason: "stale-target" }));
+  expect(liveGestureEvents()).toEqual([]);
+  expect(placeholder()).toBeNull();
+
+  // 드롭 결과를 받은 소비자가 표를 바로 제거해도 끝났다는 알림은 온다.
+  const dropped = vi.fn();
+  const onChangeData = vi.fn(() => renderNow(null));
+  render({ ...draggable, onChangeData, onAfterDragRow: dropped });
+  hit = find("cell-c-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  fire(window, "pointerup");
+  expect(onChangeData).toHaveBeenCalledOnce();
+  expect(host.childElementCount).toBe(0);
+  expect(dropped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "moved", reason: "drop" }));
+});
+
+it.each(["unmount", "restore"] as const)("notifies once when the stale-target callback itself makes the table %s", change => {
+  const props: Props = { ...draggable };
+  const onAfterDragRow = vi.fn(({ reason }) => {
+    if (reason === "stale-target") root.render(change === "unmount" ? null : strictTable({ ...props, data: createRows("3") }));
+  });
+  Object.assign(props, { onAfterDragRow });
+  render(props);
+  hit = find("cell-b-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  render({ ...props, data: createRows("2", ["b", "c"]) });
+  expect(onAfterDragRow).toHaveBeenCalledOnce();
+  expect(find("row-a") === null).toBe(change === "unmount");
+  expect(liveGestureEvents()).toEqual([]);
+  fire(window, "pointerup");
+  expect(onAfterDragRow).toHaveBeenCalledOnce();
+});
+
+it("starts with the position that onBeforeRowDrag moved the row to", () => {
+  const ref = createRef<CominsTableRef<Row>>(), onRowDrag = vi.fn();
+  render({ ...draggable, ref, onRowDrag, onBeforeRowDrag: () => flushSync(() => ref.current!.setMoveTargetRow(2, 0)) } as Props);
+  hit = find("cell-b-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  expect(onRowDrag).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ row: expect.objectContaining({ id: "a", dataIndex: 2, index: 2 }) }));
+});
+
+it("follows a row that onBeforeRowDrag replaces", () => {
+  const onAfterDragRow = vi.fn(), next = createRows("2");
+  const onBeforeRowDrag = vi.fn(() => renderNow(strictTable({ data: next, onAfterDragRow, onBeforeRowDrag })));
+  render({ ...draggable, onAfterDragRow, onBeforeRowDrag });
+  hit = find("cell-b-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  expect(liveGestureEvents()).toEqual(gestureEvents);
+  escape();
+  expect(onAfterDragRow).toHaveBeenCalledOnce();
+  expect(onAfterDragRow.mock.calls[0]![0].row.data).toBe(next[0]);
+});
+
+it.each([
+  { change: "removes the dragged row", ids: ["b", "c", "d"] },
+  { change: "puts another row at the drop position", ids: ["a", "c", "d", "b"] },
+])("rejects a drop between the table update and its display when the update $change", ({ ids }) => {
+  const onAfterDragRow = vi.fn(), onChangeData = vi.fn();
+  let replace = (_: Row[]) => {};
+  function Consumer() {
+    const [data, setData] = useState(() => createRows("1", ["a", "b", "c", "d"]));
+    replace = setData;
+    // 부모의 effect는 표가 새 데이터를 받아들인 뒤, 새 행을 그리기 전에 실행된다.
+    useEffect(() => { if (data[0]!.city === "2") window.dispatchEvent(new MouseEvent("pointerup")); }, [data]);
+    return <CominsTable columns={createColumns("1")} data={data} getRowId={getRowId} {...draggable} onAfterDragRow={onAfterDragRow} onChangeData={onChangeData} />;
+  }
+  act(() => root.render(<Consumer />));
+  hit = find("cell-b-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  act(() => replace(createRows("2", ids)));
+  expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
+  expect(onChangeData).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+type RowGroup = { id: string; version: string };
+const createRowGroups = (version: string, ids = ["a", "b", "c"]) => ids.map(id => ({ id, version }));
+/** 행마다 같은 ID의 그룹에 하나씩 넣는다. */
+function renderGroups(props: Props, grouping: object = {}) {
+  render({ ...props, rowGrouping: {
+    getGroupId: (group: RowGroup) => group.id, getRowGroupId: getRowId, groupDraggable: true,
+    groups: createRowGroups("1"), expandedGroupIds: ["a", "b", "c"], ...grouping,
+  } } as Props);
+}
+const groupIds = () => [...host.querySelectorAll<HTMLElement>("[data-comins-group-row]")].map(row => row.dataset.cominsGroupId);
+
+it("drops a row group on the latest groups and reports it to the latest callback", () => {
+  const first = vi.fn(), latest = vi.fn();
+  renderGroups({}, { onChangeGroups: first });
+  hit = find("group-row-c");
+  fire(find("group-drag-handle-a"), "pointerdown");
+  // 드래그 중 순서가 바뀌고 c가 삭제되고 d가 추가된다.
+  const groups = createRowGroups("2", ["b", "d", "a"]);
+  renderGroups({ data: createRows("2") }, { groups, onChangeGroups: latest });
+  expect(liveGestureEvents()).toEqual(gestureEvents);
+  hit = find("group-row-b");
+  vi.spyOn(hit, "getBoundingClientRect").mockReturnValue({ top: 10, height: 10 } as DOMRect);
+  fire(window, "pointermove");
+  expect(find("group-row-b").dataset.cominsGroupDropPosition).toBe("before");
+  fire(window, "pointerup");
+  expect(latest).toHaveBeenCalledExactlyOnceWith([groups[2], groups[0], groups[1]], {
+    fromIndex: 2, toIndex: 0, groupId: "a", targetGroupId: "b", reason: "move",
+  });
+  expect(first).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it("does not bring back a row group that was deleted during the drag", () => {
+  const onChangeGroups = vi.fn();
+  renderGroups({}, { onChangeGroups });
+  fire(find("group-drag-handle-a"), "pointerdown");
+  const groups = createRowGroups("1", ["a", "b"]);
+  renderGroups({}, { groups, onChangeGroups });
+  hit = find("group-row-b");
+  fire(window, "pointerup");
+  expect(onChangeGroups).toHaveBeenCalledExactlyOnceWith([groups[1], groups[0]], expect.objectContaining({ fromIndex: 0, toIndex: 1 }));
+});
+
+it("ends a row-group drag silently in the commit that removes its group", () => {
+  const onChangeGroups = vi.fn();
+  renderGroups({}, { onChangeGroups });
+  const frames = trackAutoScroll(host.querySelector<HTMLElement>(".comins-table__body-viewport")!);
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = find("group-row-c");
+  fireAt("pointermove", 95);
+  expect(find("group-row-c").dataset.cominsGroupDropPosition).toBe("after");
+  expect(frames()).toBe(1);
+  renderGroups({ data: createRows("2", ["b", "c"]) }, { groups: createRowGroups("2", ["b", "c"]), onChangeGroups });
+  expect(find("group-row-c").dataset.cominsGroupDropPosition).toBeUndefined();
+  expect({ events: liveGestureEvents(), frames: frames() }).toEqual({ events: [], frames: 0 });
+  fireAt("pointermove", 95);
+  fireAt("pointerup", 95);
+  expect(onChangeGroups).not.toHaveBeenCalled();
+  expect(groupIds()).toEqual(["b", "c"]);
+});
+
+it("does not drop a row group when its target or onChangeGroups is gone", () => {
+  const onChangeGroups = vi.fn();
+  renderGroups({}, { onChangeGroups });
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = find("group-row-c");
+  fire(window, "pointermove");
+  renderGroups({}, { groups: createRowGroups("2", ["a", "b"]), onChangeGroups });
+  expect(liveGestureEvents()).toEqual(gestureEvents);
+  // 포인터 아래에 있던 c가 사라져 표의 빈 곳을 가리킨다.
+  hit = host.querySelector(".comins-table__body-viewport");
+  fire(window, "pointerup");
+  expect(onChangeGroups).not.toHaveBeenCalled();
+
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = find("group-row-b");
+  fire(window, "pointermove");
+  renderGroups({}, { groups: createRowGroups("3", ["a", "b"]) });
+  fire(window, "pointerup");
+  expect(onChangeGroups).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it.each(["pointercancel", "blur", "escape", "unmount", "hide"])("ends a replaced row-group drag without a change on %s", end => {
+  const onChangeGroups = vi.fn();
+  renderGroups({}, { onChangeGroups });
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = find("group-row-c");
+  fire(window, "pointermove");
+  renderGroups({ data: createRows("2") }, { groups: createRowGroups("2"), onChangeGroups });
+  if (end === "escape") escape();
+  else if (end === "unmount") act(() => root.render(null));
+  else if (end === "hide") render({}, "hidden");
+  else fire(window, end);
+  expect(liveGestureEvents()).toEqual([]);
+  expect(host.querySelector("[data-comins-group-drop-position]")).toBeNull();
+  fire(window, "pointerup");
+  expect(onChangeGroups).not.toHaveBeenCalled();
+});
+
+it("does not start a row-group drag when the previous drag's callback removes the group", () => {
+  const onChangeGroups = vi.fn();
+  const removed = { ...draggable, data: createRows("2", ["b", "c"]), rowGrouping: {
+    getGroupId: (group: RowGroup) => group.id, getRowGroupId: getRowId, groupDraggable: true, groups: createRowGroups("2", ["b", "c"]), onChangeGroups,
+  } } as Props;
+  renderGroups({ ...draggable, onAfterDragRow: () => renderNow(strictTable(removed)) }, { onChangeGroups });
+  hit = find("cell-b-name");
+  fire(find("row-drag-handle-b"), "pointerdown");
+  fire(find("group-drag-handle-a"), "pointerdown");
+  expect(groupIds()).toEqual(["b", "c"]);
+  expect(liveGestureEvents()).toEqual([]);
+  expect(host.querySelector("[data-comins-group-drop-position]")).toBeNull();
+});
+
+it("ends a row-group drag once when onChangeGroups synchronously removes the table", () => {
+  const onChangeGroups = vi.fn(() => renderNow(null));
+  renderGroups({}, { onChangeGroups });
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = find("group-row-c");
+  fire(window, "pointerup");
+  expect(onChangeGroups).toHaveBeenCalledOnce();
+  expect(host.childElementCount).toBe(0);
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it("transfers or cancels a cross-table row drag after its source is replaced", () => {
+  const onTransfer = vi.fn();
+  const coordinator = createCominsTableTransferCoordinator<Row>({ onTransfer });
+  const targetRows = createRows("t", ["x", "y"]);
+  const columns = createColumns("1");
+  const show = (data: Row[], onAfterDragRow: () => void) => act(() => root.render(<StrictMode>
+    <CominsTable columns={columns} data={data} getRowId={getRowId} {...draggable} onAfterDragRow={onAfterDragRow}
+      tableTransfer={{ coordinator, scope: "drag", tableId: "source" }} />
+    <CominsTable columns={columns} data={targetRows} getRowId={getRowId}
+      tableTransfer={{ coordinator, scope: "drag", tableId: "target" }} />
+  </StrictMode>));
+  const first = vi.fn(), moved = vi.fn();
+  show(createRows("1"), first);
+  hit = find("cell-a-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = find("cell-x-name");
+  fire(window, "pointermove");
+  const next = createRows("2");
+  show(next, moved);
+  expect(find("row-x").dataset.cominsRowDropValid).toBe("true");
+  fire(window, "pointerup");
+  expect(onTransfer).toHaveBeenCalledOnce();
+  expect(onTransfer.mock.calls[0]![0].target.data[0]).toBe(next[0]);
+  expect(moved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    result: "moved", reason: "drop", sourceTableId: "source", target: expect.objectContaining({ tableId: "target", rowId: "x" }),
+  }));
+  expect(moved.mock.calls[0]![0].row.data).toBe(next[0]);
+  expect(first).not.toHaveBeenCalled();
+
+  onTransfer.mockClear();
+  const cancelled = vi.fn();
+  hit = find("cell-a-name");
+  fire(find("row-drag-handle-a"), "pointerdown");
+  hit = find("cell-x-name");
+  fire(window, "pointermove");
+  show(createRows("3", ["b", "c"]), cancelled);
+  expect(cancelled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason: "stale-target" }));
+  expect(find("row-x").dataset.cominsRowDropValid).toBeUndefined();
+  expect(find("row-x").dataset.cominsCrossRowDropPosition).toBeUndefined();
+  fire(window, "pointerup");
+  expect(onTransfer).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
 });

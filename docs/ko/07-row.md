@@ -36,8 +36,13 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 - `onBeforeRowDrag(payload)`는 pointer listener 등록 전에 실행한다. `false`를 반환하면 gesture를 시작하지 않으며 이후 callback도 호출하지 않는다.
 - `onRowDrag(payload)`는 raw pointer move마다 실행하지 않고 `CominsRowDragTarget`의 identity 또는 validity가 바뀔 때만 실행한다.
 - `onAfterDragRow(payload)`는 시작된 gesture마다 정확히 한 번 실행하며 `CominsRowDragResult` (`moved`, `cancelled`, `rejected`)와 `CominsRowDragReason` (`drop`, `unchanged`, `invalid-target`, `duplicate-id`, `escape`, `blur` 등)을 전달한다.
+- `data`를 교체해도 drag는 계속된다. 끌던 Row가 `data`에서 사라지면 `result: "cancelled"`, `reason: "stale-target"`으로 즉시 취소한다. 정렬, 접힌 Group, pagination, 가상화, filter 때문에 화면에서만 빠진 Row는 취소하지 않는다.
 
 `CominsBeforeRowDragPayload`, `CominsRowDragPayload`, `CominsAfterDragRowPayload`는 typed source Row, 선택적인 source Group/Table identity, pointer event와 target identity를 유지한다. 같은 Table, 다른 Group, Cross-Table Row gesture가 같은 lifecycle 계약을 사용하지만 Cross-Table model 변경은 계속 Coordinator가 소유한다.
+
+`onRowDrag`와 `onAfterDragRow`는 항상 최신 render의 callback을 호출하고, `row`는 drag를 시작할 때의 Row가 아니라 현재 Row다. Row가 사라졌으면 `row`는 마지막 값이다.
+
+`getRowId`가 없으면 `data` 안의 위치가 Row ID이므로 중간 Row가 삭제된 것을 알 수 없다. 이때 drag는 그 위치로 옮겨 온 Row로 계속된다. drag 중에 `data`가 바뀔 수 있으면 `getRowId`를 지정한다.
 
 ## rowProps.draggable
 

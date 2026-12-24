@@ -1747,6 +1747,23 @@ type CominsGestureActions<TData> = {
   updateColumnMove: (gesture: CominsColumnMoveGesture, x: number, y: number) => void;
   dropColumnMove: (gesture: CominsColumnMoveGesture, x: number, y: number) => void;
   clearColumnPointerInteraction: () => void;
+  // 행과 행 그룹 드래그
+  onRowDrag: ((payload: CominsRowDragPayload<TData>) => void) | undefined;
+  onAfterDragRow: ((payload: CominsAfterDragRowPayload<TData>) => void) | undefined;
+  refreshRowDragSource: (gesture: CominsRowDragGesture<TData>) => boolean;
+  updateRowDragTarget: (gesture: CominsRowDragGesture<TData>, x: number, y: number, event?: PointerEvent) => void;
+  dropDraggedRow: (
+    gesture: CominsRowDragGesture<TData>, moveState: CominsRowMoveState | null,
+    crossTarget: CominsCrossTableRowTarget | null, event: PointerEvent,
+  ) => [CominsRowDragResult, CominsRowDragReason];
+  hasRowGroup: (groupId: CominsRowId) => boolean;
+  updateRowGroupDragTarget: (gesture: CominsRowGroupDragGesture, x: number, y: number) => void;
+  dropRowGroup: (
+    sourceGroupId: CominsRowId, moveState: CominsRowGroupMoveState | null,
+    crossTarget: CominsCrossTableGroupTarget | null, event: PointerEvent,
+  ) => void;
+  watchCrossTableDropTarget: (tableId: string, onInvalidate: () => void) => (() => void) | null;
+  clearExternalDropMarker: () => void;
 } & CominsColumnResizeActions<TData>;
 
 type HorizontalViewportMeasurement = {
@@ -1967,6 +1984,279 @@ function createCominsCellRangePointerGesture<TData>({ ownerRef, activePointerGes
     window.addEventListener("pointerup", handlePointerEnd);
     window.addEventListener("pointercancel", handlePointerEnd);
     window.addEventListener("blur", handlePointerEnd);
+  };
+
+  return { attach, cleanup };
+}
+
+/** 행 드래그가 끝날 때까지 유지하는 값. 렌더 클로저와 분리될 수 있는 DOM을 넣지 않는다. */
+type CominsRowDragSource<TData> = {
+  /** 커밋마다 현재 행으로 바뀐다. */
+  row: CominsEventRow<TData>;
+  readonly sourceGroupId: CominsRowId | undefined;
+  readonly sourceRowId: CominsRowId;
+  readonly sourceTableId: string | undefined;
+};
+type CominsRowDragGesture<TData> = CominsRowDragSource<TData> & {
+  readonly autoScroll: ReturnType<typeof createCrossTableAutoScroll>;
+  readonly crossTableDropTarget: ReturnType<typeof createCominsCrossTableDropTarget<CominsCrossTableRowTarget>>;
+  finished: boolean;
+  lastPointerEvent: PointerEvent | null;
+  readonly notifyTarget: (pointerEvent: PointerEvent, target: CominsRowDragTarget) => void;
+  readonly setMoveState: (next: CominsRowMoveState | null) => void;
+};
+
+function createCominsRowDragGesture<TData>({
+  ownerRef, commitRef, activePointerGestureCleanupRef, rowMoveStateRef, setRowMoveState, source,
+}: {
+  ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
+  commitRef: TableLifecycleRef<(() => void) | null>;
+  activePointerGestureCleanupRef: TableLifecycleRef<TablePointerGestureCleanup | null>;
+  rowMoveStateRef: TableLifecycleRef<CominsRowMoveState | null>;
+  setRowMoveState: (next: CominsRowMoveState | null) => void;
+  source: CominsRowDragSource<TData>;
+}) {
+  let lastTarget: CominsRowDragTarget | null = null;
+  const setMoveState = (next: CominsRowMoveState | null) => {
+    rowMoveStateRef.current = next;
+    setRowMoveState(next);
+  };
+  const autoScroll = createCrossTableAutoScroll((clientX, clientY) => {
+    ownerRef.current?.updateRowDragTarget(gesture, clientX, clientY);
+  });
+  const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
+    (tableId, onInvalidate) => ownerRef.current?.watchCrossTableDropTarget(tableId, onInvalidate) ?? null,
+    () => {
+      ownerRef.current?.clearExternalDropMarker();
+      autoScroll.stop();
+      gesture.lastPointerEvent = null;
+      lastTarget = null;
+      setMoveState({ sourceRowId: gesture.sourceRowId, valid: false });
+    },
+  );
+  const gesture: CominsRowDragGesture<TData> = {
+    ...source,
+    autoScroll,
+    crossTableDropTarget,
+    finished: false,
+    lastPointerEvent: null,
+    notifyTarget: (event, target) => {
+      if (areCominsRowDragTargetsEqual(lastTarget, target)) {
+        return;
+      }
+
+      lastTarget = target;
+      const { row, sourceGroupId, sourceTableId } = gesture;
+      const onRowDrag = ownerRef.current?.onRowDrag;
+      onRowDrag?.({ event, row, sourceGroupId, sourceTableId, target });
+    },
+    setMoveState,
+  };
+  const finish = (
+    owner: CominsGestureActions<TData> | null,
+    event: PointerEvent | null,
+    result: CominsRowDragResult,
+    reason: CominsRowDragReason,
+  ) => {
+    if (gesture.finished) {
+      return;
+    }
+
+    gesture.finished = true;
+    const { row, sourceGroupId, sourceTableId } = gesture;
+    // 드롭 콜백이 표를 제거했으면 시작할 때의 owner로 끝났음을 알린다.
+    const onAfterDragRow = (ownerRef.current ?? owner)?.onAfterDragRow;
+    onAfterDragRow?.({
+      event,
+      reason,
+      result,
+      row,
+      sourceGroupId,
+      sourceTableId,
+      ...(lastTarget ? { target: lastTarget } : {}),
+    });
+  };
+  const release = () => {
+    window.removeEventListener("pointermove", handlePointerMove);
+    window.removeEventListener("pointerup", handlePointerUp);
+    window.removeEventListener("pointercancel", handlePointerCancel);
+    window.removeEventListener("blur", handleWindowBlur);
+    window.removeEventListener("keydown", handleKeyDown);
+    autoScroll.stop();
+    crossTableDropTarget.clear();
+    gesture.lastPointerEvent = null;
+
+    if (commitRef.current === validateSource) {
+      commitRef.current = null;
+    }
+    if (activePointerGestureCleanupRef.current === cleanup) {
+      activePointerGestureCleanupRef.current = null;
+    }
+  };
+  const cancel = (
+    event: PointerEvent | null,
+    reason: Extract<CominsRowDragReason, "blur" | "escape" | "pointer-cancel" | "stale-target">,
+    resetRenderState = true,
+  ) => {
+    const owner = ownerRef.current;
+
+    release();
+    owner?.clearExternalDropMarker();
+    if (resetRenderState) {
+      setMoveState(null);
+    } else {
+      // unmount 정리에서는 렌더링을 예약하지 않고 드래그 참조만 비운다.
+      rowMoveStateRef.current = null;
+    }
+    finish(owner, event, "cancelled", reason);
+  };
+  const cleanup: TablePointerGestureCleanup = (unmounting = false) => cancel(null, "pointer-cancel", !unmounting);
+  const validateSource = () => {
+    if (ownerRef.current?.refreshRowDragSource(gesture) === false) {
+      cancel(null, "stale-target");
+    }
+  };
+  const handlePointerMove = (moveEvent: PointerEvent) => {
+    if (moveEvent.buttons !== 1) {
+      return;
+    }
+
+    ownerRef.current?.updateRowDragTarget(gesture, moveEvent.clientX, moveEvent.clientY, moveEvent);
+  };
+  const handlePointerUp = (upEvent: PointerEvent) => {
+    const owner = ownerRef.current;
+
+    owner?.updateRowDragTarget(gesture, upEvent.clientX, upEvent.clientY, upEvent);
+    if (!owner || gesture.finished) return;
+
+    const moveState = rowMoveStateRef.current;
+    const crossTarget = crossTableDropTarget.current;
+
+    release();
+    owner.clearExternalDropMarker();
+    setMoveState(null);
+    const [result, reason] = owner.dropDraggedRow(gesture, moveState, crossTarget, upEvent);
+
+    finish(owner, upEvent, result, reason);
+  };
+  const handlePointerCancel = (cancelEvent: PointerEvent) => {
+    cancel(cancelEvent, "pointer-cancel");
+  };
+  const handleWindowBlur = () => {
+    cancel(null, "blur");
+  };
+  const handleKeyDown = (keyEvent: KeyboardEvent) => {
+    if (keyEvent.key === "Escape") {
+      keyEvent.preventDefault();
+      cancel(null, "escape");
+    }
+  };
+  const attach = (startEvent: PointerEvent) => {
+    commitRef.current = validateSource;
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("keydown", handleKeyDown);
+    // onBeforeRowDrag가 행을 바꾸거나 옮겼으면 현재 행으로 시작한다.
+    validateSource();
+    ownerRef.current?.updateRowDragTarget(gesture, startEvent.clientX, startEvent.clientY, startEvent);
+  };
+
+  return { attach, cleanup };
+}
+
+type CominsRowGroupDragGesture = {
+  readonly autoScroll: ReturnType<typeof createCrossTableAutoScroll>;
+  readonly crossTableDropTarget: ReturnType<typeof createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>>;
+  finished: boolean;
+  readonly setMoveState: (next: CominsRowGroupMoveState | null) => void;
+  readonly sourceGroupId: CominsRowId;
+};
+
+function createCominsRowGroupDragGesture<TData>({
+  ownerRef, commitRef, activePointerGestureCleanupRef, rowGroupMoveStateRef, setRowGroupMoveState, sourceGroupId,
+}: {
+  ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
+  commitRef: TableLifecycleRef<(() => void) | null>;
+  activePointerGestureCleanupRef: TableLifecycleRef<TablePointerGestureCleanup | null>;
+  rowGroupMoveStateRef: TableLifecycleRef<CominsRowGroupMoveState | null>;
+  setRowGroupMoveState: (next: CominsRowGroupMoveState | null) => void;
+  sourceGroupId: CominsRowId;
+}) {
+  const setMoveState = (next: CominsRowGroupMoveState | null) => {
+    rowGroupMoveStateRef.current = next;
+    setRowGroupMoveState(next);
+  };
+  const autoScroll = createCrossTableAutoScroll((clientX, clientY) => {
+    ownerRef.current?.updateRowGroupDragTarget(gesture, clientX, clientY);
+  });
+  const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
+    (tableId, onInvalidate) => ownerRef.current?.watchCrossTableDropTarget(tableId, onInvalidate) ?? null,
+    () => {
+      ownerRef.current?.clearExternalDropMarker();
+      autoScroll.stop();
+      setMoveState(null);
+    },
+  );
+  const gesture: CominsRowGroupDragGesture = { autoScroll, crossTableDropTarget, finished: false, setMoveState, sourceGroupId };
+  const cleanup = () => {
+    gesture.finished = true;
+    window.removeEventListener("pointermove", handlePointerMove);
+    window.removeEventListener("pointerup", handlePointerUp);
+    window.removeEventListener("pointercancel", handlePointerCancel);
+    window.removeEventListener("blur", handlePointerCancel);
+    window.removeEventListener("keydown", handleKeyDown);
+    autoScroll.stop();
+    crossTableDropTarget.clear();
+    ownerRef.current?.clearExternalDropMarker();
+
+    if (commitRef.current === validateSource) {
+      commitRef.current = null;
+    }
+    if (activePointerGestureCleanupRef.current === cleanup) {
+      activePointerGestureCleanupRef.current = null;
+    }
+  };
+  const handlePointerCancel = () => {
+    cleanup();
+    setMoveState(null);
+  };
+  const validateSource = () => {
+    if (ownerRef.current?.hasRowGroup(sourceGroupId) === false) {
+      handlePointerCancel();
+    }
+  };
+  const handlePointerMove = (moveEvent: PointerEvent) => {
+    if (moveEvent.buttons === 1) {
+      ownerRef.current?.updateRowGroupDragTarget(gesture, moveEvent.clientX, moveEvent.clientY);
+    }
+  };
+  const handlePointerUp = (upEvent: PointerEvent) => {
+    const owner = ownerRef.current;
+
+    owner?.updateRowGroupDragTarget(gesture, upEvent.clientX, upEvent.clientY);
+    if (!owner || gesture.finished) return;
+
+    const moveState = rowGroupMoveStateRef.current;
+    const crossTarget = crossTableDropTarget.current;
+
+    handlePointerCancel();
+    owner.dropRowGroup(sourceGroupId, moveState, crossTarget, upEvent);
+  };
+  const handleKeyDown = (keyEvent: KeyboardEvent) => {
+    if (keyEvent.key === "Escape") {
+      handlePointerCancel();
+    }
+  };
+  const attach = () => {
+    setMoveState({ position: "before", sourceGroupId, targetGroupId: sourceGroupId });
+    commitRef.current = validateSource;
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("blur", handlePointerCancel);
+    window.addEventListener("keydown", handleKeyDown);
   };
 
   return { attach, cleanup };
@@ -2672,6 +2962,7 @@ function CominsTableInner<TData, TGroup>(
   const rowDetailToggleElementsRef = useRef(new Map<CominsRowId, HTMLButtonElement>());
   const activePointerGestureCleanupRef = useRef<TablePointerGestureCleanup | null>(null);
   const gestureOwnerRef = useRef<CominsGestureActions<TData> | null>(null);
+  const gestureCommitRef = useRef<(() => void) | null>(null);
   const columnPointerInteractionRef = useRef<CominsColumnPointerInteraction | null>(null);
   const columnInteractionResetPendingRef = useRef(false);
   const columnMoveAnimationCleanupRef = useRef<(() => void) | null>(null);
@@ -5451,6 +5742,370 @@ function CominsTableInner<TData, TGroup>(
     rangeDragPointerCleanupRef.current = cleanup;
     attach();
   };
+  /** 끌던 행을 현재 값으로 바꾼다. 화면이 아니라 전체 데이터에서 찾고, 사라졌으면 false를 돌려준다. */
+  const refreshRowDragSource = (gesture: CominsRowDragGesture<TData>) => {
+    const { row: previous, sourceRowId } = gesture;
+    const dataIndex = state.rowIds[previous.dataIndex] === sourceRowId
+      ? previous.dataIndex
+      : state.rowIds.indexOf(sourceRowId);
+    const row = state.rows[dataIndex];
+
+    if (row === undefined) return false;
+    if (row !== previous.data || dataIndex !== previous.dataIndex || projectedDataIndexes[previous.index] !== dataIndex) {
+      const visibleIndex = projectedDataIndexes.indexOf(dataIndex);
+      // 화면에서 빠진 행은 마지막으로 보이던 위치를 유지한다.
+      gesture.row = createEventRow({
+        dataIndex, row, rowId: sourceRowId, visibleIndex: visibleIndex < 0 ? previous.index : visibleIndex,
+      });
+    }
+    return true;
+  };
+  const resolveCrossTableRowTarget = (
+    sourceRowId: CominsRowId,
+    clientX: number,
+    clientY: number,
+  ): CominsCrossTableRowTarget | null => {
+    const hit = getCrossTableTransferHit(clientX, clientY);
+
+    if (!hit || !normalizedTableTransfer) {
+      return null;
+    }
+
+    const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
+    const sourceEndpoint = sourceSnapshot?.endpoint;
+    const targetEndpoint = hit.snapshot.endpoint;
+    const sourceGrouped = sourceEndpoint && isCominsGroupedTransferEndpoint(sourceEndpoint)
+      ? sourceEndpoint
+      : null;
+    const targetGrouped = isCominsGroupedTransferEndpoint(targetEndpoint)
+      ? targetEndpoint
+      : null;
+    const sourceDataIndex = sourceEndpoint?.data.findIndex(
+      (row, dataIndex) => sourceEndpoint.getRowId(row, dataIndex) === sourceRowId,
+    ) ?? -1;
+    const sourceRow = sourceDataIndex >= 0 ? sourceEndpoint?.data[sourceDataIndex] : undefined;
+    const rowElement = hit.element.closest<HTMLElement>("[data-comins-row-data-index]");
+    const groupElement = hit.element.closest<HTMLElement>("[data-comins-group-index]");
+    let marker = hit.snapshot.viewport ?? hit.root;
+    let targetGroupId: CominsRowId | undefined;
+    let targetRowId: CominsRowId | undefined;
+    let structurallyValid =
+      sourceRow !== undefined &&
+      (sourceGrouped === null) === (targetGrouped === null);
+
+    if (
+      rowElement &&
+      rowElement.closest<HTMLElement>("[data-comins-table-instance-id]") === hit.root
+    ) {
+      marker = rowElement;
+      const targetDataIndex = Number(rowElement.dataset.cominsRowDataIndex);
+      const targetRow = Number.isInteger(targetDataIndex)
+        ? targetEndpoint.data[targetDataIndex]
+        : undefined;
+
+      if (targetRow === undefined) {
+        structurallyValid = false;
+      } else {
+        targetRowId = targetEndpoint.getRowId(targetRow, targetDataIndex);
+        targetGroupId = targetGrouped?.getRowGroupId(targetRow, targetDataIndex);
+      }
+    } else if (
+      groupElement &&
+      groupElement.closest<HTMLElement>("[data-comins-table-instance-id]") === hit.root
+    ) {
+      marker = groupElement;
+      const targetGroupIndex = Number(groupElement.dataset.cominsGroupIndex);
+      const targetGroup = targetGrouped && Number.isInteger(targetGroupIndex)
+        ? targetGrouped.groups[targetGroupIndex]
+        : undefined;
+
+      if (!targetGrouped || targetGroup === undefined) {
+        structurallyValid = false;
+      } else {
+        targetGroupId = targetGrouped.getGroupId(targetGroup);
+      }
+    } else if (targetGrouped) {
+      structurallyValid = false;
+    }
+
+    if (structurallyValid && sourceGrouped && targetGrouped && sourceRow !== undefined) {
+      const sourceGroupId = sourceGrouped.getRowGroupId(sourceRow, sourceDataIndex);
+
+      structurallyValid =
+        targetGroupId !== undefined &&
+        targetGrouped.groups.some(
+          (group) => targetGrouped.getGroupId(group) === targetGroupId,
+        ) &&
+        (sourceGroupId === targetGroupId || typeof targetGrouped.setRowGroupId === "function");
+    }
+
+    const intent: CominsTableTransferIntent<TData, TGroup> | null =
+      structurallyValid && sourceRow !== undefined
+        ? {
+            kind: "row",
+            row: sourceRow,
+            sourceRowId,
+            sourceTableId: sourceEndpoint!.tableId,
+            targetGroupId,
+            targetRowId,
+            targetTableId: targetEndpoint.tableId,
+          }
+        : null;
+    const valid = Boolean(intent) && (hit.snapshot.config.canTransfer?.(intent!) ?? true);
+
+    // Consumer callbacks may retire or re-register an endpoint during hit resolution.
+    if (!isCurrentCrossTableTransferHit(hit, marker)) return null;
+    return {
+      marker,
+      tableId: hit.snapshot.endpoint.tableId,
+      instanceId: hit.snapshot.instanceId,
+      viewport: hit.snapshot.viewport,
+      targetGroupId,
+      targetRowId,
+      valid,
+    };
+  };
+  const updateRowDragTarget = (
+    gesture: CominsRowDragGesture<TData>,
+    clientX: number,
+    clientY: number,
+    pointerEvent: PointerEvent | null = gesture.lastPointerEvent,
+  ) => {
+    if (gesture.finished || !pointerEvent) return;
+    const { autoScroll, crossTableDropTarget, notifyTarget, row, setMoveState, sourceRowId, sourceTableId } = gesture;
+    gesture.lastPointerEvent = pointerEvent;
+    const pointElement = document.elementFromPoint(clientX, clientY);
+    const target = pointElement
+      ?.closest<HTMLElement>("[data-comins-row-data-index], [data-comins-group-index]");
+    const targetTableInstanceId = pointElement
+      ?.closest<HTMLElement>("[data-comins-table-instance-id]")
+      ?.dataset.cominsTableInstanceId;
+
+    if (target && targetTableInstanceId === tableInstanceId) {
+      crossTableDropTarget.clear();
+      clearExternalDropMarker();
+
+      if (target.dataset.cominsRowDataIndex !== undefined) {
+        const targetDataIndex = Number(target.dataset.cominsRowDataIndex);
+
+        if (!Number.isInteger(targetDataIndex)) {
+          autoScroll.stop();
+          setMoveState({ sourceRowId, valid: false });
+          notifyTarget(pointerEvent, { tableId: sourceTableId, valid: false });
+          return;
+        }
+
+        const targetRow = state.rows[targetDataIndex];
+        const targetGroupId = groupingActive && rowGrouping && targetRow !== undefined
+          ? rowGrouping.getRowGroupId(targetRow, targetDataIndex)
+          : undefined;
+        const sourceGroupId = groupingActive && rowGrouping
+          ? rowGrouping.getRowGroupId(row.data, row.dataIndex)
+          : undefined;
+        const valid =
+          targetGroupId === undefined ||
+          sourceGroupId === targetGroupId ||
+          (typeof rowGrouping?.setRowGroupId === "function" && typeof onChangeData === "function");
+
+        setMoveState({ sourceRowId, targetDataIndex, targetGroupId, valid });
+        autoScroll.update(containerRef.current, clientX, clientY, valid);
+        notifyTarget(pointerEvent, {
+          dataIndex: targetDataIndex,
+          groupId: targetGroupId,
+          rowId: targetRow === undefined ? undefined : state.rowIds[targetDataIndex],
+          tableId: sourceTableId,
+          valid,
+        });
+        return;
+      }
+
+      const targetGroupIndex = Number(target.dataset.cominsGroupIndex);
+      const targetGroupId = Number.isInteger(targetGroupIndex)
+        ? orderedGroupModel?.groupIds[targetGroupIndex]
+        : undefined;
+
+      if (targetGroupId !== undefined && groupingActive && rowGrouping) {
+        const sourceGroupId = rowGrouping.getRowGroupId(row.data, row.dataIndex);
+        const valid =
+          sourceGroupId === targetGroupId ||
+          (typeof rowGrouping.setRowGroupId === "function" && typeof onChangeData === "function");
+
+        setMoveState({ sourceRowId, targetGroupId, valid });
+        autoScroll.update(containerRef.current, clientX, clientY, valid);
+        notifyTarget(pointerEvent, {
+          groupId: targetGroupId,
+          tableId: sourceTableId,
+          valid,
+        });
+      }
+      return;
+    }
+
+    if (targetTableInstanceId === tableInstanceId) {
+      crossTableDropTarget.clear();
+      clearExternalDropMarker();
+      if (pointElement?.closest(".comins-row-move-placeholder")) {
+        autoScroll.update(containerRef.current, clientX, clientY, rowMoveStateRef.current?.valid === true);
+        return;
+      }
+      setMoveState({ sourceRowId, valid: false });
+      autoScroll.update(containerRef.current, clientX, clientY, true);
+      return;
+    }
+
+    const resolvedCrossTarget = resolveCrossTableRowTarget(sourceRowId, clientX, clientY);
+    if (gesture.finished) return;
+    const crossTarget = crossTableDropTarget.set(resolvedCrossTarget);
+
+    if (crossTarget) {
+      gesture.lastPointerEvent = pointerEvent;
+      setExternalDropMarker(crossTarget.marker, "row", crossTarget.valid);
+      setMoveState({
+        sourceRowId,
+        targetGroupId: crossTarget.targetGroupId,
+        targetTableId: crossTarget.tableId,
+        valid: crossTarget.valid,
+      });
+      autoScroll.update(
+        crossTarget.viewport,
+        clientX,
+        clientY,
+        crossTarget.valid,
+      );
+      notifyTarget(pointerEvent, {
+        groupId: crossTarget.targetGroupId,
+        rowId: crossTarget.targetRowId,
+        tableId: crossTarget.tableId,
+        valid: crossTarget.valid,
+      });
+      return;
+    }
+
+    clearExternalDropMarker();
+    autoScroll.stop();
+    // Hit resolution can remove the event target before its registration is watched.
+    gesture.lastPointerEvent = null;
+    setMoveState({ sourceRowId, valid: false });
+    notifyTarget(pointerEvent, { valid: false });
+  };
+  const dropDraggedRow = (
+    { sourceGroupId, sourceRowId }: CominsRowDragGesture<TData>,
+    moveState: CominsRowMoveState | null,
+    crossTarget: CominsCrossTableRowTarget | null,
+    upEvent: PointerEvent,
+  ): [CominsRowDragResult, CominsRowDragReason] => {
+    if (!moveState?.valid) {
+      return ["rejected", "invalid-target"];
+    }
+
+    if (moveState.targetTableId && crossTarget && normalizedTableTransfer) {
+      const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
+      const targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId);
+
+      if (
+        !sourceSnapshot ||
+        !targetSnapshot ||
+        targetSnapshot.instanceId !== crossTarget.instanceId
+      ) {
+        return ["rejected", "stale-target"];
+      }
+
+      const rejectedConflict: {
+        conflict?: CominsTableTransferConflict<TData, TGroup>;
+      } = {};
+      const result = transferCominsRowBetweenTables({
+        resolveConflict: (conflict) => {
+          const policy = targetSnapshot.config.resolveConflict?.(conflict) === "overwrite"
+            ? "overwrite"
+            : "reject";
+
+          if (policy === "reject" && rejectedConflict.conflict === undefined) {
+            rejectedConflict.conflict = conflict;
+          }
+
+          return policy;
+        },
+        source: sourceSnapshot.endpoint,
+        sourceRowId,
+        target: targetSnapshot.endpoint,
+        targetGroupId: crossTarget.targetGroupId,
+        targetRowId: crossTarget.targetRowId,
+      });
+
+      if (result && publishCrossTableTransfer(result, targetSnapshot.instanceId, "row", sourceRowId)) {
+        return ["moved", "drop"];
+      }
+      if (rejectedConflict.conflict) {
+        const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
+          conflict: rejectedConflict.conflict,
+          kind: "row",
+          reason: "duplicate-id",
+          sourceTableId: sourceSnapshot.endpoint.tableId,
+          targetTableId: targetSnapshot.endpoint.tableId,
+        });
+
+        showTransferRejectionFeedback(
+          rejection,
+          targetSnapshot,
+          upEvent.clientX,
+          upEvent.clientY,
+        );
+        emitCominsTableTransferRejected(normalizedTableTransfer.coordinator, rejection);
+        return ["rejected", "duplicate-id"];
+      }
+      return ["rejected", "stale-target"];
+    }
+
+    const { rowIds } = state, { rowIds: currentRowIds } = stateRef.current, { targetDataIndex } = moveState;
+    // 표가 새 데이터를 받았지만 아직 그리지 않았으면 사용자가 고른 위치와 실제 위치가 다를 수 있다.
+    if (
+      !rowIds.includes(sourceRowId) || !currentRowIds.includes(sourceRowId) ||
+      (targetDataIndex !== undefined && rowIds[targetDataIndex] !== currentRowIds[targetDataIndex])
+    ) {
+      return ["rejected", "stale-target"];
+    }
+
+    if (groupingActive && rowGrouping && moveState.targetGroupId !== undefined) {
+      const current = stateRef.current;
+      const next = moveCominsRowToGroup(current, {
+        getRowGroupId: rowGrouping.getRowGroupId,
+        setRowGroupId: rowGrouping.setRowGroupId,
+        sourceRowId,
+        targetGroupId: moveState.targetGroupId,
+        targetRowId: moveState.targetDataIndex === undefined
+          ? undefined
+          : current.rowIds[moveState.targetDataIndex],
+      });
+      const changed =
+        current.rows.length !== next.rows.length ||
+        current.rows.some((currentRow, index) => currentRow !== next.rows[index]);
+
+      if (
+        sourceGroupId !== moveState.targetGroupId &&
+        !expandedGroupIdSet.has(moveState.targetGroupId)
+      ) {
+        pendingGroupDisclosureFocusRef.current = moveState.targetGroupId;
+      }
+
+      if (changed && virtualized) pendingRowMoveScrollTopRef.current = containerRef.current?.scrollTop ?? null;
+      commitState(next);
+      return [changed ? "moved" : "cancelled", changed ? "drop" : "unchanged"];
+    }
+
+    if (moveState.targetDataIndex !== undefined) {
+      const current = stateRef.current;
+      const next = moveCominsRow(current, sourceRowId, moveState.targetDataIndex);
+      const changed =
+        current.rows.length !== next.rows.length ||
+        current.rows.some((currentRow, index) => currentRow !== next.rows[index]);
+
+      if (changed && virtualized) pendingRowMoveScrollTopRef.current = containerRef.current?.scrollTop ?? null;
+      commitState(next);
+      return [changed ? "moved" : "cancelled", changed ? "drop" : "unchanged"];
+    }
+
+    return ["rejected", "invalid-target"];
+  };
   const beginRowHandlePointerDrag = (
     event: React.PointerEvent<HTMLElement>,
     entry: VisibleRowEntry<TData>,
@@ -5493,467 +6148,285 @@ function CominsTableInner<TData, TGroup>(
     event.preventDefault();
     event.stopPropagation();
 
-    const sourceRowId = entry.rowId;
-    let autoScroll: ReturnType<typeof createCrossTableAutoScroll>;
-    let finished = false;
-    let lastPointerEvent: PointerEvent | null = event.nativeEvent;
-    let lastTarget: CominsRowDragTarget | null = null;
-    let registeredCleanup: TablePointerGestureCleanup | null = null;
-    const notifyTarget = (pointerEvent: PointerEvent, target: CominsRowDragTarget) => {
-      if (areCominsRowDragTargetsEqual(lastTarget, target)) {
-        return;
-      }
+    const { attach, cleanup } = CominsLifetime.createCominsRowDragGesture({
+      ownerRef: gestureOwnerRef,
+      commitRef: gestureCommitRef,
+      activePointerGestureCleanupRef,
+      rowMoveStateRef,
+      setRowMoveState,
+      source: { row, sourceGroupId, sourceRowId: entry.rowId, sourceTableId },
+    });
 
-      lastTarget = target;
-      onRowDrag?.({
-        event: pointerEvent,
-        row,
-        sourceGroupId,
-        sourceTableId,
-        target,
-      });
-    };
-    const finish = (
-      pointerEvent: PointerEvent | null,
-      result: CominsRowDragResult,
-      reason: CominsRowDragReason,
-    ) => {
-      if (finished) {
-        return;
-      }
-
-      finished = true;
-      onAfterDragRow?.({
-        event: pointerEvent,
-        reason,
-        result,
-        row,
-        sourceGroupId,
-        sourceTableId,
-        ...(lastTarget ? { target: lastTarget } : {}),
-      });
-    };
-    const setActiveRowMoveState = (next: CominsRowMoveState | null) => {
-      rowMoveStateRef.current = next;
-      setRowMoveState(next);
-    };
-    const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableRowTarget>(
-      watchCrossTableDropTarget,
-      () => {
-        clearExternalDropMarker();
-        autoScroll.stop();
-        lastPointerEvent = null;
-        lastTarget = null;
-        setActiveRowMoveState({ sourceRowId, valid: false });
-      },
-    );
-    const resolveCrossTarget = (
-      clientX: number,
-      clientY: number,
-    ): CominsCrossTableRowTarget | null => {
-      const hit = getCrossTableTransferHit(clientX, clientY);
-
-      if (!hit || !normalizedTableTransfer) {
-        return null;
-      }
-
-      const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
-      const sourceEndpoint = sourceSnapshot?.endpoint;
-      const targetEndpoint = hit.snapshot.endpoint;
-      const sourceGrouped = sourceEndpoint && isCominsGroupedTransferEndpoint(sourceEndpoint)
-        ? sourceEndpoint
-        : null;
-      const targetGrouped = isCominsGroupedTransferEndpoint(targetEndpoint)
-        ? targetEndpoint
-        : null;
-      const sourceDataIndex = sourceEndpoint?.data.findIndex(
-        (row, dataIndex) => sourceEndpoint.getRowId(row, dataIndex) === sourceRowId,
-      ) ?? -1;
-      const sourceRow = sourceDataIndex >= 0 ? sourceEndpoint?.data[sourceDataIndex] : undefined;
-      const rowElement = hit.element.closest<HTMLElement>("[data-comins-row-data-index]");
-      const groupElement = hit.element.closest<HTMLElement>("[data-comins-group-index]");
-      let marker = hit.snapshot.viewport ?? hit.root;
-      let targetGroupId: CominsRowId | undefined;
-      let targetRowId: CominsRowId | undefined;
-      let structurallyValid =
-        sourceRow !== undefined &&
-        (sourceGrouped === null) === (targetGrouped === null);
-
-      if (
-        rowElement &&
-        rowElement.closest<HTMLElement>("[data-comins-table-instance-id]") === hit.root
-      ) {
-        marker = rowElement;
-        const targetDataIndex = Number(rowElement.dataset.cominsRowDataIndex);
-        const targetRow = Number.isInteger(targetDataIndex)
-          ? targetEndpoint.data[targetDataIndex]
-          : undefined;
-
-        if (targetRow === undefined) {
-          structurallyValid = false;
-        } else {
-          targetRowId = targetEndpoint.getRowId(targetRow, targetDataIndex);
-          targetGroupId = targetGrouped?.getRowGroupId(targetRow, targetDataIndex);
-        }
-      } else if (
-        groupElement &&
-        groupElement.closest<HTMLElement>("[data-comins-table-instance-id]") === hit.root
-      ) {
-        marker = groupElement;
-        const targetGroupIndex = Number(groupElement.dataset.cominsGroupIndex);
-        const targetGroup = targetGrouped && Number.isInteger(targetGroupIndex)
-          ? targetGrouped.groups[targetGroupIndex]
-          : undefined;
-
-        if (!targetGrouped || targetGroup === undefined) {
-          structurallyValid = false;
-        } else {
-          targetGroupId = targetGrouped.getGroupId(targetGroup);
-        }
-      } else if (targetGrouped) {
-        structurallyValid = false;
-      }
-
-      if (structurallyValid && sourceGrouped && targetGrouped && sourceRow !== undefined) {
-        const sourceGroupId = sourceGrouped.getRowGroupId(sourceRow, sourceDataIndex);
-
-        structurallyValid =
-          targetGroupId !== undefined &&
-          targetGrouped.groups.some(
-            (group) => targetGrouped.getGroupId(group) === targetGroupId,
-          ) &&
-          (sourceGroupId === targetGroupId || typeof targetGrouped.setRowGroupId === "function");
-      }
-
-      const intent: CominsTableTransferIntent<TData, TGroup> | null =
-        structurallyValid && sourceRow !== undefined
-          ? {
-              kind: "row",
-              row: sourceRow,
-              sourceRowId,
-              sourceTableId: sourceEndpoint!.tableId,
-              targetGroupId,
-              targetRowId,
-              targetTableId: targetEndpoint.tableId,
-            }
-          : null;
-      const valid = Boolean(intent) && (hit.snapshot.config.canTransfer?.(intent!) ?? true);
-
-      // Consumer callbacks may retire or re-register an endpoint during hit resolution.
-      if (!isCurrentCrossTableTransferHit(hit, marker)) return null;
-      return {
-        marker,
-        tableId: hit.snapshot.endpoint.tableId,
-        instanceId: hit.snapshot.instanceId,
-        viewport: hit.snapshot.viewport,
-        targetGroupId,
-        targetRowId,
-        valid,
-      };
-    };
-    const updateTarget = (
-      clientX: number,
-      clientY: number,
-      pointerEvent: PointerEvent | null = lastPointerEvent,
-    ) => {
-      if (finished || !pointerEvent) return;
-      lastPointerEvent = pointerEvent;
-      const pointElement = document.elementFromPoint(clientX, clientY);
-      const target = pointElement
-        ?.closest<HTMLElement>("[data-comins-row-data-index], [data-comins-group-index]");
-      const targetTableInstanceId = pointElement
-        ?.closest<HTMLElement>("[data-comins-table-instance-id]")
-        ?.dataset.cominsTableInstanceId;
-
-      if (target && targetTableInstanceId === tableInstanceId) {
-        crossTableDropTarget.clear();
-        clearExternalDropMarker();
-
-        if (target.dataset.cominsRowDataIndex !== undefined) {
-          const targetDataIndex = Number(target.dataset.cominsRowDataIndex);
-
-          if (!Number.isInteger(targetDataIndex)) {
-            autoScroll.stop();
-            setActiveRowMoveState({ sourceRowId, valid: false });
-            notifyTarget(pointerEvent, { tableId: sourceTableId, valid: false });
-            return;
-          }
-
-          const targetRow = stateRef.current.rows[targetDataIndex];
-          const targetGroupId = groupingActive && rowGrouping && targetRow !== undefined
-            ? rowGrouping.getRowGroupId(targetRow, targetDataIndex)
-            : undefined;
-          const sourceGroupId = groupingActive && rowGrouping
-            ? rowGrouping.getRowGroupId(entry.row, entry.dataIndex)
-            : undefined;
-          const valid =
-            targetGroupId === undefined ||
-            sourceGroupId === targetGroupId ||
-            (typeof rowGrouping?.setRowGroupId === "function" && typeof onChangeData === "function");
-
-          setActiveRowMoveState({ sourceRowId, targetDataIndex, targetGroupId, valid });
-          autoScroll.update(containerRef.current, clientX, clientY, valid);
-          notifyTarget(pointerEvent, {
-            dataIndex: targetDataIndex,
-            groupId: targetGroupId,
-            rowId: targetRow === undefined
-              ? undefined
-              : stateRef.current.getRowId(targetRow, targetDataIndex),
-            tableId: sourceTableId,
-            valid,
-          });
-          return;
-        }
-
-        const targetGroupIndex = Number(target.dataset.cominsGroupIndex);
-        const targetGroupId = Number.isInteger(targetGroupIndex)
-          ? orderedGroupModel?.groupIds[targetGroupIndex]
-          : undefined;
-
-        if (targetGroupId !== undefined && groupingActive && rowGrouping) {
-          const sourceGroupId = rowGrouping.getRowGroupId(entry.row, entry.dataIndex);
-          const valid =
-            sourceGroupId === targetGroupId ||
-            (typeof rowGrouping.setRowGroupId === "function" && typeof onChangeData === "function");
-
-          setActiveRowMoveState({ sourceRowId, targetGroupId, valid });
-          autoScroll.update(containerRef.current, clientX, clientY, valid);
-          notifyTarget(pointerEvent, {
-            groupId: targetGroupId,
-            tableId: sourceTableId,
-            valid,
-          });
-        }
-        return;
-      }
-
-      if (targetTableInstanceId === tableInstanceId) {
-        crossTableDropTarget.clear();
-        clearExternalDropMarker();
-        if (pointElement?.closest(".comins-row-move-placeholder")) {
-          autoScroll.update(containerRef.current, clientX, clientY, rowMoveStateRef.current?.valid === true);
-          return;
-        }
-        setActiveRowMoveState({ sourceRowId, valid: false });
-        autoScroll.update(containerRef.current, clientX, clientY, true);
-        return;
-      }
-
-      const resolvedCrossTarget = resolveCrossTarget(clientX, clientY);
-      if (finished) return;
-      const crossTarget = crossTableDropTarget.set(resolvedCrossTarget);
-
-      if (crossTarget) {
-        lastPointerEvent = pointerEvent;
-        setExternalDropMarker(crossTarget.marker, "row", crossTarget.valid);
-        setActiveRowMoveState({
-          sourceRowId,
-          targetGroupId: crossTarget.targetGroupId,
-          targetTableId: crossTarget.tableId,
-          valid: crossTarget.valid,
-        });
-        autoScroll.update(
-          crossTarget.viewport,
-          clientX,
-          clientY,
-          crossTarget.valid,
-        );
-        notifyTarget(pointerEvent, {
-          groupId: crossTarget.targetGroupId,
-          rowId: crossTarget.targetRowId,
-          tableId: crossTarget.tableId,
-          valid: crossTarget.valid,
-        });
-        return;
-      }
-
-      clearExternalDropMarker();
-      autoScroll.stop();
-      // Hit resolution can remove the event target before its registration is watched.
-      lastPointerEvent = null;
-      setActiveRowMoveState({ sourceRowId, valid: false });
-      notifyTarget(pointerEvent, { valid: false });
-    };
-    autoScroll = createCrossTableAutoScroll(updateTarget);
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.buttons !== 1) {
-        return;
-      }
-
-      updateTarget(moveEvent.clientX, moveEvent.clientY, moveEvent);
-    };
-    const cleanup = () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerCancel);
-      window.removeEventListener("blur", handleWindowBlur);
-      window.removeEventListener("keydown", handleKeyDown);
-      autoScroll.stop();
-      crossTableDropTarget.clear();
-      lastPointerEvent = null;
-
-      if (activePointerGestureCleanupRef.current === registeredCleanup) {
-        activePointerGestureCleanupRef.current = null;
-      }
-    };
-    const handlePointerUp = (upEvent: PointerEvent) => {
-      updateTarget(upEvent.clientX, upEvent.clientY, upEvent);
-      if (finished) return;
-
-      const moveState = rowMoveStateRef.current;
-      const finalCrossTarget = crossTableDropTarget.current;
-      cleanup();
-      clearExternalDropMarker();
-      setActiveRowMoveState(null);
-
-      if (!moveState?.valid) {
-        finish(upEvent, "rejected", "invalid-target");
-        return;
-      }
-
-      if (moveState.targetTableId && finalCrossTarget && normalizedTableTransfer) {
-        const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
-        const targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId);
-
-        if (
-          !sourceSnapshot ||
-          !targetSnapshot ||
-          targetSnapshot.instanceId !== finalCrossTarget.instanceId
-        ) {
-          finish(upEvent, "rejected", "stale-target");
-          return;
-        }
-
-        const rejectedConflict: {
-          conflict?: CominsTableTransferConflict<TData, TGroup>;
-        } = {};
-        const result = transferCominsRowBetweenTables({
-          resolveConflict: (conflict) => {
-            const policy = targetSnapshot.config.resolveConflict?.(conflict) === "overwrite"
-              ? "overwrite"
-              : "reject";
-
-            if (policy === "reject" && rejectedConflict.conflict === undefined) {
-              rejectedConflict.conflict = conflict;
-            }
-
-            return policy;
-          },
-          source: sourceSnapshot.endpoint,
-          sourceRowId,
-          target: targetSnapshot.endpoint,
-          targetGroupId: finalCrossTarget.targetGroupId,
-          targetRowId: finalCrossTarget.targetRowId,
-        });
-
-        if (result && publishCrossTableTransfer(result, targetSnapshot.instanceId, "row", sourceRowId)) {
-          finish(upEvent, "moved", "drop");
-        } else if (rejectedConflict.conflict) {
-          const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
-            conflict: rejectedConflict.conflict,
-            kind: "row",
-            reason: "duplicate-id",
-            sourceTableId: sourceSnapshot.endpoint.tableId,
-            targetTableId: targetSnapshot.endpoint.tableId,
-          });
-
-          showTransferRejectionFeedback(
-            rejection,
-            targetSnapshot,
-            upEvent.clientX,
-            upEvent.clientY,
-          );
-          emitCominsTableTransferRejected(normalizedTableTransfer.coordinator, rejection);
-          finish(upEvent, "rejected", "duplicate-id");
-        } else {
-          finish(upEvent, "rejected", "stale-target");
-        }
-        return;
-      }
-
-      if (groupingActive && rowGrouping && moveState.targetGroupId !== undefined) {
-        const current = stateRef.current;
-        const next = moveCominsRowToGroup(current, {
-          getRowGroupId: rowGrouping.getRowGroupId,
-          setRowGroupId: rowGrouping.setRowGroupId,
-          sourceRowId,
-          targetGroupId: moveState.targetGroupId,
-          targetRowId: moveState.targetDataIndex === undefined
-            ? undefined
-            : current.rowIds[moveState.targetDataIndex],
-        });
-        const changed =
-          current.rows.length !== next.rows.length ||
-          current.rows.some((currentRow, index) => currentRow !== next.rows[index]);
-
-        if (
-          sourceGroupId !== moveState.targetGroupId &&
-          !expandedGroupIdSet.has(moveState.targetGroupId)
-        ) {
-          pendingGroupDisclosureFocusRef.current = moveState.targetGroupId;
-        }
-
-        if (changed && virtualized) pendingRowMoveScrollTopRef.current = containerRef.current?.scrollTop ?? null;
-        commitState(next);
-        finish(upEvent, changed ? "moved" : "cancelled", changed ? "drop" : "unchanged");
-        return;
-      }
-
-      if (moveState.targetDataIndex !== undefined) {
-        const current = stateRef.current;
-        const next = moveCominsRow(current, sourceRowId, moveState.targetDataIndex);
-        const changed =
-          current.rows.length !== next.rows.length ||
-          current.rows.some((currentRow, index) => currentRow !== next.rows[index]);
-
-        if (changed && virtualized) pendingRowMoveScrollTopRef.current = containerRef.current?.scrollTop ?? null;
-        commitState(next);
-        finish(upEvent, changed ? "moved" : "cancelled", changed ? "drop" : "unchanged");
-        return;
-      }
-
-      finish(upEvent, "rejected", "invalid-target");
-    };
-    const cancel = (
-      pointerEvent: PointerEvent | null,
-      reason: Extract<CominsRowDragReason, "blur" | "escape" | "pointer-cancel">,
-      resetRenderState = true,
-    ) => {
-      cleanup();
-      clearExternalDropMarker();
-      if (resetRenderState) {
-        setActiveRowMoveState(null);
-      } else {
-        // unmount 정리에서는 렌더링을 예약하지 않고 드래그 참조만 비운다.
-        rowMoveStateRef.current = null;
-      }
-      finish(pointerEvent, "cancelled", reason);
-    };
-    const handlePointerCancel = (cancelEvent: PointerEvent) => {
-      cancel(cancelEvent, "pointer-cancel");
-    };
-    const handleWindowBlur = () => {
-      cancel(null, "blur");
-    };
-    const handleKeyDown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === "Escape") {
-        keyEvent.preventDefault();
-        cancel(null, "escape");
-      }
-    };
-
-    registeredCleanup = (unmounting = false) => cancel(null, "pointer-cancel", !unmounting);
-    if (!registerActivePointerGesture(registeredCleanup)) return;
+    if (!registerActivePointerGesture(cleanup)) return;
     if (!isCurrentRowDragSource()) {
-      releaseActivePointerGesture(registeredCleanup);
+      releaseActivePointerGesture(cleanup);
       return;
     }
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerCancel);
-    window.addEventListener("blur", handleWindowBlur);
-    window.addEventListener("keydown", handleKeyDown);
-    updateTarget(event.clientX, event.clientY, event.nativeEvent);
+    attach(event.nativeEvent);
+  };
+  const hasRowGroup = (groupId: CominsRowId) => orderedGroupModel?.groupsById.has(groupId) === true;
+  const resolveCrossTableGroupTarget = (
+    sourceGroupId: CominsRowId,
+    clientX: number,
+    clientY: number,
+  ): CominsCrossTableGroupTarget | null => {
+    const hit = getCrossTableTransferHit(clientX, clientY);
+
+    if (!hit || !normalizedTableTransfer) {
+      return null;
+    }
+
+    const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
+    const sourceEndpoint = sourceSnapshot?.endpoint;
+    const sourceGrouped = sourceEndpoint && isCominsGroupedTransferEndpoint(sourceEndpoint)
+      ? sourceEndpoint
+      : null;
+    const targetGrouped = isCominsGroupedTransferEndpoint(hit.snapshot.endpoint)
+      ? hit.snapshot.endpoint
+      : null;
+    const sourceGroupIndex = sourceGrouped?.groups.findIndex(
+      (group) => sourceGrouped.getGroupId(group) === sourceGroupId,
+    ) ?? -1;
+    const sourceGroup = sourceGroupIndex >= 0
+      ? sourceGrouped?.groups[sourceGroupIndex]
+      : undefined;
+    const groupElement = hit.element.closest<HTMLElement>("[data-comins-group-index]");
+    let marker = hit.snapshot.viewport ?? hit.root;
+    let position: "after" | "append" | "before" = "append";
+    let targetGroupId: CominsRowId | undefined;
+    let structurallyValid = Boolean(sourceGrouped && targetGrouped && sourceGroup !== undefined);
+
+    if (
+      groupElement &&
+      groupElement.closest<HTMLElement>("[data-comins-table-instance-id]") === hit.root
+    ) {
+      marker = groupElement;
+      const targetGroupIndex = Number(groupElement.dataset.cominsGroupIndex);
+      const targetGroup = targetGrouped && Number.isInteger(targetGroupIndex)
+        ? targetGrouped.groups[targetGroupIndex]
+        : undefined;
+
+      if (targetGroup === undefined) {
+        structurallyValid = false;
+      } else {
+        targetGroupId = targetGrouped!.getGroupId(targetGroup);
+        const bounds = getCominsElementRect(groupElement);
+        position = clientY >= bounds.top + bounds.height / 2 ? "after" : "before";
+      }
+    } else if (!targetGrouped || targetGrouped.groups.length > 0) {
+      structurallyValid = false;
+    }
+
+    const intent: CominsTableTransferIntent<TData, TGroup> | null =
+      structurallyValid && sourceGrouped && sourceGroup !== undefined
+        ? {
+            group: sourceGroup,
+            kind: "group",
+            rows: sourceGrouped.data.filter(
+              (row, dataIndex) =>
+                sourceGrouped.getRowGroupId(row, dataIndex) === sourceGroupId,
+            ),
+            sourceGroupId,
+            sourceTableId: sourceGrouped.tableId,
+            targetGroupId,
+            targetTableId: hit.snapshot.endpoint.tableId,
+          }
+        : null;
+    const valid = Boolean(intent) && (hit.snapshot.config.canTransfer?.(intent!) ?? true);
+
+    // Consumer callbacks may retire or re-register an endpoint during hit resolution.
+    if (!isCurrentCrossTableTransferHit(hit, marker)) return null;
+    return {
+      marker,
+      tableId: hit.snapshot.endpoint.tableId,
+      instanceId: hit.snapshot.instanceId,
+      viewport: hit.snapshot.viewport,
+      position,
+      targetGroupId,
+      valid,
+    };
+  };
+  const updateRowGroupDragTarget = (gesture: CominsRowGroupDragGesture, clientX: number, clientY: number) => {
+    if (gesture.finished) return;
+    const { autoScroll, crossTableDropTarget, setMoveState, sourceGroupId } = gesture;
+    const onChangeGroups = rowGrouping?.onChangeGroups;
+    const pointElement = document.elementFromPoint(clientX, clientY);
+    const targetRow = pointElement?.closest<HTMLElement>("[data-comins-group-index]");
+    const targetTableInstanceId = pointElement
+      ?.closest<HTMLElement>("[data-comins-table-instance-id]")
+      ?.dataset.cominsTableInstanceId;
+
+    if (targetRow && targetTableInstanceId === tableInstanceId) {
+      crossTableDropTarget.clear();
+      clearExternalDropMarker();
+
+      if (typeof onChangeGroups !== "function") {
+        autoScroll.stop();
+        setMoveState(null);
+        return;
+      }
+
+      const targetGroupIndex = Number(targetRow.dataset.cominsGroupIndex);
+      const targetGroupId = Number.isInteger(targetGroupIndex)
+        ? orderedGroupModel?.groupIds[targetGroupIndex]
+        : undefined;
+
+      if (targetGroupId === undefined) {
+        autoScroll.stop();
+        setMoveState(null);
+        return;
+      }
+
+      const bounds = getCominsElementRect(targetRow);
+      const position = clientY >= bounds.top + bounds.height / 2 ? "after" : "before";
+
+      setMoveState({ position, sourceGroupId, targetGroupId });
+      autoScroll.update(containerRef.current, clientX, clientY, true);
+      return;
+    }
+
+    if (targetTableInstanceId === tableInstanceId) {
+      crossTableDropTarget.clear();
+      clearExternalDropMarker();
+      setMoveState(null);
+      autoScroll.update(containerRef.current, clientX, clientY, typeof onChangeGroups === "function");
+      return;
+    }
+
+    const resolvedCrossTarget = resolveCrossTableGroupTarget(sourceGroupId, clientX, clientY);
+    if (gesture.finished) return;
+    const crossTarget = crossTableDropTarget.set(resolvedCrossTarget);
+
+    if (crossTarget) {
+      setExternalDropMarker(
+        crossTarget.marker,
+        "group",
+        crossTarget.valid,
+        crossTarget.position,
+      );
+      setMoveState({
+        position: crossTarget.position,
+        sourceGroupId,
+        targetGroupId: crossTarget.targetGroupId,
+        targetTableId: crossTarget.tableId,
+      });
+      autoScroll.update(
+        crossTarget.viewport,
+        clientX,
+        clientY,
+        crossTarget.valid,
+      );
+      return;
+    }
+
+    clearExternalDropMarker();
+    autoScroll.stop();
+    setMoveState(null);
+  };
+  const dropRowGroup = (
+    sourceGroupId: CominsRowId,
+    moveState: CominsRowGroupMoveState | null,
+    crossTarget: CominsCrossTableGroupTarget | null,
+    upEvent: PointerEvent,
+  ) => {
+    if (
+      moveState?.targetTableId &&
+      crossTarget?.valid &&
+      normalizedTableTransfer
+    ) {
+      const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
+      const targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId);
+
+      if (
+        !sourceSnapshot ||
+        !targetSnapshot ||
+        targetSnapshot.instanceId !== crossTarget.instanceId
+      ) {
+        return;
+      }
+
+      const rejectedConflict: {
+        conflict?: CominsTableTransferConflict<TData, TGroup>;
+      } = {};
+      const result = transferCominsGroupBetweenTables({
+        position: crossTarget.position,
+        resolveConflict: (conflict) => {
+          const policy = targetSnapshot.config.resolveConflict?.(conflict) === "overwrite"
+            ? "overwrite"
+            : "reject";
+
+          if (policy === "reject" && rejectedConflict.conflict === undefined) {
+            rejectedConflict.conflict = conflict;
+          }
+
+          return policy;
+        },
+        source: sourceSnapshot.endpoint,
+        sourceGroupId,
+        target: targetSnapshot.endpoint,
+        targetGroupId: crossTarget.targetGroupId,
+      });
+
+      if (result) {
+        publishCrossTableTransfer(result, targetSnapshot.instanceId, "group", sourceGroupId);
+      } else if (rejectedConflict.conflict) {
+        const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
+          conflict: rejectedConflict.conflict,
+          kind: "group",
+          reason: "duplicate-id",
+          sourceTableId: sourceSnapshot.endpoint.tableId,
+          targetTableId: targetSnapshot.endpoint.tableId,
+        });
+
+        showTransferRejectionFeedback(
+          rejection,
+          targetSnapshot,
+          upEvent.clientX,
+          upEvent.clientY,
+        );
+        emitCominsTableTransferRejected(normalizedTableTransfer.coordinator, rejection);
+      }
+      return;
+    }
+
+    if (
+      !rowGrouping ||
+      !moveState ||
+      moveState.position === "append" ||
+      moveState.targetGroupId === undefined ||
+      moveState.sourceGroupId === moveState.targetGroupId
+    ) {
+      return;
+    }
+
+    const { groups: currentGroups, onChangeGroups } = rowGrouping;
+    const fromIndex = currentGroups.findIndex(
+      (group) => rowGrouping.getGroupId(group) === moveState.sourceGroupId,
+    );
+    const nextGroups = moveCominsRowGroup({
+      getGroupId: rowGrouping.getGroupId,
+      groups: currentGroups,
+      position: moveState.position,
+      sourceGroupId: moveState.sourceGroupId,
+      targetGroupId: moveState.targetGroupId,
+    });
+    const toIndex = nextGroups.findIndex(
+      (group) => rowGrouping.getGroupId(group) === moveState.sourceGroupId,
+    );
+    const changed =
+      fromIndex >= 0 &&
+      toIndex >= 0 &&
+      currentGroups.some((group, index) => group !== nextGroups[index]);
+
+    if (changed) {
+      onChangeGroups?.(nextGroups, {
+        fromIndex,
+        groupId: moveState.sourceGroupId,
+        reason: "move",
+        targetGroupId: moveState.targetGroupId,
+        toIndex,
+      });
+    }
   };
   const beginRowGroupHandlePointerDrag = (
     event: React.PointerEvent<HTMLElement>,
@@ -5974,323 +6447,17 @@ function CominsTableInner<TData, TGroup>(
     event.preventDefault();
     event.stopPropagation();
 
-    let autoScroll: ReturnType<typeof createCrossTableAutoScroll>;
-    const setActiveGroupMoveState = (next: CominsRowGroupMoveState | null) => {
-      rowGroupMoveStateRef.current = next;
-      setRowGroupMoveState(next);
-    };
-    const crossTableDropTarget = CominsLifetime.createCominsCrossTableDropTarget<CominsCrossTableGroupTarget>(
-      watchCrossTableDropTarget,
-      () => {
-        clearExternalDropMarker();
-        autoScroll.stop();
-        setActiveGroupMoveState(null);
-      },
-    );
-    const resolveCrossTarget = (
-      clientX: number,
-      clientY: number,
-    ): CominsCrossTableGroupTarget | null => {
-      const hit = getCrossTableTransferHit(clientX, clientY);
-
-      if (!hit || !normalizedTableTransfer) {
-        return null;
-      }
-
-      const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
-      const sourceEndpoint = sourceSnapshot?.endpoint;
-      const sourceGrouped = sourceEndpoint && isCominsGroupedTransferEndpoint(sourceEndpoint)
-        ? sourceEndpoint
-        : null;
-      const targetGrouped = isCominsGroupedTransferEndpoint(hit.snapshot.endpoint)
-        ? hit.snapshot.endpoint
-        : null;
-      const sourceGroupIndex = sourceGrouped?.groups.findIndex(
-        (group) => sourceGrouped.getGroupId(group) === sourceGroupId,
-      ) ?? -1;
-      const sourceGroup = sourceGroupIndex >= 0
-        ? sourceGrouped?.groups[sourceGroupIndex]
-        : undefined;
-      const groupElement = hit.element.closest<HTMLElement>("[data-comins-group-index]");
-      let marker = hit.snapshot.viewport ?? hit.root;
-      let position: "after" | "append" | "before" = "append";
-      let targetGroupId: CominsRowId | undefined;
-      let structurallyValid = Boolean(sourceGrouped && targetGrouped && sourceGroup !== undefined);
-
-      if (
-        groupElement &&
-        groupElement.closest<HTMLElement>("[data-comins-table-instance-id]") === hit.root
-      ) {
-        marker = groupElement;
-        const targetGroupIndex = Number(groupElement.dataset.cominsGroupIndex);
-        const targetGroup = targetGrouped && Number.isInteger(targetGroupIndex)
-          ? targetGrouped.groups[targetGroupIndex]
-          : undefined;
-
-        if (targetGroup === undefined) {
-          structurallyValid = false;
-        } else {
-          targetGroupId = targetGrouped!.getGroupId(targetGroup);
-          const bounds = getCominsElementRect(groupElement);
-          position = clientY >= bounds.top + bounds.height / 2 ? "after" : "before";
-        }
-      } else if (!targetGrouped || targetGrouped.groups.length > 0) {
-        structurallyValid = false;
-      }
-
-      const intent: CominsTableTransferIntent<TData, TGroup> | null =
-        structurallyValid && sourceGrouped && sourceGroup !== undefined
-          ? {
-              group: sourceGroup,
-              kind: "group",
-              rows: sourceGrouped.data.filter(
-                (row, dataIndex) =>
-                  sourceGrouped.getRowGroupId(row, dataIndex) === sourceGroupId,
-              ),
-              sourceGroupId,
-              sourceTableId: sourceGrouped.tableId,
-              targetGroupId,
-              targetTableId: hit.snapshot.endpoint.tableId,
-            }
-          : null;
-      const valid = Boolean(intent) && (hit.snapshot.config.canTransfer?.(intent!) ?? true);
-
-      // Consumer callbacks may retire or re-register an endpoint during hit resolution.
-      if (!isCurrentCrossTableTransferHit(hit, marker)) return null;
-      return {
-        marker,
-        tableId: hit.snapshot.endpoint.tableId,
-        instanceId: hit.snapshot.instanceId,
-        viewport: hit.snapshot.viewport,
-        position,
-        targetGroupId,
-        valid,
-      };
-    };
-    const updateTarget = (clientX: number, clientY: number) => {
-      if (activePointerGestureCleanupRef.current !== cleanup) return;
-      const pointElement = document.elementFromPoint(clientX, clientY);
-      const targetRow = pointElement?.closest<HTMLElement>("[data-comins-group-index]");
-      const targetTableInstanceId = pointElement
-        ?.closest<HTMLElement>("[data-comins-table-instance-id]")
-        ?.dataset.cominsTableInstanceId;
-
-      if (targetRow && targetTableInstanceId === tableInstanceId) {
-        crossTableDropTarget.clear();
-        clearExternalDropMarker();
-
-        if (typeof onChangeGroups !== "function") {
-          autoScroll.stop();
-          setActiveGroupMoveState(null);
-          return;
-        }
-
-        const targetGroupIndex = Number(targetRow.dataset.cominsGroupIndex);
-        const targetGroupId = Number.isInteger(targetGroupIndex)
-          ? orderedGroupModel.groupIds[targetGroupIndex]
-          : undefined;
-
-        if (targetGroupId === undefined) {
-          autoScroll.stop();
-          setActiveGroupMoveState(null);
-          return;
-        }
-
-        const bounds = getCominsElementRect(targetRow);
-        const position = clientY >= bounds.top + bounds.height / 2 ? "after" : "before";
-
-        setActiveGroupMoveState({ position, sourceGroupId, targetGroupId });
-        autoScroll.update(containerRef.current, clientX, clientY, true);
-        return;
-      }
-
-      if (targetTableInstanceId === tableInstanceId) {
-        crossTableDropTarget.clear();
-        clearExternalDropMarker();
-        setActiveGroupMoveState(null);
-        autoScroll.update(containerRef.current, clientX, clientY, typeof onChangeGroups === "function");
-        return;
-      }
-
-      const resolvedCrossTarget = resolveCrossTarget(clientX, clientY);
-      if (activePointerGestureCleanupRef.current !== cleanup) return;
-      const crossTarget = crossTableDropTarget.set(resolvedCrossTarget);
-
-      if (crossTarget) {
-        setExternalDropMarker(
-          crossTarget.marker,
-          "group",
-          crossTarget.valid,
-          crossTarget.position,
-        );
-        setActiveGroupMoveState({
-          position: crossTarget.position,
-          sourceGroupId,
-          targetGroupId: crossTarget.targetGroupId,
-          targetTableId: crossTarget.tableId,
-        });
-        autoScroll.update(
-          crossTarget.viewport,
-          clientX,
-          clientY,
-          crossTarget.valid,
-        );
-        return;
-      }
-
-      clearExternalDropMarker();
-      autoScroll.stop();
-      setActiveGroupMoveState(null);
-    };
-    autoScroll = createCrossTableAutoScroll(updateTarget);
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.buttons === 1) {
-        updateTarget(moveEvent.clientX, moveEvent.clientY);
-      }
-    };
-    const cleanup = () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerCancel);
-      window.removeEventListener("blur", handlePointerCancel);
-      window.removeEventListener("keydown", handleKeyDown);
-      autoScroll.stop();
-      crossTableDropTarget.clear();
-      clearExternalDropMarker();
-
-      if (activePointerGestureCleanupRef.current === cleanup) {
-        activePointerGestureCleanupRef.current = null;
-      }
-    };
-    const handlePointerUp = (upEvent: PointerEvent) => {
-      updateTarget(upEvent.clientX, upEvent.clientY);
-      if (activePointerGestureCleanupRef.current !== cleanup) return;
-
-      const moveState = rowGroupMoveStateRef.current;
-      const finalCrossTarget = crossTableDropTarget.current;
-      cleanup();
-      setActiveGroupMoveState(null);
-
-      if (
-        moveState?.targetTableId &&
-        finalCrossTarget?.valid &&
-        normalizedTableTransfer
-      ) {
-        const sourceSnapshot = getRegisteredTransferSnapshot(normalizedTableTransfer.tableId);
-        const targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId);
-
-        if (
-          !sourceSnapshot ||
-          !targetSnapshot ||
-          targetSnapshot.instanceId !== finalCrossTarget.instanceId
-        ) {
-          return;
-        }
-
-        const rejectedConflict: {
-          conflict?: CominsTableTransferConflict<TData, TGroup>;
-        } = {};
-        const result = transferCominsGroupBetweenTables({
-          position: finalCrossTarget.position,
-          resolveConflict: (conflict) => {
-            const policy = targetSnapshot.config.resolveConflict?.(conflict) === "overwrite"
-              ? "overwrite"
-              : "reject";
-
-            if (policy === "reject" && rejectedConflict.conflict === undefined) {
-              rejectedConflict.conflict = conflict;
-            }
-
-            return policy;
-          },
-          source: sourceSnapshot.endpoint,
-          sourceGroupId,
-          target: targetSnapshot.endpoint,
-          targetGroupId: finalCrossTarget.targetGroupId,
-        });
-
-        if (result) {
-          publishCrossTableTransfer(result, targetSnapshot.instanceId, "group", sourceGroupId);
-        } else if (rejectedConflict.conflict) {
-          const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
-            conflict: rejectedConflict.conflict,
-            kind: "group",
-            reason: "duplicate-id",
-            sourceTableId: sourceSnapshot.endpoint.tableId,
-            targetTableId: targetSnapshot.endpoint.tableId,
-          });
-
-          showTransferRejectionFeedback(
-            rejection,
-            targetSnapshot,
-            upEvent.clientX,
-            upEvent.clientY,
-          );
-          emitCominsTableTransferRejected(normalizedTableTransfer.coordinator, rejection);
-        }
-        return;
-      }
-
-      if (
-        !moveState ||
-        moveState.position === "append" ||
-        moveState.targetGroupId === undefined ||
-        moveState.sourceGroupId === moveState.targetGroupId
-      ) {
-        return;
-      }
-
-      const currentGroups = rowGrouping.groups;
-      const fromIndex = currentGroups.findIndex(
-        (group) => rowGrouping.getGroupId(group) === moveState.sourceGroupId,
-      );
-      const nextGroups = moveCominsRowGroup({
-        getGroupId: rowGrouping.getGroupId,
-        groups: currentGroups,
-        position: moveState.position,
-        sourceGroupId: moveState.sourceGroupId,
-        targetGroupId: moveState.targetGroupId,
-      });
-      const toIndex = nextGroups.findIndex(
-        (group) => rowGrouping.getGroupId(group) === moveState.sourceGroupId,
-      );
-      const changed =
-        fromIndex >= 0 &&
-        toIndex >= 0 &&
-        currentGroups.some((group, index) => group !== nextGroups[index]);
-
-      if (changed) {
-        onChangeGroups?.(nextGroups, {
-          fromIndex,
-          groupId: moveState.sourceGroupId,
-          reason: "move",
-          targetGroupId: moveState.targetGroupId,
-          toIndex,
-        });
-      }
-    };
-    const handlePointerCancel = () => {
-      cleanup();
-      setActiveGroupMoveState(null);
-    };
-    const handleKeyDown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === "Escape") {
-        handlePointerCancel();
-      }
-    };
+    const { attach, cleanup } = CominsLifetime.createCominsRowGroupDragGesture({
+      ownerRef: gestureOwnerRef,
+      commitRef: gestureCommitRef,
+      activePointerGestureCleanupRef,
+      rowGroupMoveStateRef,
+      setRowGroupMoveState,
+      sourceGroupId,
+    });
 
     if (!registerActivePointerGesture(cleanup)) return;
-
-    setActiveGroupMoveState({
-      position: "before",
-      sourceGroupId,
-      targetGroupId: sourceGroupId,
-    });
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerCancel);
-    window.addEventListener("blur", handlePointerCancel);
-    window.addEventListener("keydown", handleKeyDown);
+    attach();
   };
   const movingColumn = movingColumnId
     ? visibleColumns.find((visibleColumn) => visibleColumn.id === movingColumnId)
@@ -6519,6 +6686,11 @@ function CominsTableInner<TData, TGroup>(
     } catch (error) { reportClipboardError(error); }
   };
 
+  // 이 표의 마지막 layout effect다. 새 동작이 게시된 뒤 끌던 행이나 그룹이 남아 있는지 확인한다.
+  useCominsLayoutEffect(() => {
+    gestureCommitRef.current?.();
+  });
+
   // Header render callbacks precede body callbacks in the public render pass.
   const renderedHeaderRows = renderedHeaderVisible ? renderCominsHeaderRows({
     columnMoveTarget,
@@ -6740,6 +6912,16 @@ function CominsTableInner<TData, TGroup>(
           updateColumnMove,
           dropColumnMove,
           clearColumnPointerInteraction,
+          onRowDrag,
+          onAfterDragRow,
+          refreshRowDragSource,
+          updateRowDragTarget,
+          dropDraggedRow,
+          hasRowGroup,
+          updateRowGroupDragTarget,
+          dropRowGroup,
+          watchCrossTableDropTarget,
+          clearExternalDropMarker,
           commitState,
           suppressSortClickAfterResize,
         }}
@@ -7195,6 +7377,8 @@ const CominsLifetime = Object.freeze({
   createViewportMeasurementEffect,
   createTablePointerGestureCleanupEffect,
   createCominsCellRangePointerGesture,
+  createCominsRowDragGesture,
+  createCominsRowGroupDragGesture,
   clearCominsSuppressedSortClick,
   suppressCominsNextSortClick,
   scheduleCominsSuppressedSortClickClear,

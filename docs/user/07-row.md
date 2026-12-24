@@ -48,8 +48,13 @@ Rows support click, double click, keyboard payloads, context menus, selection, a
 - `onBeforeRowDrag(payload)` runs before pointer listeners are registered. Return `false` to cancel the gesture; a cancelled-before-start gesture does not call the later lifecycle callbacks.
 - `onRowDrag(payload)` runs only when `CominsRowDragTarget` identity or validity changes. It is not a raw pointer-move stream.
 - `onAfterDragRow(payload)` runs once for every started gesture with `CominsRowDragResult` (`moved`, `cancelled`, or `rejected`) and a `CominsRowDragReason` such as `drop`, `unchanged`, `invalid-target`, `duplicate-id`, `escape`, or `blur`.
+- Replacing `data` does not stop a drag. If the dragged Row is no longer in `data`, the drag is cancelled immediately with `result: "cancelled"` and `reason: "stale-target"`. A Row that is only hidden by sorting, a collapsed Group, pagination, virtualization, or filtering keeps its drag.
 
 `CominsBeforeRowDragPayload`, `CominsRowDragPayload`, and `CominsAfterDragRowPayload` keep the typed source Row, optional source Group/Table identity, pointer event, and target identity. Returning `false` from the before callback never mutates Rows. Same-Table, cross-Group, and Cross-Table Row gestures use the same lifecycle contract; Cross-Table model updates still belong to the Coordinator.
+
+`onRowDrag` and `onAfterDragRow` always use the callbacks from the latest render, and their `row` is the current Row, not the one from the start of the drag. When the Row was removed, `row` holds its last value.
+
+Without `getRowId`, a Row's ID is its position in `data`, so the Table cannot tell that a Row in the middle was removed: the drag continues with the Row that took its position. Provide `getRowId` when `data` can change during a drag.
 
 With the default `rowSelectionOnClick={true}`, opening a Row or Cell context menu preserves the current single or multiple Row selection when the target Row is already selected. Opening it on an unselected Row switches to that Row exclusively; Cell context menus apply the same Row policy before updating Cell focus.
 

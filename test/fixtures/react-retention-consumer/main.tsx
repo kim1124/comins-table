@@ -5,9 +5,12 @@ import { CominsTable, createCominsTableTransferCoordinator, useCominsViewport, t
 import "../../../styles.css";
 
 type Row = { id: string; value: number };
-type Cohort = { label: string; array: WeakRef<Row[]>; rows: WeakRef<Row>[] };
+type Group = { id: string };
+type Cohort = { label: string; array: WeakRef<Row[]>; rows: WeakRef<Row>[]; groups: WeakRef<Group>[] };
 const query = new URLSearchParams(location.search);
-const size = query.get("profile") === "large" ? 100000 : 30;
+// auto-scroll은 자동 스크롤이 도는 동안 데이터를 교체하는 경우다. 검사가 끝날 때까지 끝에 닿지 않을 만큼 길다.
+const autoScroll = query.has("auto-scroll");
+const size = query.get("profile") === "large" ? 100000 : autoScroll ? 5000 : 30;
 const tables = size === 100000 ? 2 : 1;
 const lifecycle = { setups: 0, cleanups: 0 };
 const strictDetails = query.has("lifecycle");
@@ -55,6 +58,13 @@ const pendingLazyLoad = new Promise<void>(() => undefined);
 const startPendingLazyLoad = () => { document.body.dataset.lazyPending = "true"; return pendingLazyLoad; };
 // column-groups는 열 그룹 이동과 크기 조절 중에 데이터를 교체하는 경우다.
 const columnGroups = query.has("column-groups") ? [{ id: "pair", label: "Pair", children: ["id", "value"] }] : undefined;
+// grouped는 행 드래그와 행 그룹 드래그 중에 데이터와 그룹을 함께 교체하는 경우다.
+const grouped = query.has("grouped");
+const getGroupId = (group: Group) => group.id;
+const getRowGroupId = (row: Row) => `${row.id.split("-")[0]}-g${row.value < 2 ? 0 : 1}`;
+const createGroups = (prefix: string): Group[] => grouped ? [{ id: `${prefix}-g0` }, { id: `${prefix}-g1` }] : [];
+let currentGroups = createGroups("A");
+let dispatchGroups: React.Dispatch<React.SetStateAction<Group[]>> | null = null;
 const transferOptions = { onTransfer: () => undefined };
 const viewportOptions = { rowCount: 0, queryKey: "retention", getRows: () => [] };
 const handleRef: { current: CominsTableRef<Row> | null } = { current: null };
@@ -65,25 +75,29 @@ const resolveLazyLoad = () => Promise.resolve();
 const treeDrag = {};
 const createRows = (prefix: string) => Array.from({ length: size }, (_, index) => ({ id: `${prefix}-${index}`, value: index }));
 
-function replace(next: Row[], label: string) {
+function replace(next: Row[], label: string, nextGroups = currentGroups) {
   // 데이터 자체를 controller history에 넣지 않는다. 직전 배열도 WeakRef로만 분류한다.
   if (current) {
-    cohorts.push({ label: cohortLabel, array: new WeakRef(current), rows: current.map(row => new WeakRef(row)) });
+    cohorts.push({ label: cohortLabel, array: new WeakRef(current), rows: current.map(row => new WeakRef(row)), groups: currentGroups.map(group => new WeakRef(group)) });
     previous = new WeakRef(current);
   }
   current = next;
+  currentGroups = nextGroups;
   currentReferences = next.map(row => new WeakRef(row));
   currentArrayReference = new WeakRef(next);
   expected = new WeakRef(next);
   pendingLabel = label;
   dispatch!(next);
+  dispatchGroups!(nextGroups);
 }
 
 function Consumer() {
   const [data, setData] = useState(() => current ?? (current = createRows("A")));
   if (currentReferences.length === 0) currentReferences = data.map(row => new WeakRef(row));
   currentArrayReference ??= new WeakRef(data);
+  const [groups, setGroups] = useState(() => currentGroups);
   dispatch = setData;
+  dispatchGroups = setGroups;
   // 계측 effect 자체가 최초 render Context의 data를 보유하지 않게 module scope에서 만든다.
   useEffect(lifecycleEffect, []);
   useLayoutEffect(() => {
@@ -100,6 +114,9 @@ function Consumer() {
   }
   const [coordinator] = useState(() => features ? createCominsTableTransferCoordinator<Row>(transferOptions) : null);
   const tableTransfer = useMemo(() => coordinator ? { coordinator, scope: "retention", tableId: "retention" } : undefined, [coordinator]);
+  const rowGrouping = useMemo(() => grouped ? {
+    getGroupId, getRowGroupId, groups, expandedGroupIds: groups.map(getGroupId), groupDraggable: true, onChangeGroups: setGroups,
+  } : undefined, [groups]);
   const treeData = useMemo(() => treeMode ? [{ item: data[0]!, children: [{ item: data[1]! }] }, ...data.slice(2).map(item => ({ item }))] : null, [data]);
   useLayoutEffect(() => { if (lifetimePaths) heldHandle = handleRef.current; }, [data]);
   return <>{Array.from({ length: tables }, (_, index) => <section key={index} data-testid={`retention-table-${index}`} style={{ height: 260 }}>
@@ -109,9 +126,9 @@ function Consumer() {
       ? <CominsTable data={data} columns={filterColumns} getRowId={getRowId} columnFiltering={columnFiltering} style={{ height: 260 }} />
       : treeData
       ? <CominsTable tree data={treeData} onChangeData={nodes => setData(nodes.map(node => node.item))} columns={columns} getRowId={getRowId} treeRowDrag={treeDrag} style={{ height: 260 }} />
-      : <CominsTable data={data} onChangeData={setData} columns={features ? featureColumns : columns} columnGroups={columnGroups} getRowId={getRowId} fillHandle={false} virtualized={size === 100000} style={{ height: 260 }}
+      : <CominsTable data={data} onChangeData={setData} columns={features ? featureColumns : columns} columnGroups={columnGroups} getRowId={getRowId} fillHandle={false} virtualized={size > 30} style={{ height: 260 }}
         expandedRowIds={strictDetails ? expanded : features ? featureExpanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails || features ? detail : undefined}
-        {...(features ? { rowProps: featureRowProps, tableTransfer } : {})}
+        {...(features ? { rowProps: featureRowProps, tableTransfer } : grouped || autoScroll ? { rowProps: featureRowProps, rowGrouping } : {})}
         {...(lifetimePaths && index === 0 ? { ref: handleRef, getRowHeight: noRowHeight, lazyLoad: true, onLazyLoad: resolveLazyLoad, hasMoreRows: false } : {})} />}
   </section>)}</>;
 }
@@ -132,8 +149,10 @@ const controller = {
   show() { changeVisibility?.(true); },
   lifecycle: () => ({ ...lifecycle }),
   status: () => ({ commit, witness, size: current?.length ?? 0, tables, label: cohortLabel, fillDisabled: true }),
-  replace(prefix: string, label: string) { replace(createRows(prefix), label); },
-  fresh(label: string, copyRows = true) { replace(current!.map(row => copyRows ? { ...row } : row), label); },
+  replace(prefix: string, label: string) { replace(createRows(prefix), label, createGroups(prefix)); },
+  fresh(label: string, copyRows = true) {
+    replace(current!.map(row => copyRows ? { ...row } : row), label, currentGroups.map(group => copyRows ? { ...group } : group));
+  },
   deleteHalf() {
     deleted = current!.filter((_, index) => index % 2 === 0).map(row => new WeakRef(row));
     replace(current!.filter((_, index) => index % 2 !== 0), "partial-delete");
@@ -143,6 +162,7 @@ const controller = {
   // prune이 false면 죽은 cohort를 남겨 이후 검사에서 같은 cohort를 다시 볼 수 있다.
   inspect({ prune = true }: { prune?: boolean } = {}) {
     const liveRows = new Set(current ?? []);
+    const liveGroups = new Set(currentGroups);
     const prior = previous?.deref();
     const results = cohorts.map(cohort => {
       let obsoleteRows = 0, currentRows = 0;
@@ -151,7 +171,11 @@ const controller = {
         if (row) { if (liveRows.has(row)) currentRows++; else obsoleteRows++; }
       }
       const array = cohort.array.deref();
-      return { label: cohort.label, total: cohort.rows.length, obsoleteRows, currentRows,
+      const obsoleteGroups = cohort.groups.filter(reference => {
+        const group = reference.deref();
+        return group && !liveGroups.has(group);
+      }).length;
+      return { label: cohort.label, total: cohort.rows.length, obsoleteRows, currentRows, obsoleteGroups,
         obsoleteArray: Boolean(array && array !== current && array !== prior), previousArray: Boolean(array && array === prior) };
     });
     const result = { cohorts: results, deletedAlive: deleted.reduce((sum, ref) => sum + Number(Boolean(ref.deref())), 0),
@@ -161,15 +185,15 @@ const controller = {
     // 전수 검사한 dead cohort의 wrapper는 매 회차 버려 계측 메모리의 무한 증가를 방지한다.
     if (prune) cohorts = cohorts.filter((_, index) => {
       const item = results[index]!;
-      return item.obsoleteRows > 0 || item.currentRows > 0 || item.obsoleteArray || item.previousArray;
+      return item.obsoleteRows > 0 || item.obsoleteGroups > 0 || item.currentRows > 0 || item.obsoleteArray || item.previousArray;
     });
     return result;
   },
   unmount() {
-    if (current) cohorts.push({ label: "unmounted-current", array: new WeakRef(current), rows: currentReferences });
+    if (current) cohorts.push({ label: "unmounted-current", array: new WeakRef(current), rows: currentReferences, groups: currentGroups.map(group => new WeakRef(group)) });
     root.unmount();
     changeVisibility = null;
-    dispatch = null; current = null; expected = null; previous = null; currentReferences = [];
+    dispatch = null; dispatchGroups = null; currentGroups = []; current = null; expected = null; previous = null; currentReferences = [];
   },
 };
 Object.assign(window, { retention: controller });

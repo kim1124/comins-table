@@ -7,6 +7,9 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 ### Fixed
 
 - A cell range drag, a column or column-group move, and a column or column-group resize that are still in progress no longer keep the data from the render that started them after the `data` prop is replaced. Previously those rows stayed in memory until the pointer was released or the gesture was canceled.
+- A row drag or row-group drag that is still in progress no longer keeps the `data` and `groups` from the render that started it.
+- **Row drag during a data change:** if the dragged row is removed from `data`, the drag is canceled immediately and `onAfterDragRow` receives `cancelled` with `stale-target`. `onRowDrag` and `onAfterDragRow` now receive the current row instead of the one from the start of the drag, and callbacks replaced during the drag are used. A drop that lands before the Table has displayed new data is rejected with `stale-target` when the dragged row is gone or another row took the drop position, instead of moving to the wrong place.
+- **Row-group drag during a change:** a drop reorders the latest `groups` and calls the latest `onChangeGroups`. Previously the drop could bring back a group deleted during the drag. If the dragged group is removed, the drag ends without calling `onChangeGroups`.
 
 ## 0.2.6 - 2026-12-19
 
