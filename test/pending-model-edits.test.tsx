@@ -146,6 +146,16 @@ describe.each([false, true])("changing a tree while it receives new data (Strict
     expect(lastTree()).toEqual(["1-p folded", "2-a", "2-b", "P"]);
   });
 
+  it("keeps the new parent and order of hidden rows when a visible cell is edited", () => {
+    const leaf = (item: Row, children?: Tree) => ({ item, ...(children ? { children, expand: false } : {}) }) as CominsTreeNode<Row>;
+    const [p, a, b, c] = ["p", "a", "b", "c"].map(id => ({ id, name: `1-${id}` })) as [Row, Row, Row, Row];
+    show([leaf(p, [leaf(a), leaf(b)]), leaf(c, [])]);
+    beforeTable = () => paste(find("cell-c-name"), "P");
+    show([leaf(p, [leaf(b)]), leaf(c, [leaf(a)])]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(lastTree()).toEqual(["1-p folded", "1-b", "P folded", "1-a"]);
+  });
+
   it.skipIf(!("Activity" in React))("accepts changes after the tree is replaced and returns while hidden", () => {
     const first = createTree("1");
     show(first, "visible");
