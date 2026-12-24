@@ -1,5 +1,5 @@
 import { useCominsLayoutEffect } from "./react/layout-effect";
-import { useRef, useState } from "react";
+import { useInsertionEffect, useRef, useState } from "react";
 import type React from "react";
 import type { CominsRowId } from "./core";
 import type { CominsEventRow, CominsRowDragReason, CominsRowDragResult, CominsRowDragTarget, CominsTableRowProps } from "./index";
@@ -94,6 +94,8 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
   const mountVersion = useRef(0);
   const finishRef = useRef<FinishTreeDrag | null>(null);
   const committed = useRef(options);
+  // Only a flag: keeping the received options here would hold on to another tree.
+  const inputsPending = useRef(false);
   const gesture = useRef<Gesture<T> | null>(null);
   const navigateRef = useRef<((id: CominsRowId) => void) | null>(null);
   const pendingFocus = useRef<{
@@ -112,6 +114,11 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
   const finish = (commit: boolean, event: PointerEvent | KeyboardEvent | null, reason: CominsRowDragReason, pointerToken?: symbol) => {
     const current = gesture.current;
     if (!current) return;
+    // An earlier sibling's layout effect can drop before this commit's layout effect cancels the drag.
+    if (commit && inputsPending.current) {
+      commit = false;
+      reason = "stale-target";
+    }
     gesture.current = null;
     current.cleanup();
     setPreview(null);
@@ -194,12 +201,14 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
     focusCominsPointerTarget(handle);
   };
 
+  useInsertionEffect(() => { inputsPending.current = treeDragInputsChanged(committed.current, options); });
   useCominsLayoutEffect(() => {
     finishRef.current = finish;
     if (gesture.current && treeDragInputsChanged(committed.current, options)) {
       finish(false, null, "stale-target");
     }
     committed.current = options;
+    inputsPending.current = false;
   });
   // Keep the mount cleanup independent of the first render's drag inputs.
   useCominsLayoutEffect(CominsLifetime.createTreeDragLifetimeEffect(mounted, mountVersion, finishRef), []);

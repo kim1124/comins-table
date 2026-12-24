@@ -2834,8 +2834,9 @@ function useCommittedTableChangeCallbacks<TData>(
 ) {
   const callbacksRef = useRef(callbacks);
 
-  // Publish before exposing the handle. Callback-only updates keep the existing handle.
-  useCominsLayoutEffect(() => {
+  // Publish before exposing the handle and before layout effects of earlier siblings, which can edit rows.
+  // Tree and Viewport callbacks compute the next model from the data of their render.
+  useInsertionEffect(() => {
     callbacksRef.current = callbacks;
   });
 

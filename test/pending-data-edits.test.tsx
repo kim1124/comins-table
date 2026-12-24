@@ -308,6 +308,58 @@ describe.skipIf(!Activity)("editing after data changes and returns while the tab
   });
 });
 
+describe.each([false, true])("committing a cell input while the table receives new data (StrictMode: %s)", strict => {
+  type GroupedRow = Row & { groupId: string };
+  const grouping = {
+    expandedGroupIds: ["g"], getGroupId: (group: { id: string }) => group.id, getRowGroupId: (row: GroupedRow) => row.groupId, groups: [{ id: "g" }],
+  };
+  const input = () => cell("a").querySelector("input")!;
+  const type = () => act(() => {
+    input().focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), "typed");
+    input().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const commits = {
+    Enter: () => { input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); },
+    blur: () => input().blur(),
+  };
+
+  it.each([
+    { by: "Enter", grouped: false }, { by: "blur", grouped: false }, { by: "Enter", grouped: true }, { by: "blur", grouped: true },
+  ] as const)("keeps the new data and still reports the value on $by (grouped: $grouped)", ({ by, grouped }) => {
+    const changed = vi.fn<(rows: Row[]) => void>(), valueChanged = vi.fn();
+    let inFirstCommit: (() => void) | null = null;
+    const inputColumns = [{ field: "name", cell: { components: [
+      { type: "input", props: ({ value }: { value: unknown }) => ({ value: String(value) }), onValueChange: ({ value }: { value: string }) => valueChanged(value) },
+    ] } }, { field: "id" }];
+    function Parent({ data }: { data: Row[] }) {
+      useLayoutEffect(() => { const run = inFirstCommit; inFirstCommit = null; run?.(); });
+      return <CominsTable<Row> {...{
+        columns: inputColumns, data, getRowId, onChangeData: changed, ...(grouped ? { rowGrouping: grouping } : {}),
+      } as never} />;
+    }
+    const show = (data: Row[]) => act(() => root.render(strict ? <StrictMode><Parent data={data} /></StrictMode> : <Parent data={data} />));
+    const rows = (version: string) => createRows(version).map(row => ({ ...row, groupId: "g" }));
+    show(rows("1"));
+    act(() => click(host.querySelector("[data-testid='cell-a-id']")!));
+    type();
+    const commit = vi.fn(commits[by]);
+    inFirstCommit = commit;
+    show(rows("2"));
+    expect(commit).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+    expect(valueChanged.mock.calls).toEqual([["typed"]]);
+
+    // 조정 뒤의 같은 편집은 새 data에 한 번 반영한다.
+    act(() => click(host.querySelector("[data-testid='cell-a-id']")!));
+    expect(input().value).toBe("2-a");
+    type();
+    act(commits[by]);
+    expect(valueChanged).toHaveBeenCalledTimes(2);
+    expect(changed.mock.calls.map(([next]) => names(next))).toEqual([["typed", "2-b", "2-c"]]);
+  });
+});
+
 describe("editing tree and Viewport tables while they receive new data", () => {
   let inFirstCommit: (() => void) | null = null;
   const ref = createRef<CominsTableRef<Row>>();

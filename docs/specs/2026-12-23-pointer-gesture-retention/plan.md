@@ -11,6 +11,9 @@
 - Q3: 놓는 순간 표가 새 `data`를 받았지만 아직 조정하지 않았으면 그룹 없는 표에서도 행 이동을 취소한다(`rejected`/`stale-target` 한 번). 그룹 없는 표의 표 간 드롭은 원본과 대상이 새 행을 모두 그릴 때까지 취소한다. 드래그 중에 바뀐 `data`를 이미 그렸으면 드래그를 이어 간다.
 - Q4: 그룹 없는 표가 새 `data`를 받았지만 아직 조정하지 않았으면 채우기, 붙여넣기, `setMoveTargetRow`도 적용하지 않고 새 `data`를 보존한다. 결과는 그룹 표와 같다(`fillSelection`은 `false`, 나머지는 무동작).
   - 한계: 새 `data`를 받는 커밋에서 표보다 앞선 형제의 layout cleanup이나 insertion effect가 부른 호출은 막지 못한다. 표가 막기 시작하기 전에 실행되기 때문이다.
+- Q5: 셀 `input`도 같은 순간의 Enter·blur는 행에 적용하지 않고 새 `data`를 보존한다. `onChange`/`onValueChange`는 그대로 호출한다.
+- Q6: Tree 행 이동은 표가 새 트리를 반영하기 전에 놓으면 `cancelled`/`stale-target`으로 끝낸다. 보이는 행이 같은 새 트리·Viewport snapshot이 도착한 순간의 셀 편집은 새 모델에 적용한다. Q4의 한계(앞선 형제의 layout cleanup·insertion effect)는 같다.
+  - 미결정: `ref.current`에서 미리 꺼내 둔 `expand`/`fold`는 data 갱신 순간이 아니어도 꺼낸 시점의 트리를 넘긴다. 고치면 평상시 동작이 바뀌므로 이번에 고치지 않았다.
 
 ## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)
 
