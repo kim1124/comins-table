@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, Activity, createRef, StrictMode, useEffect, useState } from "react";
+import { act, Activity, createRef, StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CominsTable, createCominsTableTransferCoordinator, type CominsTableProps, type CominsTableRef } from "../src";
 
 type Row = { id: string; name: string; age: number; city: string };
@@ -550,9 +550,10 @@ it("follows a row that onBeforeRowDrag replaces", () => {
 });
 
 it.each([
-  { change: "removes the dragged row", ids: ["b", "c", "d"] },
-  { change: "puts another row at the drop position", ids: ["a", "c", "d", "b"] },
-])("rejects a drop between the table update and its display when the update $change", ({ ids }) => {
+  { change: "removes the dragged row", dragged: "a", ids: ["b", "c", "d"] },
+  { change: "removes the dragged row below the drop position", dragged: "d", ids: ["a", "b", "c"] },
+  { change: "puts another row at the drop position", dragged: "a", ids: ["a", "c", "d", "b"] },
+])("rejects a drop between the table update and its display when the update $change", ({ dragged, ids }) => {
   const onAfterDragRow = vi.fn(), onChangeData = vi.fn();
   let replace = (_: Row[]) => {};
   function Consumer() {
@@ -564,7 +565,7 @@ it.each([
   }
   act(() => root.render(<Consumer />));
   hit = find("cell-b-name");
-  fire(find("row-drag-handle-a"), "pointerdown");
+  fire(find(`row-drag-handle-${dragged}`), "pointerdown");
   act(() => replace(createRows("2", ids)));
   expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
   expect(onChangeData).not.toHaveBeenCalled();
@@ -738,4 +739,108 @@ it("transfers or cancels a cross-table row drag after its source is replaced", (
   fire(window, "pointerup");
   expect(onTransfer).not.toHaveBeenCalled();
   expect(liveGestureEvents()).toEqual([]);
+});
+
+// 그룹 표는 새 행을 먼저 그리고, 표의 상태는 한 단계 뒤에 새 행으로 바꾼다. 그 사이와 이후의 드롭을 본다.
+describe.each([false, true])("replacing data and groups together during a drag (StrictMode: %s)", strict => {
+  let inCellLayout: (() => void) | null = null;
+  let inParentLayout: (() => void) | null = null;
+  const onAfterDragRow = vi.fn(), onChangeData = vi.fn(), onChangeGroups = vi.fn();
+  function Name({ value }: { value: string }) {
+    useLayoutEffect(() => { const run = inCellLayout; inCellLayout = null; run?.(); }, [value]);
+    return value;
+  }
+  const columns = [{ ...createColumns("1")[0]!, cell: { renderer: ({ value }: { value: unknown }) => <Name value={String(value)} /> } }];
+  /** city를 그룹 ID로 쓴다. */
+  const rowsOf = (version: string, ids: string[]) => createRows(version, ids).map(row => ({ ...row, city: row.id === "c" ? "g2" : "g1" }));
+  function Parent({ data, groups }: { data: Row[]; groups: RowGroup[] }) {
+    useLayoutEffect(() => { const run = inParentLayout; inParentLayout = null; run?.(); }, [data]);
+    return <CominsTable {...{
+      columns, data, getRowId, ...draggable, onAfterDragRow, onChangeData,
+      rowGrouping: {
+        getGroupId: (group: RowGroup) => group.id, getRowGroupId: (row: Row) => row.city, groupDraggable: true, groups,
+        expandedGroupIds: ["g1", "g2"], onChangeGroups, setRowGroupId: ({ row, toGroupId }: { row: Row; toGroupId: string }) => ({ ...row, city: toGroupId }),
+      },
+    } as unknown as CominsTableProps<Row>} />;
+  }
+  function show(version: string, ids: string[], groups: string[]) {
+    const data = rowsOf(version, ids), node = <Parent data={data} groups={createRowGroups(version, groups)} />;
+    act(() => root.render(strict ? <StrictMode>{node}</StrictMode> : node));
+    return data;
+  }
+  const release = vi.fn(() => { window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 })); });
+
+  beforeEach(() => {
+    inCellLayout = inParentLayout = null;
+    for (const mock of [onAfterDragRow, onChangeData, onChangeGroups, release]) mock.mockClear();
+    show("1", ["a", "b", "c"], ["g1", "g2"]);
+  });
+
+  it("does not drop a removed row group from a cell layout effect of the first commit", () => {
+    fire(find("group-drag-handle-g2"), "pointerdown");
+    hit = find("group-row-g1");
+    fire(window, "pointermove");
+    expect(hit.getAttribute("data-comins-group-drop-position")).not.toBeNull();
+    inCellLayout = release;
+    show("2", ["a", "b"], ["g1"]);
+    expect(release).toHaveBeenCalledOnce();
+    expect(onChangeGroups).not.toHaveBeenCalled();
+    expect(groupIds()).toEqual(["g1"]);
+    expect(liveGestureEvents()).toEqual([]);
+  });
+
+  it.each([
+    { source: "removed", ids: ["b", "c"], target: "cell-b-name" },
+    { source: "kept", ids: ["a", "b", "c"], target: "cell-b-name" },
+    { source: "kept", ids: ["a", "b", "c"], target: "group-row-g2" },
+  ])("rejects a row drop on $target from a cell layout effect of the first commit when the row is $source", ({ ids, target }) => {
+    fire(find("row-drag-handle-a"), "pointerdown");
+    hit = find(target);
+    fire(window, "pointermove");
+    expect(host.querySelector("[data-comins-row-drop-valid='true']")).not.toBeNull();
+    inCellLayout = release;
+    show("2", ids, ["g1", "g2"]);
+    expect(release).toHaveBeenCalledOnce();
+    expect(onChangeData).not.toHaveBeenCalled();
+    expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
+    expect(find("cell-b-name").textContent).toBe("2-b");
+    expect(liveGestureEvents()).toEqual([]);
+  });
+
+  it("continues with the current row and moves it when dropped after the table follows", () => {
+    fire(find("row-drag-handle-a"), "pointerdown");
+    hit = find("group-row-g2");
+    fire(window, "pointermove");
+    const atFirstCommit = vi.fn(() => { expect(find("cell-a-name").textContent).toBe("2-a"); expect(liveGestureEvents()).toEqual(gestureEvents); });
+    inParentLayout = atFirstCommit;
+    const next = show("2", ["b", "a", "c"], ["g2", "g1"]);
+    expect(atFirstCommit).toHaveBeenCalledOnce();
+    expect(liveGestureEvents()).toEqual(gestureEvents);
+    expect(onAfterDragRow).not.toHaveBeenCalled();
+    hit = find("group-row-g2");
+    fire(window, "pointerup");
+    expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "moved", reason: "drop" }));
+    expect(onAfterDragRow.mock.calls[0]![0].row.data).toBe(next[1]);
+    expect(onChangeData).toHaveBeenCalledOnce();
+    expect(onChangeData.mock.calls[0]![0]).toEqual([next[0], next[2], { ...next[1], city: "g2" }]);
+    expect(liveGestureEvents()).toEqual([]);
+  });
+
+  it("cancels once in the first commit that no longer has the dragged row", () => {
+    fire(find("row-drag-handle-a"), "pointerdown");
+    hit = find("cell-b-name");
+    fire(window, "pointermove");
+    const atFirstCommit = vi.fn(() => {
+      expect(find("cell-b-name").textContent).toBe("2-b");
+      expect(onAfterDragRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason: "stale-target" }));
+      expect(liveGestureEvents()).toEqual([]);
+    });
+    inParentLayout = atFirstCommit;
+    show("2", ["b", "c"], ["g2", "g1"]);
+    expect(atFirstCommit).toHaveBeenCalledOnce();
+    fire(window, "pointerup");
+    expect(onAfterDragRow).toHaveBeenCalledOnce();
+    expect(onChangeData).not.toHaveBeenCalled();
+    expect(placeholder()).toBeNull();
+  });
 });

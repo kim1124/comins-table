@@ -27,6 +27,8 @@ const scenarios: Scenario[] = [
   { name: "grouped-drag", query: "grouped", hold: holdGroupedRowDrag, beforeRelease: { sourceRemoved: "ends" } },
   { name: "row-group-drag", query: "grouped", hold: holdRowGroupDrag, beforeRelease: { sourceRemoved: "ends" } },
   { name: "tree-drag", query: "tree", hold: holdRowDrag },
+  { name: "group-table", query: "group-table" },
+  { name: "group-table-edited", query: "group-table-edited" },
   { name: "filter", query: "filter" },
   { name: "lazy-pending", query: "lazy-pending" },
   { name: "column-move" },
@@ -142,10 +144,22 @@ async function moveToCurrentCell(page: Page) {
   await page.mouse.move(cell.x + cell.width / 2, cell.y + cell.height / 2, { steps: 2 });
 }
 
+// 소비자가 반영하지 않는 붙여넣기로 표 안에만 고친 행을 만든다.
+async function editFirstRow(page: Page, prefix: string, value: string) {
+  const cell = page.getByTestId(`cell-${prefix}-0-value`);
+  await cell.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, value);
+  await expect(cell).toHaveText(value);
+}
+
 for (const { scenario, library } of cases) {
   test(`${library ? "built package" : "force-inlined production bundle"} releases replaced and unmounted data: ${scenario.name} @perf @memory-lifetime`, async ({ page }, testInfo) => {
     const site = await startProductionRetention({ forceInline: !library, library });
     const { name, query, hold, beforeRelease } = scenario;
+    const groupTable = name.startsWith("group-table"), edited = name === "group-table-edited";
     const session = await page.context().newCDPSession(page);
     try {
       if (!library) {
@@ -194,7 +208,15 @@ for (const { scenario, library } of cases) {
         expect(held.cohorts.length).toBeGreaterThan(0);
         for (const cohort of held.cohorts) expect(cohort, `before release: ${cohort.label}`).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, obsoleteGroups: 0 });
       }
-      for (const label of [...(beforeRelease ? [] : ["A2"]), "B1", "B2", "settle1", "settle2"]) await replaceData(page, label);
+      if (edited) await editFirstRow(page, "A", "9001");
+      for (const label of [...(beforeRelease ? [] : ["A2"]), "B1", "B2", "settle1", "settle2"]) {
+        await replaceData(page, label);
+        // 교체마다 고친 행은 버려진다. 마지막 두 교체는 고친 행 없이 지나 직전 세대까지 비운다.
+        if (edited && !label.startsWith("settle")) {
+          await expect(page.getByTestId(`cell-${label[0]}-0-value`)).toHaveText("0");
+          await editFirstRow(page, label[0]!, label === "A2" ? "9002" : label === "B1" ? "9003" : "9004");
+        }
+      }
       if (beforeRelease) {
         expect(await page.evaluate(() => window.activeGestures())).toBe(idleListeners + Number(beforeRelease.sourceRemoved === "continues"));
       }
@@ -206,6 +228,12 @@ for (const { scenario, library } of cases) {
       expect(snapshot.currentArrayAlive).toBe(true);
       expect(snapshot.cohorts.length).toBeGreaterThan(0);
       for (const cohort of snapshot.cohorts) expect(cohort, cohort.label).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, obsoleteGroups: 0 });
+      if (groupTable) {
+        const groups = await page.evaluate(() => window.retention.inspectGroups());
+        expect(groups).toMatchObject({ retired: 8, groups: 0, arrays: 0, edits: edited ? 4 : 0, editedRows: 0, editedArrays: 0 });
+        // 고친 행이 표에 있는 채로 언마운트한다.
+        if (edited) await editFirstRow(page, "B", "9005");
+      }
       // paths는 소비자가 imperative handle을 계속 보유한 채 언마운트한다.
       expect(await page.evaluate(() => window.retention.handleHeld())).toBe(name === "paths");
       // 놓지 않은 제스처가 있는 채로 언마운트한다.
@@ -216,6 +244,7 @@ for (const { scenario, library } of cases) {
       const released = await page.evaluate(() => window.retention.inspect());
       expect(released.cohorts.length).toBeGreaterThan(0);
       for (const cohort of released.cohorts) expect(cohort, cohort.label).toMatchObject({ obsoleteArray: false, obsoleteRows: 0, obsoleteGroups: 0, previousArray: false });
+      if (groupTable) expect(await page.evaluate(() => window.retention.inspectGroups())).toMatchObject({ retired: 10, groups: 0, arrays: 0, previousArray: false, edits: edited ? 5 : 0, editedRows: 0, editedArrays: 0 });
     } finally {
       await session.detach();
       await page.goto("about:blank");
