@@ -2257,6 +2257,64 @@ function useCommittedTableChangeCallbacks<TData>(
   return callbacksRef;
 }
 
+/**
+ * `source` is the grouped table's last reconciled data when rows were edited since, otherwise null.
+ * It stays paired with its table so a render between updates compares values of one generation.
+ */
+type CominsTableBox<TData> = { source: readonly TData[] | null; table: CominsTableState<TData> };
+
+/** Reads the source from a ref because retained callbacks can outlive a grouping change. */
+function boxCominsTable<TData>(
+  boxRef: { current: CominsTableBox<TData> },
+  sourceDataRef: { readonly current: readonly TData[] | null },
+  table: CominsTableState<TData>,
+) {
+  const data = sourceDataRef.current;
+  const source = data !== null && table.rows !== data ? data : null;
+  // Reusing the box keeps React's bail-out for updates that change nothing.
+  if (boxRef.current.table !== table || boxRef.current.source !== source) boxRef.current = { source, table };
+  return boxRef.current;
+}
+
+/**
+ * Groups come straight from props, but rows are reconciled one passive effect later.
+ * Until then a grouped table renders rows and columns derived from its current input.
+ */
+function useCominsRenderTable<TData>(
+  { source, table }: CominsTableBox<TData>,
+  grouped: boolean,
+  input: Parameters<typeof reconcileReactState<TData>>[0]["nextInput"],
+) {
+  const pending = grouped && input.rows !== table.rows && input.rows !== (source ?? table.rows);
+  const { columnGroups, columns, getRowId, pagination, rows, showHeader } = input;
+  const pendingTable = useMemo(
+    () => pending
+      ? reconcileReactState({
+          columnOrderHistory: table.columnOrder, current: table, dataChanged: true, getRowIdChanged: false, nextInput: input,
+        }).state
+      : null,
+    // Settled renders keep no input in the memo.
+    pending
+      ? [table, columnGroups, columns, getRowId, pagination, rows, showHeader]
+      : [null, null, null, null, null, null, null],
+  );
+  return { pending, table: pendingTable ?? table };
+}
+
+/** Rendered first so earlier handles are blocked before sibling cleanups, refs, and layout effects run. */
+function CominsRowsPending<TData>({ data, pagination, pendingRef, reconciledRef }: {
+  data: readonly TData[];
+  pagination: unknown;
+  pendingRef: { current: boolean };
+  reconciledRef: { readonly current: { data: readonly TData[]; pagination: unknown } };
+}) {
+  useInsertionEffect(() => {
+    // An urgent render can precede the reconciled update. Its effect has already run and will not unblock again.
+    if (reconciledRef.current.data !== data || reconciledRef.current.pagination !== pagination) pendingRef.current = true;
+  });
+  return null;
+}
+
 function CominsTableInner<TData, TGroup>(
   {
     "buffer-size": bufferSize,
@@ -2485,7 +2543,7 @@ function CominsTableInner<TData, TGroup>(
     : rowProps;
   // Reuse the projection only in the render that actually initialized this state.
   let initial: ReturnType<typeof initializeCominsTableAndLayout<TData>> | undefined;
-  const [state, setState] = useState(() => {
+  const [box, setBox] = useState<CominsTableBox<TData>>(() => {
     initial = initializeCominsTableAndLayout({
       columnGroups,
       columns,
@@ -2495,10 +2553,18 @@ function CominsTableInner<TData, TGroup>(
       showHeader,
       theme,
     });
-    return initial.state;
+    return { source: null, table: initial.state };
   });
-  const stateRef = useRef(state);
-  const columnOrderHistoryRef = useRef(state.columnOrder);
+  // The last reconciled table. Handle getters keep reading it while new input is pending.
+  const committedTable = box.table;
+  const { pending: rowsPending, table: state } = CominsLifetime.useCominsRenderTable(box, groupingRequested, {
+    columnGroups, columns, getRowId, pagination: effectivePagination, rows: effectiveData, showHeader,
+  });
+  const boxRef = useRef(box);
+  const sourceDataRef = useRef<readonly TData[] | null>(groupingRequested ? effectiveData : null);
+  const rowsPendingRef = useRef(false);
+  const stateRef = useRef(committedTable);
+  const columnOrderHistoryRef = useRef(committedTable.columnOrder);
   const retiredColumnIdsRef = useRef<readonly string[]>([]);
   const stateInputRef = useRef({ columnGroups, columns, data: effectiveData, getRowId, pagination: effectivePagination, showHeader });
   const virtualBufferSize = Math.max(0, Math.floor(Number.isFinite(bufferSize) ? Number(bufferSize) : 10));
@@ -2800,7 +2866,9 @@ function CominsTableInner<TData, TGroup>(
     retiredColumnIdsRef.current = result.retiredColumnIds;
     result.invalidatedDetailRowIds.forEach(rowId => detailMeasurementsRef.current.delete(rowId));
     stateRef.current = next;
-    setState(next);
+    sourceDataRef.current = groupingRequested ? effectiveData : null;
+    rowsPendingRef.current = false;
+    setBox(CominsLifetime.boxCominsTable(boxRef, sourceDataRef, next));
     notifyReactInputChanges(current, next, changeCallbacksRef.current);
   }, [columnGroups, columns, effectiveData, effectivePagination, getRowId, showHeader]);
 
@@ -3033,13 +3101,16 @@ function CominsTableInner<TData, TGroup>(
     const current = stateRef.current;
     const next = typeof updater === "function" ? updater(current) : updater;
 
+    // Rows computed before reconciliation would overwrite the new data.
+    if (rowsPendingRef.current && next.rows !== current.rows) return;
+
     columnOrderHistoryRef.current = reconcileColumnOrderHistory(
       columnOrderHistoryRef.current,
       next.columnOrder,
       next.columns.map((column) => column.id),
     );
     stateRef.current = next;
-    setState(next);
+    setBox(CominsLifetime.boxCominsTable(boxRef, sourceDataRef, next));
     notifyChanges(current, next, options);
   };
 
@@ -4602,9 +4673,9 @@ function CominsTableInner<TData, TGroup>(
           onChangeExpandedGroupIds(nextGroupIds);
         }
       },
-      getColumnLayout: () => serializeCominsColumnLayout(state),
-      getSortModel: () => state.sortModel,
-      getSortState: () => state.sort,
+      getColumnLayout: () => serializeCominsColumnLayout(committedTable),
+      getSortModel: () => committedTable.sortModel,
+      getSortState: () => committedTable.sort,
       setColumnLayout: (layout) =>
         commitState((current) => applyCominsColumnLayout(current, layout), { columnLayoutChanged: true }),
       setMoveTargetRow: (targetIdx, sourceIdx) =>
@@ -5243,6 +5314,7 @@ function CominsTableInner<TData, TGroup>(
     if (isCopyPasteKey(event, "v") && (copiedRangeRef.current || copiedCellRef.current)) {
       event.preventDefault();
       event.stopPropagation();
+      if (rowsPendingRef.current) return;
       if (viewportContext && copiedRangeRef.current) {
         const start = editingRowIds.indexOf(address.rowId);
         const end = start + copiedRangeRef.current.rows.length - 1;
@@ -5851,6 +5923,12 @@ function CominsTableInner<TData, TGroup>(
         } else {
           finish(upEvent, "rejected", "stale-target");
         }
+        return;
+      }
+
+      // commitState drops rows computed before reconciliation, so this drop cannot move anything.
+      if (rowsPendingRef.current) {
+        finish(upEvent, "rejected", "stale-target");
         return;
       }
 
@@ -6463,7 +6541,7 @@ function CominsTableInner<TData, TGroup>(
     releaseGesture: cleanup => { if (activePointerGestureCleanupRef.current === cleanup) activePointerGestureCleanupRef.current = null; },
     scrollHorizontal: delta => syncHorizontalScrollLeft((horizontalScrollbarRef.current?.scrollLeft ?? 0) + delta),
     onFill: (source, target) => {
-      if (!canEditRange(source) || !canEditRange(target)) return false;
+      if (rowsPendingRef.current || !canEditRange(source) || !canEditRange(target)) return false;
       try {
         const current = stateRef.current, clipboardState = getClipboardState(current);
         const next = fillCominsCellRange(clipboardState, { source, target }, editingRowIds);
@@ -6478,6 +6556,7 @@ function CominsTableInner<TData, TGroup>(
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-comins-cell-column-id]") : null;
     if (!element || element.closest("[data-comins-table-instance-id]") !== tableRootRef.current) return;
     event.preventDefault(); event.stopPropagation();
+    if (rowsPendingRef.current) return;
     const current = stateRef.current;
     let target = { rowId: current.rowIds[Number(element.dataset.cominsDataIndex)]!, columnId: element.dataset.cominsCellColumnId! };
     if (current.selection.range) {
@@ -6716,6 +6795,11 @@ function CominsTableInner<TData, TGroup>(
       style={{ ...currentTheme.style, ...style }}
       tabIndex={-1}
     >
+      {rowsPending ? (
+        <CominsRowsPending
+          data={effectiveData} pagination={effectivePagination} pendingRef={rowsPendingRef} reconciledRef={stateInputRef}
+        />
+      ) : null}
       {cellFill.menu}
       {renderedHeaderVisible ? (
         <div
@@ -7161,6 +7245,8 @@ export type { CominsValueFilterTriggerRenderParams, CominsValueFilterOptionRende
 // Minifiers inline single-use functions into render, so their closures would retain its data.
 // Object.freeze keeps these calls opaque. See docs/maintenance/memory-validation-contract.md.
 const CominsLifetime = Object.freeze({
+  boxCominsTable,
+  useCominsRenderTable,
   createCominsDetailFocusRestorer,
   exposeCominsHandle,
   createViewportMeasurementEffect,

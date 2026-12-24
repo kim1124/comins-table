@@ -2,6 +2,12 @@
 
 Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bump the patch version. 0.2.4 is an exception: it contains breaking changes listed under Changed. See the [version policy](https://github.com/kim1124/comins-table/blob/main/docs/maintenance/releasing.md) (Korean).
 
+## Unreleased
+
+### Fixed
+
+- Tables with row grouping draw replaced `data` and `rowGrouping.groups` together from the first frame. Previously moving a group to another table, or replacing both props at once, showed the new groups without their rows for one frame. During that first commit, before the new rows are applied, fill, paste, and row drops within the table do not change rows: `fillSelection` returns `false`, and a drop ends as `rejected` with `stale-target`. A selection made from a cell cleanup in that commit is cleared, so `onChangeSelection` can be called twice.
+
 ## 0.2.6 - 2026-12-19
 
 ### Performance

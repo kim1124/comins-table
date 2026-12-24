@@ -5,6 +5,7 @@ import { CominsTable, createCominsTableTransferCoordinator, useCominsViewport, t
 import "../../../styles.css";
 
 type Row = { id: string; value: number };
+type Group = { id: string };
 type Cohort = { label: string; array: WeakRef<Row[]>; rows: WeakRef<Row>[] };
 const query = new URLSearchParams(location.search);
 const size = query.get("profile") === "large" ? 100000 : 30;
@@ -55,6 +56,27 @@ const pendingLazyLoad = new Promise<void>(() => undefined);
 const startPendingLazyLoad = () => { document.body.dataset.lazyPending = "true"; return pendingLazyLoad; };
 const transferOptions = { onTransfer: () => undefined };
 const viewportOptions = { rowCount: 0, queryKey: "retention", getRows: () => [] };
+// grouped는 데이터와 그룹을 한 배치로 교체하는 그룹 표다. edited는 소비자가 받지 않은 화면 편집을 더한다.
+const grouped = query.has("grouped");
+const createGroups = (): Group[] => [{ id: "even" }, { id: "odd" }];
+const expandedGroupIds = ["even", "odd"];
+const getGroupId = (group: Group) => group.id;
+const getRowGroupId = (row: Row) => Number(row.id.split("-")[1]) % 2 ? "odd" : "even";
+let currentGroups: Group[] | null = null;
+let dispatchGroups: React.Dispatch<React.SetStateAction<Group[]>> | null = null;
+let retiredGroups: WeakRef<Group>[] = [];
+let retiredGroupArrays: WeakRef<Group[]>[] = [];
+let editedRows: WeakRef<Row>[] = [];
+let editedArrays: WeakRef<Row[]>[] = [];
+const recordEdit = (rows: Row[]) => {
+  const source = new Set(current ?? []);
+  editedArrays.push(new WeakRef(rows));
+  for (const row of rows) if (!source.has(row)) editedRows.push(new WeakRef(row));
+};
+const countAlive = (references: WeakRef<object>[], live?: object | null) => references.reduce((sum, reference) => {
+  const value = reference.deref();
+  return sum + Number(value !== undefined && value !== live);
+}, 0);
 const handleRef: { current: CominsTableRef<Row> | null } = { current: null };
 // 실제 consumer처럼 handle을 별도로 계속 보유한다. 언마운트 뒤에도 데이터가 남으면 안 된다.
 let heldHandle: CominsTableRef<Row> | null = null;
@@ -63,7 +85,15 @@ const resolveLazyLoad = () => Promise.resolve();
 const treeDrag = {};
 const createRows = (prefix: string) => Array.from({ length: size }, (_, index) => ({ id: `${prefix}-${index}`, value: index }));
 
-function replace(next: Row[], label: string) {
+function replaceGroups(next: Group[]) {
+  const kept = new Set(next);
+  retiredGroups.push(...currentGroups!.filter(group => !kept.has(group)).map(group => new WeakRef(group)));
+  retiredGroupArrays.push(new WeakRef(currentGroups!));
+  currentGroups = next;
+  dispatchGroups!(next);
+}
+
+function replace(next: Row[], label: string, copyGroups = true) {
   // 데이터 자체를 controller history에 넣지 않는다. 직전 배열도 WeakRef로만 분류한다.
   if (current) {
     cohorts.push({ label: cohortLabel, array: new WeakRef(current), rows: current.map(row => new WeakRef(row)) });
@@ -75,6 +105,7 @@ function replace(next: Row[], label: string) {
   expected = new WeakRef(next);
   pendingLabel = label;
   dispatch!(next);
+  if (grouped) replaceGroups(copyGroups ? createGroups() : [...currentGroups!]);
 }
 
 function Consumer() {
@@ -82,6 +113,8 @@ function Consumer() {
   if (currentReferences.length === 0) currentReferences = data.map(row => new WeakRef(row));
   currentArrayReference ??= new WeakRef(data);
   dispatch = setData;
+  const [groups, setGroups] = useState(() => grouped ? currentGroups ?? (currentGroups = createGroups()) : []);
+  dispatchGroups = setGroups;
   // 계측 effect 자체가 최초 render Context의 data를 보유하지 않게 module scope에서 만든다.
   useEffect(lifecycleEffect, []);
   useLayoutEffect(() => {
@@ -101,7 +134,9 @@ function Consumer() {
   const treeData = useMemo(() => treeMode ? [{ item: data[0]!, children: [{ item: data[1]! }] }, ...data.slice(2).map(item => ({ item }))] : null, [data]);
   useLayoutEffect(() => { if (lifetimePaths) heldHandle = handleRef.current; }, [data]);
   return <>{Array.from({ length: tables }, (_, index) => <section key={index} data-testid={`retention-table-${index}`} style={{ height: 260 }}>
-    {lazyPending
+    {grouped
+      ? <CominsTable data={data} onChangeData={recordEdit} columns={columns} getRowId={getRowId} clipboardPaste rowGrouping={{ groups, getGroupId, getRowGroupId, expandedGroupIds }} style={{ height: 260 }} />
+      : lazyPending
       ? <CominsTable data={data} columns={columns} getRowId={getRowId} lazyLoad onLazyLoad={startPendingLazyLoad} hasMoreRows style={{ height: 260 }} />
       : filterOpen
       ? <CominsTable data={data} columns={filterColumns} getRowId={getRowId} columnFiltering={columnFiltering} style={{ height: 260 }} />
@@ -131,12 +166,18 @@ const controller = {
   lifecycle: () => ({ ...lifecycle }),
   status: () => ({ commit, witness, size: current?.length ?? 0, tables, label: cohortLabel, fillDisabled: true }),
   replace(prefix: string, label: string) { replace(createRows(prefix), label); },
-  fresh(label: string, copyRows = true) { replace(current!.map(row => copyRows ? { ...row } : row), label); },
+  fresh(label: string, copyRows = true) { replace(current!.map(row => copyRows ? { ...row } : row), label, copyRows); },
   deleteHalf() {
     deleted = current!.filter((_, index) => index % 2 === 0).map(row => new WeakRef(row));
     replace(current!.filter((_, index) => index % 2 !== 0), "partial-delete");
   },
   releaseControl() { control = null; },
+  // 이전 그룹 배열은 이전 데이터 배열처럼 직전 한 세대만 따로 센다.
+  inspectGroups() {
+    const previousArray = retiredGroupArrays.at(-1)?.deref() ?? null;
+    return { retired: retiredGroups.length, groups: countAlive(retiredGroups), arrays: countAlive(retiredGroupArrays, previousArray), previousArray: previousArray !== null,
+      edits: editedArrays.length, editedRows: countAlive(editedRows), editedArrays: countAlive(editedArrays) };
+  },
   handleHeld: () => heldHandle !== null,
   inspect() {
     const liveRows = new Set(current ?? []);
@@ -164,7 +205,13 @@ const controller = {
   },
   unmount() {
     if (current) cohorts.push({ label: "unmounted-current", array: new WeakRef(current), rows: currentReferences });
+    if (currentGroups) {
+      retiredGroups.push(...currentGroups.map(group => new WeakRef(group)));
+      retiredGroupArrays.push(new WeakRef(currentGroups));
+      currentGroups = null;
+    }
     root.unmount();
+    dispatchGroups = null;
     changeVisibility = null;
     dispatch = null; current = null; expected = null; previous = null; currentReferences = [];
   },

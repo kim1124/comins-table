@@ -25,11 +25,13 @@ const grouping = {
   getRowGroupId: (row: Row) => row.group,
 };
 
+// 그룹 표는 행을 조정하기 전의 첫 커밋부터 새 행을 그리므로, 이전 셀의 정리도 조정 전에 실행된다.
+// 이때 고른 선택은 이전 행 기준(groupedRead)으로 알린 뒤, 조정에서 행 ID 순서가 달라져 지워진다.
 const modes = [
-  { mode: "removes the only requested ID", after: replacement, indexes: [1], expected: [] },
-  { mode: "retains valid IDs in a mixed request", after: replacement, indexes: [1, 0, 1], expected: ["a"] },
-  { mode: "keeps a surviving ID through row reorder", after: reordered, indexes: [1], expected: ["b"] },
-  { mode: "keeps the original ID order during sorted replacement", after: reordered, indexes: [1, 0], expected: ["b", "a"], sort: true },
+  { mode: "removes the only requested ID", after: replacement, indexes: [1], expected: [], groupedRead: { ids: ["b"], data: ["b"] } },
+  { mode: "retains valid IDs in a mixed request", after: replacement, indexes: [1, 0, 1], expected: ["a"], groupedRead: { ids: ["b", "a", "b"], data: ["a", "b"] } },
+  { mode: "keeps a surviving ID through row reorder", after: reordered, indexes: [1], expected: ["b"], groupedRead: { ids: ["b"], data: ["b"] } },
+  { mode: "keeps the original ID order during sorted replacement", after: reordered, indexes: [1, 0], expected: ["b", "a"], groupedRead: { ids: ["b", "a"], data: ["a", "b"] }, sort: true },
 ] as const;
 const boundaries = ["layout cleanup", "callback ref detach"] as const;
 const cases = modes.flatMap((mode) => boundaries.flatMap((boundary) => (
@@ -90,10 +92,17 @@ it.each(cases)("$mode from $boundary (grouped $grouped)", (scenario) => {
     const final = ref.current!;
     const expectedData = scenario.after.map(getRowId)
       .filter((rowId) => scenario.expected.some((expected) => expected === rowId));
-    expect.soft(reads).toEqual([{ ids: scenario.expected, data: expectedData }]);
-    expect.soft(final.getSelection().rowIds).toEqual(scenario.expected);
-    expect(final.getSelectedRows().map(getRowId)).toEqual(expectedData);
-    expect.soft(onChangeSelection.mock.calls.map(([selection]) => selection.rowIds)).toEqual([scenario.expected]);
+    if (scenario.grouped) {
+      expect.soft(reads).toEqual([scenario.groupedRead]);
+      expect.soft(final.getSelection().rowIds).toEqual([]);
+      expect(final.getSelectedRows().map(getRowId)).toEqual([]);
+      expect.soft(onChangeSelection.mock.calls.map(([selection]) => selection.rowIds)).toEqual([scenario.groupedRead.ids, []]);
+    } else {
+      expect.soft(reads).toEqual([{ ids: scenario.expected, data: expectedData }]);
+      expect.soft(final.getSelection().rowIds).toEqual(scenario.expected);
+      expect(final.getSelectedRows().map(getRowId)).toEqual(expectedData);
+      expect.soft(onChangeSelection.mock.calls.map(([selection]) => selection.rowIds)).toEqual([scenario.expected]);
+    }
     expect([...host.querySelectorAll("[data-comins-row-data-index]")]
       .map((node) => node.textContent?.trim())).toEqual(scenario.after.map((row) => row.name));
   } finally {
