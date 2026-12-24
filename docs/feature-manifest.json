@@ -772,17 +772,45 @@
     },
     {
       "id": "ssr",
-      "status": "unsupported",
+      "status": "shipped",
       "category": "runtime-boundary",
-      "apiSymbols": [],
+      "description": "React 18 and 19 support rendering initial Table HTML with renderToString and hydrating it with hydrateRoot when the server and client use the same initial data and props.",
+      "apiSymbols": [
+        "CominsTable"
+      ],
       "guides": {
-        "en": [],
-        "ko": []
+        "en": [
+          "docs/user/01-quick-start.md"
+        ],
+        "ko": [
+          "docs/ko/01-quick-start.md"
+        ]
       },
       "playgroundRoutes": [],
       "tests": [
-        "test/public-api-boundary.test.ts"
+        "test/ssr.test.tsx",
+        "scripts/verify-ssr.mjs"
       ],
+      "evidence": [
+        "README.md"
+      ]
+    },
+    {
+      "id": "react-server-components",
+      "status": "unsupported",
+      "category": "runtime-boundary",
+      "description": "React Server Components and Next.js App Router are outside the supported SSR contract. Streaming SSR integrations have not been validated.",
+      "apiSymbols": [],
+      "guides": {
+        "en": [
+          "docs/user/01-quick-start.md"
+        ],
+        "ko": [
+          "docs/ko/01-quick-start.md"
+        ]
+      },
+      "playgroundRoutes": [],
+      "tests": [],
       "evidence": [
         "README.md"
       ]

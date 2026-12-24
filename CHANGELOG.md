@@ -14,6 +14,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 - Dropping a row group on another Table that rejects it no longer reorders the source `groups` when both Tables have a group with the same ID.
 - A Table hidden by React `Activity` during a row or row-group drag no longer shows the drop indicator when it is displayed again.
 - For a row whose ID is `NaN`, an automatic-height row or automatic-height row detail stops being measured when it is removed, replaced, collapsed (details), or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
+- Corrected the feature manifest to record initial server HTML and hydration with matching initial data and props in React 18 and 19. React Server Components and Next.js App Router are outside the supported SSR contract. Streaming SSR integrations have not been validated.
 
 ### Performance
 
