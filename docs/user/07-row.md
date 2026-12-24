@@ -99,7 +99,7 @@ function MovableTable({ rows }: { rows: PersonRow[] }) {
 }
 ```
 
-The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`. In a paginated, non-virtual Table, both indexes start at 0 on the current page, and Rows on other pages keep their order. A virtualized Table uses positions in all sorted Rows. Nothing happens when either index is outside these Rows.
+The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`. In a paginated, non-virtual Table, both indexes start at 0 on the current page, and Rows on other pages keep their order. A virtualized Table uses positions in all sorted Rows. Nothing happens when either index is outside these Rows, or while the Table has received new `data` but has not applied it yet.
 
 When `columnFiltering` is configured, Row Drag and `setMoveTargetRow` are disabled because movement through a potentially partial projection is ambiguous. Group Drag remains a separate Group-model operation in the supported Row Grouping combination.
 
