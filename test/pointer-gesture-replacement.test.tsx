@@ -1137,6 +1137,25 @@ describe.each([false, true])("dropping a row while an ungrouped table receives n
     }
   });
 
+  it.each(["cell-b-name", "cell-x-name"])("moves a row to %s when the app passes back the rows the table already has", to => {
+    drag("cell-c-name");
+    fire(window, "pointerup");
+    expectEnd(moved);
+    const next = onChangeData.mock.calls[0]![0] as Row[];
+    onAfterDragRow.mockClear();
+    onChangeData.mockClear();
+
+    // 앱이 결과를 돌려주지 않은 동안에도, 늦게 돌려준 커밋에서도 다음 이동을 취소하지 않는다.
+    drag(to);
+    inFirstCommit = release;
+    show({ ...first, source: next });
+    expect(release).toHaveBeenCalledOnce();
+    expectEnd(moved);
+    const without = next.filter(row => row.id !== "a");
+    if (to === "cell-b-name") expect(onChangeData.mock.calls.map(call => call[0].length)).toEqual([next.length]);
+    else expect(onTransfer.mock.calls.map(call => call[0].source.data)).toEqual([without]);
+  });
+
   it.each([
     { to: "cell-b-name", version: "1" }, { to: "cell-b-name", version: "2" },
     { to: "cell-x-name", version: "1" }, { to: "cell-x-name", version: "2" },

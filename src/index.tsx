@@ -6163,7 +6163,7 @@ function CominsTableInner<TData, TGroup>(
     // 새 data를 받는 중이면 이전 행으로 덮어쓰거나, 사용자가 고른 위치와 실제 위치가 다를 수 있다.
     if (
       rowsPendingRef.current ||
-      stateInputRef.current.data !== effectiveData ||
+      (stateInputRef.current.data !== effectiveData && stateRef.current.rows !== effectiveData) ||
       (targetDataIndex !== undefined && rowIds[targetDataIndex] !== currentRowIds[targetDataIndex])
     ) {
       return ["rejected", "stale-target"];

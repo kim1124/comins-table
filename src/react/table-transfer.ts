@@ -147,7 +147,7 @@ function createTransferRegistration<TData, TGroup>(
     getSnapshot: () => {
       if (!snapshot.current) return null;
       const { data, ...current } = snapshot.current;
-      const updating = data !== null && (inputRef.current.data !== data || tableRef.current.rows !== current.endpoint.data);
+      const updating = data !== null && ((inputRef.current.data !== data && tableRef.current.rows !== data) || tableRef.current.rows !== current.endpoint.data);
       return { ...current, root: root.current, updating, viewport: viewport.current };
     },
   };
