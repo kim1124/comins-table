@@ -481,7 +481,8 @@ it.each([
   expect(latest.mock.calls[0]![0].row.data).toBe(props.data[0]);
   expect(first).not.toHaveBeenCalled();
   expect(liveGestureEvents()).toEqual([]);
-  if (end !== "hide") expect(placeholder()).toBeNull();
+  if (end === "hide") render(props);
+  expect(placeholder()).toBeNull();
   fire(window, "pointerup");
   expect(latest).toHaveBeenCalledOnce();
 });
@@ -667,6 +668,7 @@ it.each(["pointercancel", "blur", "escape", "unmount", "hide"])("ends a replaced
   else if (end === "hide") render({}, "hidden");
   else fire(window, end);
   expect(liveGestureEvents()).toEqual([]);
+  if (end === "hide") renderGroups({ data: createRows("2") }, { groups: createRowGroups("2"), onChangeGroups });
   expect(host.querySelector("[data-comins-group-drop-position]")).toBeNull();
   fire(window, "pointerup");
   expect(onChangeGroups).not.toHaveBeenCalled();
@@ -853,6 +855,20 @@ it.each(["cell layout", "parent layout", "parent effect"])("does not transfer a 
   let dropped = 0;
   show("2", ["b", "c"], current => { if (current === phase && dropped++ === 0) window.dispatchEvent(new MouseEvent("pointerup")); });
   expect(dropped).toBeGreaterThan(0);
+  expect(onTransfer).not.toHaveBeenCalled();
+  expect(onChangeGroups).not.toHaveBeenCalled();
+  expect(liveGestureEvents()).toEqual([]);
+});
+
+it("does not reorder the source groups when another table rejects the row group", () => {
+  // 두 표에 같은 ID의 그룹 c가 있다.
+  const { onChangeGroups, onTransfer, show, targetGroup } = createGroupTables(["c"], () => false);
+  show("1");
+  fire(find("group-drag-handle-a"), "pointerdown");
+  hit = targetGroup("c");
+  fire(window, "pointermove");
+  expect(hit.getAttribute("data-comins-group-drop-valid")).toBe("false");
+  fire(window, "pointerup");
   expect(onTransfer).not.toHaveBeenCalled();
   expect(onChangeGroups).not.toHaveBeenCalled();
   expect(liveGestureEvents()).toEqual([]);

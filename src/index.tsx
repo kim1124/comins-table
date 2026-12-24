@@ -1919,17 +1919,39 @@ function createTablePointerGestureCleanupEffect<TData>(
   rangeDragAnchorRef: TableLifecycleRef<CominsCellAddress | null>,
   rangeDragMovedRef: TableLifecycleRef<boolean>,
   gestureOwnerRef: TableLifecycleRef<CominsGestureActions<TData> | null>,
+  dropIndicator: {
+    resetPendingRef: TableLifecycleRef<boolean>;
+    rowMoveStateRef: TableLifecycleRef<CominsRowMoveState | null>;
+    rowGroupMoveStateRef: TableLifecycleRef<CominsRowGroupMoveState | null>;
+    setRowMoveState: (next: null) => void;
+    setRowGroupMoveState: (next: null) => void;
+  },
 ): React.EffectCallback {
-  return () => () => {
-    handleOwner.current = null;
-    rangeDragAnchorRef.current = null;
-    rangeDragMovedRef.current = false;
-    const cleanup = activePointerGestureCleanupRef.current;
+  return () => {
+    // 드래그 중에 숨겼던 표를 다시 보이면, 그리기 전에 드롭 표시를 지운다.
+    if (dropIndicator.resetPendingRef.current) {
+      dropIndicator.resetPendingRef.current = false;
+      dropIndicator.setRowMoveState(null);
+      dropIndicator.setRowGroupMoveState(null);
+    }
 
-    activePointerGestureCleanupRef.current = null;
-    cleanup?.(true);
-    // 언마운트 취소도 최신 동작을 쓰므로 정리한 뒤에만 비운다.
-    gestureOwnerRef.current = null;
+    return () => {
+      handleOwner.current = null;
+      rangeDragAnchorRef.current = null;
+      rangeDragMovedRef.current = false;
+      // 실제 언마운트에서는 state를 갱신하지 않고 재연결을 위한 표시만 남긴다.
+      if (dropIndicator.rowMoveStateRef.current || dropIndicator.rowGroupMoveStateRef.current) {
+        dropIndicator.resetPendingRef.current = true;
+      }
+      const cleanup = activePointerGestureCleanupRef.current;
+
+      activePointerGestureCleanupRef.current = null;
+      cleanup?.(true);
+      dropIndicator.rowMoveStateRef.current = null;
+      dropIndicator.rowGroupMoveStateRef.current = null;
+      // 언마운트 취소도 최신 동작을 쓰므로 정리한 뒤에만 비운다.
+      gestureOwnerRef.current = null;
+    };
   };
 }
 
@@ -3043,6 +3065,7 @@ function CominsTableInner<TData, TGroup>(
   const rowMoveStateRef = useRef<CominsRowMoveState | null>(null);
   const pendingRowMoveScrollTopRef = useRef<number | null>(null);
   const rowGroupMoveStateRef = useRef<CominsRowGroupMoveState | null>(null);
+  const dropIndicatorResetPendingRef = useRef(false);
   const externalDropMarkerRef = useRef<HTMLElement | null>(null);
   const transferRejectionTargetRef = useRef<HTMLElement | null>(null);
   const transferRejectionTimerRef = useRef<number | null>(null);
@@ -3472,6 +3495,7 @@ function CominsTableInner<TData, TGroup>(
 
   useCominsLayoutEffect(CominsLifetime.createTablePointerGestureCleanupEffect(
     handleOwner, activePointerGestureCleanupRef, rangeDragAnchorRef, rangeDragMovedRef, gestureOwnerRef,
+    { resetPendingRef: dropIndicatorResetPendingRef, rowMoveStateRef, rowGroupMoveStateRef, setRowMoveState, setRowGroupMoveState },
   ), []);
   useCominsLayoutEffect(CominsLifetime.createTableScrollCleanupEffect(scrollFrameRef), []);
 
@@ -6466,9 +6490,11 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
+    // 다른 표가 거부한 대상의 그룹 ID로 이 표의 순서를 바꾸지 않는다.
     if (
       !rowGrouping ||
       !moveState ||
+      moveState.targetTableId ||
       moveState.position === "append" ||
       moveState.targetGroupId === undefined ||
       moveState.sourceGroupId === moveState.targetGroupId

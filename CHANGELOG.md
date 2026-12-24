@@ -11,6 +11,8 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 - **Row drag during a data change:** if the dragged row is removed from `data`, the drag is canceled immediately and `onAfterDragRow` receives `cancelled` with `stale-target`. `onRowDrag` and `onAfterDragRow` now receive the current row instead of the one from the start of the drag, and callbacks replaced during the drag are used. A drop that lands before the Table has displayed new data is rejected with `stale-target` when the dragged row is gone or another row took the drop position, instead of moving to the wrong place.
 - **Row-group drag during a change:** a drop reorders the latest `groups` and calls the latest `onChangeGroups`. Previously the drop could bring back a group deleted during the drag. If the dragged group is removed, the drag ends without calling `onChangeGroups`.
 - Tables with row grouping draw replaced `data` and `rowGrouping.groups` together from the first frame. Previously moving a group to another table, or replacing both props at once, showed the new groups without their rows for one frame. During that first commit, before the new rows are applied, fill, paste, and row drops within the table do not change rows: `fillSelection` returns `false`, and a drop ends as `rejected` with `stale-target`. A selection made from a cell cleanup in that commit is cleared, so `onChangeSelection` can be called twice.
+- Dropping a row group on another Table that rejects it no longer reorders the source `groups` when both Tables have a group with the same ID.
+- A Table hidden by React `Activity` during a row or row-group drag no longer shows the drop indicator when it is displayed again.
 
 ## 0.2.6 - 2026-12-19
 
