@@ -13,6 +13,11 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 - Tables with row grouping draw replaced `data` and `rowGrouping.groups` together from the first frame. Previously moving a group to another table, or replacing both props at once, showed the new groups without their rows for one frame. During that first commit, before the new rows are applied, fill, paste, and row drops within the table do not change rows: `fillSelection` returns `false`, and a drop ends as `rejected` with `stale-target`. A selection made from a cell cleanup in that commit is cleared, so `onChangeSelection` can be called twice.
 - Dropping a row group on another Table that rejects it no longer reorders the source `groups` when both Tables have a group with the same ID.
 - A Table hidden by React `Activity` during a row or row-group drag no longer shows the drop indicator when it is displayed again.
+- For a row whose ID is `NaN`, an automatic-height row or automatic-height row detail stops being measured when it is removed, replaced, collapsed (details), or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
+
+### Performance
+
+- Mounting many rows with automatic height or automatic-height row details registers each element without scanning the elements already registered.
 
 ## 0.2.6 - 2026-12-19
 
