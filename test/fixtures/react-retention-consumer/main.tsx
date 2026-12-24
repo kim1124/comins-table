@@ -1,4 +1,5 @@
 import { isRefProfile, startValueFilterRefConsumer } from "./value-filter-ref";
+import { isOpenUiDataProfile, startOpenUiDataLifetime } from "./open-ui-data-lifetime";
 import React, { Activity, StrictMode, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CominsTable, createCominsTableTransferCoordinator, useCominsViewport, type CominsTableColumn, type CominsTableRef } from "comins-retention-source";
@@ -170,6 +171,7 @@ const root = createRoot(document.getElementById("app")!);
 const refProfile = query.get("profile");
 if (refProfile === "row-data-retirement") void import("./row-data-retirement").then(({ startRowDataRetirementConsumer }) => startRowDataRetirementConsumer(root));
 else if (isRefProfile(refProfile)) Object.assign(window, { valueFilterRef: startValueFilterRefConsumer(root, refProfile) });
+else if (isOpenUiDataProfile(refProfile)) Object.assign(window, { openUiData: startOpenUiDataLifetime(root, refProfile) });
 else root.render(query.has("activity") ? <ActivityConsumer /> : query.has("strict") ? <StrictMode><Consumer /></StrictMode> : <Consumer />);
 
 const controller = {
