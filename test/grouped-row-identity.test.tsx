@@ -111,6 +111,21 @@ describe.each([false, true])("grouped rows after their position changes (StrictM
     });
   });
 
+  it.each([false, true])("does not take focus from a table nested in a row detail (virtualized: %s)", virtualized => {
+    const nested = () => <CominsTable columns={columns as never} data={rows("n:none m:none")} getRowId={getRowId} />;
+    const show = (spec: string, expanded: string[]) => render(<CominsTable {...{
+      columns, data: rows(spec), getRowId, rowGrouping: grouping(["g1", "g2"], expanded), virtualized,
+      expandedRowIds: ["x"], onChangeExpandedRowIds: () => {}, renderRowDetail: nested,
+    } as never} />);
+    for (const after of ["a:g1 b:g1 x:g2 y:g2", "b:g1 x:g2 y:g2"]) {
+      show("a:g1 b:g1 x:g2 y:g2", ["g1", "g2"]);
+      act(() => { (document.activeElement as HTMLElement).blur(); find("row-n").focus(); });
+      show(after, ["g1", "g2"]);
+      show(after, ["g2"]);
+      expect((document.activeElement as HTMLElement).dataset.testid).toBe("row-n");
+    }
+  });
+
   describe("a drop on another table right after an edit", () => {
     /** 채우기로 s2를 s1 값으로 바꾸고 놓는다. */
     const drop = (kind: "row" | "group", edit: "none" | "displayed" | "same event") => {
