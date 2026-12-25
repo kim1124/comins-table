@@ -2110,8 +2110,8 @@ function createDetailObserverCleanupEffect<TData>(resources: DetailObserverResou
     resources.detailObserverRef.current?.dispose();
     resources.detailObserverRef.current = null;
     resources.applyDetailMeasurementUpdatesRef.current = null;
-    resources.detailElementsRef.current.clear();
-    resources.detailElementIndexRef.current.clear();
+    // 등록은 각 요소의 ref와 effect가 해제한다. React 18 StrictMode는 effect만 다시 실행하고 ref는 다시 부르지 않으므로,
+    // 여기서 비우면 자동 높이 행을 다음 렌더까지 관찰하지 못한다.
     resources.fallbackMeasuredDetailElementsRef.current.clear();
     resources.committedDetailObserverSnapshotRef.current = null;
     resources.committedDetailRegistrationRef.current = null;

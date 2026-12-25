@@ -7,6 +7,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 ### Fixed
 
 - For a row whose ID is `NaN`, an automatic-height row or automatic-height row detail stops being measured when it is removed, replaced, collapsed (details), or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
+- In React 18 development with `StrictMode`, automatic-height rows are measured from the first render. Previously they were not observed until the Table rendered again.
 
 ### Performance
 
