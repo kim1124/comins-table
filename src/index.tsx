@@ -4250,6 +4250,15 @@ function CominsTableInner<TData, TGroup>(
       focusCominsElement(groupDisclosureElementsRef.current.get(fallbackGroupId));
     }
   }, [groupingProjection, orderedGroupModel]);
+  useCominsLayoutEffect(() => {
+    if (focusedLeafRowIdRef.current === null) return;
+
+    // 가상화한 표는 행의 DOM을 다시 쓰므로, focus 이벤트 없이 포커스가 다른 행으로 넘어갈 수 있다.
+    const row = document.activeElement?.closest<HTMLElement>("[data-comins-row-data-index]");
+    if (!row || !containerRef.current?.contains(row)) return;
+
+    focusedLeafRowIdRef.current = state.rowIds[Number(row.dataset.cominsRowDataIndex)] ?? null;
+  });
   const sortedRowIndexes = useMemo(
     () => (treeContext || groupingActive ? null : getCominsSortedRowIndexes(state, filteredDataIndexes)),
     // Layout and selection changes do not change row order.

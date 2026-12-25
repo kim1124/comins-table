@@ -34,7 +34,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 `onBeforeRowDrag`, `onRowDrag`, `onAfterDragRow`는 `onChangeData` 또는 Cross-Table Coordinator의 model 소유권을 변경하지 않고 handle gesture를 관찰하고 제어한다.
 
 - `onBeforeRowDrag(payload)`는 pointer listener 등록 전에 실행한다. `false`를 반환하면 gesture를 시작하지 않으며 이후 callback도 호출하지 않는다.
-- `onRowDrag(payload)`는 raw pointer move마다 실행하지 않고 `CominsRowDragTarget`의 identity 또는 validity가 바뀔 때만 실행한다. Row에서 같은 Table의 Header나 빈 영역으로 나가면 `valid: false`인 target을 알린다.
+- `onRowDrag(payload)`는 raw pointer move마다 실행하지 않고 `CominsRowDragTarget`의 identity 또는 validity가 바뀔 때만 실행한다. Row에서 같은 Table의 Header나 빈 영역으로 나가면 `valid: false`인 target을 알리고, 그곳에서 drag가 끝나면 `onAfterDragRow`도 같은 target을 전달한다.
 - `onAfterDragRow(payload)`는 시작된 gesture마다 정확히 한 번 실행하며 `CominsRowDragResult` (`moved`, `cancelled`, `rejected`)와 `CominsRowDragReason` (`drop`, `unchanged`, `invalid-target`, `duplicate-id`, `escape`, `blur` 등)을 전달한다.
 - `data`를 교체해도 drag는 계속된다. 끌던 Row가 `data`에서 사라지면 `result: "cancelled"`, `reason: "stale-target"`으로 즉시 취소한다. 정렬, 접힌 Group, pagination, 가상화, filter 때문에 화면에서만 빠진 Row는 취소하지 않는다.
 

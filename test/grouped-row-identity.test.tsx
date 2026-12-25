@@ -88,6 +88,29 @@ describe.each([false, true])("grouped rows after their position changes (StrictM
     });
   });
 
+  describe("focus in a virtualized table that reuses row elements", () => {
+    const show = (spec: string, expanded: string[]) =>
+      render(<CominsTable {...{ columns, data: rows(spec), getRowId, rowGrouping: grouping(["g1", "g2"], expanded), virtualized: true } as never} />);
+    const focused = () => (document.activeElement as HTMLElement).dataset.testid;
+    const before = "a:g1 b:g1 c:g1 x:g2 y:g2 z:g2";
+    it.each([
+      ["rows removed above", "row-c", "c:g1 x:g2 y:g2 z:g2"],
+      ["the focused row removed", "row-x", "a:g1 b:g1 c:g1 y:g2 z:g2"],
+    ])("follows the row that now has the focus: %s", (_, target, after) => {
+      for (const hidden of ["g1", "g2"]) {
+        show(before, ["g1", "g2"]);
+        act(() => { (document.activeElement as HTMLElement).blur(); find(target).focus(); });
+        show(after, ["g1", "g2"]);
+        // 포커스는 같은 DOM에 남고, 그 DOM은 g2의 행이 된다.
+        expect(focused()).toMatch(/^row-[xy]$/);
+        show(after, hidden === "g1" ? ["g2"] : ["g1"]);
+        // g1을 접으면 행 수가 줄어 포커스가 있던 DOM이 없어질 수 있지만, g1 버튼이 가져가지는 않는다.
+        if (hidden === "g1") expect(focused()).not.toBe("group-toggle-g1");
+        else expect(focused()).toBe("group-toggle-g2");
+      }
+    });
+  });
+
   describe("a drop on another table right after an edit", () => {
     /** 채우기로 s2를 s1 값으로 바꾸고 놓는다. */
     const drop = (kind: "row" | "group", edit: "none" | "displayed" | "same event") => {

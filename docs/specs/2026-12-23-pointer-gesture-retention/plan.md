@@ -27,6 +27,7 @@
     - 콜백·props: 콜백 안에서 다시 바꾼 정렬·선택의 통지 순서, 값 필터의 이전 actions, 제거한 `theme`, 버려진 셀 입력값
   - 안내로 처리: 가상 행의 사용자 컴포넌트 상태는 11번 가이드에서 `key={row.id}`를 안내한다.
   - 한계: 새 `columns`를 받은 커밋의 부모 layout effect에서 부른 `setColumnLayout`·`setSortModel`은 새 열의 값을 버린다. 입력을 보관했다가 조정 뒤 다시 적용해야 해 통지 횟수와 순서가 바뀌므로 보류했다. 부모 `useEffect`에서 부르면 적용된다.
+  - 한계: 가상화한 그룹 표는 행의 DOM을 위치별로 다시 쓴다. 위쪽 그룹을 접어 행 수가 줄면, `data`가 그대로여도 계속 보이는 행의 포커스가 사라질 수 있다. 이번 변경 전부터 있던 동작이다.
   - 한계: 열 크기를 조절하는 동안 `setColumnLayout`으로 바꾼 다른 열의 너비는 다음 이동에서 조절을 시작할 때의 너비로 돌아간다.
   - 미결정: Infinite Scroll의 재요청 조건, 화면 갱신 전 `getSortModel`·`getSortState`·`getColumnLayout`·`getSelectedCells`의 값, 셀 복사와 행 복사의 분리된 버퍼, 앱이 반영하지 않은 checkbox·toggle 표시
 

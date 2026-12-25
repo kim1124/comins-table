@@ -46,7 +46,7 @@ Rows support click, double click, keyboard payloads, context menus, selection, a
 `onBeforeRowDrag`, `onRowDrag`, and `onAfterDragRow` expose the handle gesture without taking model ownership away from `onChangeData` or the Cross-Table Coordinator.
 
 - `onBeforeRowDrag(payload)` runs before pointer listeners are registered. Return `false` to cancel the gesture; a cancelled-before-start gesture does not call the later lifecycle callbacks.
-- `onRowDrag(payload)` runs only when `CominsRowDragTarget` identity or validity changes. It is not a raw pointer-move stream. Moving from a Row to the Header or empty area of the same Table reports a target with `valid: false`.
+- `onRowDrag(payload)` runs only when `CominsRowDragTarget` identity or validity changes. It is not a raw pointer-move stream. Moving from a Row to the Header or empty area of the same Table reports a target with `valid: false`, which `onAfterDragRow` also reports if the drag ends there.
 - `onAfterDragRow(payload)` runs once for every started gesture with `CominsRowDragResult` (`moved`, `cancelled`, or `rejected`) and a `CominsRowDragReason` such as `drop`, `unchanged`, `invalid-target`, `duplicate-id`, `escape`, or `blur`.
 - Replacing `data` does not stop a drag. If the dragged Row is no longer in `data`, the drag is cancelled immediately with `result: "cancelled"` and `reason: "stale-target"`. A Row that is only hidden by sorting, a collapsed Group, pagination, virtualization, or filtering keeps its drag.
 
