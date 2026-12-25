@@ -16,6 +16,19 @@
   - 앱 계약: Viewport에서 `onChangeData` 값을 함수형 갱신 없이 저장하면 먼저 큐에 든 응답을 덮어쓸 수 있다. 25번 가이드가 함수형 갱신을 안내한다.
 - Q7: `ref.current`에서 꺼내 둔 `expand`, `fold`, `expandGroups`, `foldGroups`는 항상 최신 트리·그룹·펼침 목록·콜백으로 동작한다. 표가 언마운트됐거나 숨겨진 동안의 호출은 무시한다. `ref.current`에서 매번 읽는 호출은 그대로다.
   - 한계: 한 이벤트에서 렌더 없이 `fold(["a"])`, `fold(["b"])`를 연달아 부르면 뒤 호출이 앞 결과를 덮는다. 펼침 상태를 앱이 제어하기 때문이며 이번 범위가 아니다. 새 모델을 받는 커밋의 cleanup에서 부른 호출은 Q4·Q6과 같은 한계로 이전 모델을 넘길 수 있다.
+- Q8(2026-12-25): `ref.current`에서 꺼내 둔 `setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`, `copySelection`도 부르는 시점의 최신 표를 기준으로 동작한다. 언마운트·숨김 중 호출은 무시하고, 다시 보이면 동작한다. 새 렌더를 조정하기 전의 Viewport는 이미 조정된 행과 그 인덱스를 짝지어 다른 행을 고르지 않는다. `getColumnLayout`, `getSortModel`, `getSortState`는 이전 값 반환을 유지한다.
+  - 해결(Q9): `ref.current`에서 매번 읽은 `setSelectedRow(s)`도 새 Viewport 블록을 조정하기 전에는 이미 조정된 행과 그 인덱스를 짝짓는다. 아직 조정하지 않은 위치는 아무 행도 고르지 않는다.
+- Q9(2026-12-25): 0.2.7 전수 점검에서 재현된 결함을 유지관리자 지시로 한 번에 고친다. 공개 API와 정상 상태의 동작은 유지하고, 결함마다 회귀 시험을 둔다.
+  - 고침:
+    - 불러오기: Lazy Load의 새 `data` 기준 offset, 시작 전 Viewport 요청의 최신 콜백, 실행 중 블록의 재시도 중복, 닫힌 `useCominsViewport` 질의의 수정
+    - ref: `copySelection`의 최신 `rowProps.disabled`, Viewport 인덱스 짝, 숨김 전에 꺼낸 모든 메서드
+    - 선택: 범위 드래그 뒤 첫 동작 무시, 사라지거나 숨은 시작점, 필터와 `data` 동시 변경, `cellSelection` 끄기, 표시 전 삭제된 행 클릭
+    - 드래그·크기 조절: 그룹 접힘 때의 포커스, 표시 전 표 간 드롭, 자기 표 헤더·빈 영역의 target, data 교체 뒤 자리표시 target, 사라진 Tree 행의 포커스, 사라진 열의 크기 조절, `Activity`로 숨긴 크기 조절과 거절 알림
+    - 콜백·props: 콜백 안에서 다시 바꾼 정렬·선택의 통지 순서, 값 필터의 이전 actions, 제거한 `theme`, 버려진 셀 입력값
+  - 안내로 처리: 가상 행의 사용자 컴포넌트 상태는 11번 가이드에서 `key={row.id}`를 안내한다.
+  - 한계: 새 `columns`를 받은 커밋의 부모 layout effect에서 부른 `setColumnLayout`·`setSortModel`은 새 열의 값을 버린다. 입력을 보관했다가 조정 뒤 다시 적용해야 해 통지 횟수와 순서가 바뀌므로 보류했다. 부모 `useEffect`에서 부르면 적용된다.
+  - 한계: 열 크기를 조절하는 동안 `setColumnLayout`으로 바꾼 다른 열의 너비는 다음 이동에서 조절을 시작할 때의 너비로 돌아간다.
+  - 미결정: Infinite Scroll의 재요청 조건, 화면 갱신 전 `getSortModel`·`getSortState`·`getColumnLayout`·`getSelectedCells`의 값, 셀 복사와 행 복사의 분리된 버퍼, 앱이 반영하지 않은 checkbox·toggle 표시
 
 ## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)
 

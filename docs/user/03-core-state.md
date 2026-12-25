@@ -66,7 +66,7 @@ The application must coordinate cancelled or reentrant transitions. The return v
 
 `releaseFocus` is a required member of `CominsTableRef` since 0.2.4. Add it to code that implements or mocks the type.
 
-A Ref object or method kept after the Table unmounts no longer reaches the Table. Commands do nothing, `copySelection()` resolves to `null`, `fillSelection()` and `releaseFocus()` return `false`, and read methods return an empty result. Save the layout or sort model before unmounting if you need it later.
+A Ref object or method kept after the Table unmounts no longer reaches the Table. Commands do nothing, `copySelection()` resolves to `null`, `fillSelection()` and `releaseFocus()` return `false`, and read methods return an empty result. Save the layout or sort model before unmounting if you need it later. While the Table is mounted, `setSelectedRow`, `setSelectedRows`, `setMoveTargetRow` and `copySelection` taken from `ref.current` earlier use the rows, page, grouping, filtering and columns at the time of the call. Read `getColumnLayout`, `getSortModel` and `getSortState` from `ref.current` each time because kept copies can return earlier values.
 
 See [Selection](10-selection.md), [Clipboard](09-clipboard.md), and [Tree Grid](17-tree-grid.md) for selection, copy, Fill, and expansion controls.
 

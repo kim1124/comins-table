@@ -85,11 +85,11 @@ function toComponentInputValue(value: unknown) {
 function CominsInputComponent<TData, TValue>({
   component,
   payload,
-  cellDisabled,
+  interaction,
 }: {
   component: Extract<CominsAnyComponentConfig<TData, TValue>, { type: "input" }>;
   payload: CominsAnyComponentPayload<TData, TValue>;
-  cellDisabled?: boolean;
+  interaction?: CominsBuiltInComponentInteraction;
 }) {
   const props = resolveComponentProps<React.InputHTMLAttributes<HTMLInputElement>>(component.props, payload);
   const {
@@ -105,16 +105,17 @@ function CominsInputComponent<TData, TValue>({
     value,
     ...inputProps
   } = props;
-  const disabled = Boolean(cellDisabled || props.disabled);
+  const disabled = Boolean(interaction?.cellDisabled || props.disabled);
   const propValue = toComponentInputValue(value ?? defaultValue);
   const [draftValue, setDraftValue] = useState(propValue);
+  const [discardedCommits, setDiscardedCommits] = useState(0);
   const lastCommittedValueRef = useRef(propValue);
   const composingRef = useRef(false);
 
   useEffect(() => {
     setDraftValue(propValue);
     lastCommittedValueRef.current = propValue;
-  }, [propValue, disabled]);
+  }, [propValue, disabled, discardedCommits]);
 
   const commitValue = (event: React.FocusEvent<HTMLInputElement> | React.KeyboardEvent<HTMLInputElement>) => {
     if (disabled || event.currentTarget.disabled || draftValue === lastCommittedValueRef.current) {
@@ -122,6 +123,8 @@ function CominsInputComponent<TData, TValue>({
     }
 
     lastCommittedValueRef.current = draftValue;
+    // 표가 버린 값은 props가 그대로여도 화면에 남기지 않는다.
+    if (interaction?.acceptsRowChanges?.() === false) setDiscardedCommits(count => count + 1);
     component.onChange?.({ ...payload, event, value: draftValue } as never);
     component.onValueChange?.({ ...payload, value: draftValue } as never);
   };
@@ -887,6 +890,8 @@ function CominsRadioComponent<TData, TValue>({
 }
 
 export type CominsBuiltInComponentInteraction = {
+  /** 표가 새 data를 조정하기 전에는 이전 행에서 계산한 변경을 버린다. */
+  acceptsRowChanges?: () => boolean;
   cellDisabled?: boolean;
   requestRowSelection?: (request: {
     event: React.KeyboardEvent<HTMLButtonElement> | React.MouseEvent<HTMLButtonElement>;
@@ -958,7 +963,7 @@ export function renderCominsBuiltInComponent<TData, TValue>(
   }
 
   if (component.type === "input") {
-    return <CominsInputComponent component={component} payload={payload} cellDisabled={interaction?.cellDisabled} />;
+    return <CominsInputComponent component={component} payload={payload} interaction={interaction} />;
   }
 
   if (component.type === "checkbox") {

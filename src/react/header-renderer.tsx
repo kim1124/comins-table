@@ -67,7 +67,10 @@ function applyVisibleWidths<TData>(
   widths: ReadonlyMap<string, number>,
 ): CominsTableState<TData> {
   const columnState = { ...state.columnState };
+  const columnIds = new Set(state.columns.map(column => column.id));
   for (const [id, width] of widths) {
+    // 크기를 조절하는 동안 사라진 열은 되살리지 않는다.
+    if (!columnIds.has(id)) continue;
     Object.defineProperty(columnState, id, {
       value: { ...columnState[id], width }, enumerable: true, writable: true, configurable: true,
     });
@@ -78,6 +81,7 @@ function applyVisibleWidths<TData>(
 /** 크기 조절 리스너가 부르는 최신 커밋의 동작. */
 export type CominsColumnResizeActions<TData> = {
   commitState: (updater: CominsTableState<TData> | ((current: CominsTableState<TData>) => CominsTableState<TData>), options?: { columnLayoutChanged?: boolean }) => void;
+  hasResizeTarget: (kind: "column" | "group", id: string) => boolean;
   suppressSortClickAfterResize: (columnId: string) => void;
 };
 
@@ -97,7 +101,10 @@ function createCominsColumnResizeGesture<TData>({
   widthSnapshot: ReadonlyMap<string, number>;
 }) {
   const handlePointerMove = (moveEvent: PointerEvent) => {
-    ownerRef.current?.commitState(
+    const owner = ownerRef.current;
+    if (!owner?.hasResizeTarget(kind, id)) return;
+
+    owner.commitState(
       (current) => {
         const next = applyVisibleWidths(current, widthSnapshot);
         const width = Math.min(maxWidth, Math.max(minWidth, startWidth + moveEvent.clientX - startX));

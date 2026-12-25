@@ -133,9 +133,9 @@ type TransferTableRefs<TData> = {
   inputRef: { readonly current: { data: readonly TData[] } };
   tableRef: { readonly current: { rows: readonly TData[] } };
 };
-/** data는 표가 조정하고 다시 그려야 endpoint에 반영되는 입력이다. 바로 반영하는 표는 null이다. */
+/** data는 표가 받은 입력이다. 그룹 표는 받은 렌더의 endpoint에 바로 반영하고, 그룹 없는 표는 조정하고 다시 그려야 반영한다. */
 type TransferCommit<TData, TGroup> =
-  Omit<CominsTableTransferRegistrationSnapshot<TData, TGroup>, "root" | "updating" | "viewport"> & { data: readonly TData[] | null };
+  Omit<CominsTableTransferRegistrationSnapshot<TData, TGroup>, "root" | "updating" | "viewport"> & { data: readonly TData[]; grouped: boolean };
 
 function createTransferRegistration<TData, TGroup>(
   snapshot: { current: TransferCommit<TData, TGroup> | null },
@@ -146,28 +146,32 @@ function createTransferRegistration<TData, TGroup>(
   return {
     getSnapshot: () => {
       if (!snapshot.current) return null;
-      const { data, ...current } = snapshot.current;
-      const updating = data !== null && ((inputRef.current.data !== data && tableRef.current.rows !== data) || tableRef.current.rows !== current.endpoint.data);
+      const { data, grouped, ...current } = snapshot.current;
+      const pending = inputRef.current.data !== data;
+      // 표 안에서 바꾼 행을 아직 그리지 않았으면 두 표 모두 이전 행을 보내지 않는다.
+      const undisplayed = tableRef.current.rows !== current.endpoint.data;
+      const updating = grouped ? !pending && undisplayed : (pending && tableRef.current.rows !== data) || undisplayed;
       return { ...current, root: root.current, updating, viewport: viewport.current };
     },
   };
 }
 
 export function CominsTableTransferRegistrationEffects<TData, TGroup>({
-  config, data, endpoint, inputRef, instanceId, root, tableRef, viewport,
+  config, data, endpoint, grouped, inputRef, instanceId, root, tableRef, viewport,
 }: {
   config: CominsTableTransferConfig<TData, TGroup>;
-  data: readonly TData[] | null;
+  data: readonly TData[];
   endpoint: CominsTableTransferEndpoint<TData, TGroup>;
+  grouped: boolean;
   instanceId: string;
   root: TransferElementRef;
   viewport: TransferElementRef;
 } & TransferTableRefs<TData>) {
   const snapshot = useRef<TransferCommit<TData, TGroup> | null>(null);
   useCominsLayoutEffect(() => {
-    snapshot.current = { config, data, endpoint, instanceId };
+    snapshot.current = { config, data, endpoint, grouped, instanceId };
     return () => { snapshot.current = null; };
-  }, [config, data, endpoint, instanceId]);
+  }, [config, data, endpoint, grouped, instanceId]);
 
   const { coordinator, scope, tableId } = config;
   useCominsLayoutEffect(() => CominsLifetime.registerCominsTableTransfer(

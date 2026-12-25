@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { act, StrictMode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CominsTable, type CominsColumnFilterRule, type CominsValueFilterPanelRenderParams } from "../src";
+
+type Row = { id: string; name: string; city: string };
+const getRowId = (row: Row) => row.id;
+const rows = (names: string): Row[] => [...names].map((name, index) => ({ id: `${index}`, name, city: `c${name}` }));
+const cityRule: CominsColumnFilterRule = { columnId: "city", operator: "notEquals", value: "cc" };
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+describe.each([false, true])("value filter panel actions kept from an earlier render (StrictMode: %s)", strict => {
+  let params: CominsValueFilterPanelRenderParams<Row>;
+  let model: CominsColumnFilterRule[];
+  let changed: ReturnType<typeof vi.fn>;
+  const columns = [
+    { field: "name", filter: { kind: "text", mode: "values", panel: { render: (next: typeof params) => { params = next; return null; } } } },
+    { field: "city", filter: { kind: "text" } },
+  ];
+  const show = (data = rows("abc"), open = true, readOnly = false) => act(() => {
+    const table = <CominsTable<Row> {...{ columns, data, getRowId, columnFiltering: {
+      model, openColumnId: open ? "name" : null, onChangeOpenColumnId: () => {}, onChangeModel: readOnly ? undefined : (next: CominsColumnFilterRule[]) => { model = next; changed(next); },
+    } } as never} />;
+    root.render(strict ? <StrictMode>{table}</StrictMode> : table);
+  });
+  const option = (from: typeof params, label: string) => from.options.find(item => item.label === label)!.id;
+  beforeEach(() => { model = []; changed = vi.fn(); });
+
+  it("does not bring back another column's rule", () => {
+    model = [cityRule];
+    show();
+    const saved = params;
+    model = [];
+    show();
+    act(() => saved.actions.setOptionSelected(option(saved, "a"), false));
+    expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c"] }]);
+  });
+  it("keeps another column's rule added later when it clears", () => {
+    model = [{ columnId: "name", operator: "in", values: ["a"] }];
+    show();
+    const saved = params;
+    model = [...model, cityRule];
+    show();
+    act(() => saved.actions.clear());
+    expect(model).toEqual([cityRule]);
+  });
+  it("adds to the latest selected values", () => {
+    model = [{ columnId: "name", operator: "in", values: ["a"] }];
+    show();
+    const saved = params;
+    model = [{ columnId: "name", operator: "in", values: ["b"] }];
+    show();
+    act(() => saved.actions.setOptionSelected(option(saved, "c"), true));
+    expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c"] }]);
+  });
+  it("uses the latest rows for all matching values", () => {
+    show();
+    const saved = params;
+    show(rows("xy"));
+    act(() => saved.actions.setVisibleSelected(false));
+    expect(model).toEqual([{ columnId: "name", operator: "in", values: [] }]);
+    act(() => saved.actions.setOptionSelected("missing", true));
+    expect(changed).toHaveBeenCalledOnce();
+  });
+  it("still applies after the panel closes, to the latest model", () => {
+    model = [cityRule];
+    show();
+    const saved = params;
+    model = [];
+    show(undefined, false);
+    act(() => saved.actions.setOptionSelected(option(saved, "a"), false));
+    expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c"] }]);
+  });
+  it("does nothing after the filter becomes read-only", () => {
+    show();
+    const saved = params;
+    show(undefined, true, true);
+    act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.clear(); });
+    expect(changed).not.toHaveBeenCalled();
+  });
+});

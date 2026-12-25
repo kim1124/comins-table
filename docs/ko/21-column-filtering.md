@@ -156,7 +156,7 @@ filter.getOptionLabel(value)은 표시·검색·접근성 이름을 위한 순�
 | panel.render | 검색·선택 컨트롤과 section/ul/li 등 내부 태그. 실제 요소에 도우미를 연결하며 팝업 위치·외부 닫기 경계는 유지한다. |
 | trigger.props/option.props/panel.props | className/style 또는 payload 콜백. 항목 wrapper는 getOptionContainerProps, 선택 컨트롤은 getOptionProps로 연결한다. |
 
-CominsValueFilterTriggerRenderParams, CominsValueFilterOptionRenderParams, CominsValueFilterPanelRenderParams, CominsValueFilterActions가 React 계약이다. 패널은 query/options/visibleOptions, 선택 요약, setQuery/setOptionSelected/setVisibleSelected/clear/close와 renderOption을 제공한다. 커스텀 패널은 renderOption을 명시적으로 호출하며 option.render를 별도로 자동 삽입하지 않는다. 트리거의 값 목록 요약은 패널이 개방된 동안 제공하고 닫힌 열의 전체 옵션을 미리 수집하지 않는다. 복원된 기존 조건 규칙은 기존 editor를 사용하고 값 목록 panel/option render와 선택 요약을 제공하지 않는다. Clear 후 기본 mode로 돌아간다.
+CominsValueFilterTriggerRenderParams, CominsValueFilterOptionRenderParams, CominsValueFilterPanelRenderParams, CominsValueFilterActions가 React 계약이다. 패널은 query/options/visibleOptions, 선택 요약, setQuery/setOptionSelected/setVisibleSelected/clear/close와 renderOption을 제공한다. 커스텀 패널은 renderOption을 명시적으로 호출하며 option.render를 별도로 자동 삽입하지 않는다. 이전 render에서 보관한 action도 최신 model과 행에 적용한다. 트리거의 값 목록 요약은 패널이 개방된 동안 제공하고 닫힌 열의 전체 옵션을 미리 수집하지 않는다. 복원된 기존 조건 규칙은 기존 editor를 사용하고 값 목록 panel/option render와 선택 요약을 제공하지 않는다. Clear 후 기본 mode로 돌아간다.
 
 기본은 native checkbox 도우미를 사용한다. getOptionProps(option, { element: "custom" })은 checkbox 역할/aria-checked/Space·클릭 동작을 제공한다. getSelectAllProps도 native indeterminate/custom mixed를 지원한다. 사용자 이벤트와 ref를 합성하고 preventDefault면 내부 동작을 취소한다. 제어 값·역할·필수 ARIA는 보호한다. label/wrapper에 추가 toggle을 붙이지 않는다. 도우미·ref가 실제 DOM까지 연결되어야 키보드·포커스를 보장한다. Hook은 render 콜백이 아닌 반환된 컴포넌트 내부에서 사용한다.
 
