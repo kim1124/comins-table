@@ -4226,14 +4226,17 @@ function CominsTableInner<TData, TGroup>(
       focusCominsElement(groupDisclosureElementsRef.current.get(fallbackGroupId));
     }
   }, [groupingProjection, orderedGroupModel]);
+  /** 상세 안에 중첩된 표의 행은 이 표의 행으로 보지 않는다. */
+  const getLeafRowId = (element: Element | null) => {
+    const row = element?.closest<HTMLElement>("[data-comins-row-data-index]");
+    if (!row || row.closest("[data-comins-table-instance-id]") !== tableRootRef.current) return null;
+    return state.rowIds[Number(row.dataset.cominsRowDataIndex)] ?? null;
+  };
   useCominsLayoutEffect(() => {
     if (focusedLeafRowIdRef.current === null) return;
 
     // 가상화한 표는 행의 DOM을 다시 쓰므로, focus 이벤트 없이 포커스가 다른 행으로 넘어갈 수 있다.
-    const row = document.activeElement?.closest<HTMLElement>("[data-comins-row-data-index]");
-    if (!row || !containerRef.current?.contains(row)) return;
-
-    focusedLeafRowIdRef.current = state.rowIds[Number(row.dataset.cominsRowDataIndex)] ?? null;
+    focusedLeafRowIdRef.current = getLeafRowId(document.activeElement) ?? focusedLeafRowIdRef.current;
   });
   const sortedRowIndexes = useMemo(
     () => (treeContext || groupingActive ? null : getCominsSortedRowIndexes(state, filteredDataIndexes)),
@@ -7193,10 +7196,7 @@ function CominsTableInner<TData, TGroup>(
         data-virtualized={virtualized ? "true" : undefined}
         data-testid={dataTestId}
         onFocusCapture={(event) => {
-          const row = (event.target as Element).closest<HTMLElement>("[data-comins-row-data-index]");
-          const dataIndex = row ? Number(row.dataset.cominsRowDataIndex) : Number.NaN;
-
-          focusedLeafRowIdRef.current = state.rowIds[dataIndex] ?? null;
+          focusedLeafRowIdRef.current = getLeafRowId(event.target as Element);
         }}
         onKeyDownCapture={() => { if (!rangeDragAnchorRef.current) clearCellRangeDragClick(); }}
         onMouseDownCapture={clearCellRangeDragClick}
