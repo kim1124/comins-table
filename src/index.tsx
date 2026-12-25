@@ -666,8 +666,17 @@ export type CominsTableRef<TData = unknown> = {
   setSortState: (sort: CominsSortState | null) => void;
 };
 
+type CominsHandleImplementation<TData> = Omit<CominsTableRef<TData>, keyof CominsExpansionActions>;
+type CominsRowActions = Pick<CominsTableRef<unknown>, "copySelection" | "setMoveTargetRow" | "setSelectedRow" | "setSelectedRows">;
+
 type CominsHandleOwner<TData> = {
-  current: WeakMap<object, Omit<CominsTableRef<TData>, keyof CominsExpansionActions>> | null;
+  current: {
+    implementations: WeakMap<object, CominsHandleImplementation<TData>>;
+    /** Row methods of the latest commit, used by handles other than the current one. */
+    rowActions: CominsRowActions;
+    /** The handle on the ref. Empty from the insertion phase of an update until the ref gets the new handle. */
+    token: object | null;
+  } | null;
 };
 
 type CominsExpansionActions = Pick<CominsTableRef<unknown>, "expand" | "expandGroups" | "fold" | "foldGroups">;
@@ -750,18 +759,20 @@ function createCominsExpansionOwnerEffect<TData, TGroup>(
 function exposeCominsHandle<TData>(
   owner: CominsHandleOwner<TData>,
   expansionOwner: TableLifecycleRef<CominsExpansionActions | null>,
-  implementation: Omit<CominsTableRef<TData>, keyof CominsExpansionActions>,
+  rowActions: CominsRowActions,
+  implementation: CominsHandleImplementation<TData>,
 ): CominsTableRef<TData> {
   // Copied methods capture only the owner and token. Unmount drops all implementations.
   const token = {};
-  owner.current ??= new WeakMap();
-  owner.current.set(token, implementation);
-  const get = () => owner.current?.get(token);
+  owner.current = { implementations: owner.current?.implementations ?? new WeakMap(), rowActions, token };
+  owner.current.implementations.set(token, implementation);
+  const get = () => owner.current?.implementations.get(token);
+  const getRowActions = () => owner.current?.token === token ? get() : owner.current?.rowActions;
   // The owner is empty while the Table is unmounted or hidden.
   const getExpansion = () => owner.current ? expansionOwner.current : null;
   return {
     releaseFocus: () => get()?.releaseFocus() ?? false,
-    copySelection: (target) => get()?.copySelection(target) ?? Promise.resolve(null),
+    copySelection: (target) => getRowActions()?.copySelection(target) ?? Promise.resolve(null),
     fillSelection: (direction) => get()?.fillSelection(direction) ?? false,
     getSelectedRows: () => get()?.getSelectedRows() ?? [],
     getSelectedCells: () => get()?.getSelectedCells() ?? [],
@@ -775,9 +786,9 @@ function exposeCominsHandle<TData>(
     getSortModel: () => get()?.getSortModel() ?? [],
     getSortState: () => get()?.getSortState() ?? null,
     setColumnLayout: (layout) => get()?.setColumnLayout(layout),
-    setMoveTargetRow: (target, source) => get()?.setMoveTargetRow(target, source),
-    setSelectedRow: (index) => get()?.setSelectedRow(index),
-    setSelectedRows: (indexes) => get()?.setSelectedRows(indexes),
+    setMoveTargetRow: (target, source) => getRowActions()?.setMoveTargetRow(target, source),
+    setSelectedRow: (index) => getRowActions()?.setSelectedRow(index),
+    setSelectedRows: (indexes) => getRowActions()?.setSelectedRows(indexes),
     setSortModel: (sort) => get()?.setSortModel(sort),
     setSortState: (sort) => get()?.setSortState(sort),
   };
@@ -3277,7 +3288,9 @@ function CominsTableInner<TData, TGroup>(
   const stateRef = useRef(committedTable);
   const columnOrderHistoryRef = useRef(committedTable.columnOrder);
   const retiredColumnIdsRef = useRef<readonly string[]>([]);
-  const stateInputRef = useRef({ columnGroups, columns, data: effectiveData, getRowId, pagination: effectivePagination, showHeader });
+  const stateInputRef = useRef({
+    columnGroups, columns, data: effectiveData, getRowId, pagination: effectivePagination, showHeader, viewportIndices: viewportContext?.indices,
+  });
   const virtualBufferSize = Math.max(0, Math.floor(Number.isFinite(bufferSize) ? Number(bufferSize) : 10));
   const resolvedLazyLoadBatchSize = Math.max(1, Math.floor(lazyLoadBatchSize));
   const resolvedLazyLoadThreshold = Math.max(0, Math.floor(lazyLoadThreshold ?? infiniteScrollThreshold));
@@ -3563,7 +3576,9 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    stateInputRef.current = { columnGroups, columns, data: effectiveData, getRowId, pagination: effectivePagination, showHeader };
+    stateInputRef.current = {
+      columnGroups, columns, data: effectiveData, getRowId, pagination: effectivePagination, showHeader, viewportIndices: viewportContext?.indices,
+    };
     const current = stateRef.current;
     const result = reconcileReactState({
       current,
@@ -5110,11 +5125,11 @@ function CominsTableInner<TData, TGroup>(
   const selectRowRangeByIds = (anchorRowId: CominsRowId, focusRowId: CominsRowId) => {
     commitState((current) => selectRows(current, getVisibleRowIdsBetween(current, anchorRowId, focusRowId)));
   };
-  const selectRowsByVisibleIndexes = (indexes: readonly number[]) => {
+  const selectRowsByVisibleIndexes = (indexes: readonly number[], viewportIndices = viewportContext?.indices) => {
     commitState((current) => {
       const rowIds = indexes.flatMap((index) => {
-        if (viewportContext) {
-          const rowId = current.rowIds[viewportContext.indices.indexOf(index)];
+        if (viewportIndices) {
+          const rowId = current.rowIds[viewportIndices.indexOf(index)];
           return rowId === undefined ? [] : [rowId];
         }
         if (groupingProjection) {
@@ -5253,9 +5268,93 @@ function CominsTableInner<TData, TGroup>(
     CominsLifetime.createCominsExpansionOwnerEffect(expansionOwner, treeContext, rowGrouping, orderedGroupModel, normalizedExpandedGroupIds),
     [treeContext, rowGrouping, orderedGroupModel, normalizedExpandedGroupIds],
   );
+  const copySelectionText = (target?: CominsCopyTarget, published = false) => {
+    try {
+      const result = prepareSelectionCopy(target, published);
+      // 완료 대기는 문자열만 보유하고 컴포넌트 컨텍스트를 보유하지 않는다.
+      return result ? writeCominsClipboardText(result.text) : Promise.resolve(null);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  };
+  const moveTargetRow = (targetIdx: number, sourceIdx: number) =>
+    commitState((current) => {
+      if (treeContext || viewportContext || groupingRequested || filteringRequested) {
+        return current;
+      }
+
+      const visibleRowIds = getCominsSortedRowIndexes(current).flatMap((dataIndex) => {
+        const rowId = current.rowIds[dataIndex];
+
+        return rowId === undefined ? [] : [rowId];
+      });
+      const { pageStartIndex, pageSize } = virtualized
+        ? { pageStartIndex: 0, pageSize: visibleRowIds.length }
+        : getCorePageProjection(visibleRowIds.length, current.pagination);
+      const pageRowCount = Math.min(pageSize, visibleRowIds.length - pageStartIndex);
+
+      if (!Number.isInteger(sourceIdx) || sourceIdx < 0 || sourceIdx >= pageRowCount ||
+          !Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= pageRowCount) {
+        return current;
+      }
+
+      const sourceRowId = visibleRowIds[pageStartIndex + sourceIdx];
+      if (sourceRowId === undefined) return current;
+      const nextVisibleRowIds = visibleRowIds.filter((rowId) => rowId !== sourceRowId);
+      nextVisibleRowIds.splice(pageStartIndex + targetIdx, 0, sourceRowId);
+
+      const rowById = new Map(current.rowIds.map((rowId, index) => [rowId, current.rows[index]] as const));
+      const nextRows = nextVisibleRowIds.flatMap((rowId) => {
+        const row = rowById.get(rowId);
+
+        return row === undefined ? [] : [row];
+      });
+
+      if (nextRows.length !== current.rows.length) {
+        return current;
+      }
+
+      return {
+        ...current,
+        rowIds: nextVisibleRowIds,
+        rows: nextRows,
+        sort: null,
+        sortModel: [],
+      };
+    });
+  const createRowActions = (): CominsRowActions => ({
+    copySelection: (target) => copySelectionText(target, true),
+    setMoveTargetRow: moveTargetRow,
+    setSelectedRow: (index) => selectRowsByVisibleIndexes([index], stateInputRef.current.viewportIndices),
+    setSelectedRows: (indexes) => selectRowsByVisibleIndexes(indexes, stateInputRef.current.viewportIndices),
+  });
+  const handleDependencies = [
+    fillHandle,
+    cellSelection,
+    onChangeData,
+    onClipboardError,
+    groupingProjection,
+    groupingRequested,
+    filteringRequested,
+    normalizedExpandedGroupIds,
+    orderedGroupModel,
+    rowGrouping,
+    rowWindow.slots,
+    projectedDataIndexes,
+    viewportContext,
+    state,
+    treeContext,
+    virtualized,
+  ];
+  // Handles taken before this update use its row methods, even before the ref gets the new handle.
+  useInsertionEffect(() => {
+    if (!handleOwner.current) return;
+    handleOwner.current.rowActions = createRowActions();
+    handleOwner.current.token = null;
+  }, handleDependencies);
   useImperativeHandle(
     tableRef,
-    () => CominsLifetime.exposeCominsHandle(handleOwner, expansionOwner, {
+    () => CominsLifetime.exposeCominsHandle(handleOwner, expansionOwner, createRowActions(), {
       releaseFocus: () => {
         const root = tableRootRef.current;
         const doc = root?.ownerDocument;
@@ -5269,15 +5368,7 @@ function CominsTableInner<TData, TGroup>(
         focused.blur();
         return doc.activeElement !== focused;
       },
-      copySelection: (target = "auto") => {
-        try {
-          const result = prepareSelectionCopy(target);
-          // 완료 대기는 문자열만 보유하고 컴포넌트 컨텍스트를 보유하지 않는다.
-          return result ? writeCominsClipboardText(result.text) : Promise.resolve(null);
-        } catch (error) {
-          return Promise.reject(error);
-        }
-      },
+      copySelection: (target) => copySelectionText(target),
       fillSelection: (direction) => cellFill.fillSelection(direction),
       getSelectedRows: () => selectedRowData(stateRef.current),
       getSelectedCells: () => selectedCellValues(stateRef.current, getSelectionRowOrder()),
@@ -5293,74 +5384,13 @@ function CominsTableInner<TData, TGroup>(
       getSortState: () => committedTable.sort,
       setColumnLayout: (layout) =>
         commitState((current) => applyCominsColumnLayout(current, layout), { columnLayoutChanged: true }),
-      setMoveTargetRow: (targetIdx, sourceIdx) =>
-        commitState((current) => {
-          if (treeContext || viewportContext || groupingRequested || filteringRequested) {
-            return current;
-          }
-
-          const visibleRowIds = getCominsSortedRowIndexes(current).flatMap((dataIndex) => {
-            const rowId = current.rowIds[dataIndex];
-
-            return rowId === undefined ? [] : [rowId];
-          });
-          const { pageStartIndex, pageSize } = virtualized
-            ? { pageStartIndex: 0, pageSize: visibleRowIds.length }
-            : getCorePageProjection(visibleRowIds.length, current.pagination);
-          const pageRowCount = Math.min(pageSize, visibleRowIds.length - pageStartIndex);
-
-          if (!Number.isInteger(sourceIdx) || sourceIdx < 0 || sourceIdx >= pageRowCount ||
-              !Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= pageRowCount) {
-            return current;
-          }
-
-          const sourceRowId = visibleRowIds[pageStartIndex + sourceIdx];
-          if (sourceRowId === undefined) return current;
-          const nextVisibleRowIds = visibleRowIds.filter((rowId) => rowId !== sourceRowId);
-          nextVisibleRowIds.splice(pageStartIndex + targetIdx, 0, sourceRowId);
-
-          const rowById = new Map(current.rowIds.map((rowId, index) => [rowId, current.rows[index]] as const));
-          const nextRows = nextVisibleRowIds.flatMap((rowId) => {
-            const row = rowById.get(rowId);
-
-            return row === undefined ? [] : [row];
-          });
-
-          if (nextRows.length !== current.rows.length) {
-            return current;
-          }
-
-          return {
-            ...current,
-            rowIds: nextVisibleRowIds,
-            rows: nextRows,
-            sort: null,
-            sortModel: [],
-          };
-        }),
+      setMoveTargetRow: moveTargetRow,
       setSelectedRow: (index) => selectRowsByVisibleIndexes([index]),
       setSelectedRows: (indexes) => selectRowsByVisibleIndexes(indexes),
       setSortModel: (sortModel) => commitState((current) => setCominsSortModel(current, sortModel)),
       setSortState: (sort) => commitState((current) => setCominsSortState(current, sort)),
     }),
-    [
-      fillHandle,
-      cellSelection,
-      onChangeData,
-      onClipboardError,
-      groupingProjection,
-      groupingRequested,
-      filteringRequested,
-      normalizedExpandedGroupIds,
-      orderedGroupModel,
-      rowGrouping,
-      rowWindow.slots,
-      projectedDataIndexes,
-      viewportContext,
-      state,
-      treeContext,
-      virtualized,
-    ],
+    handleDependencies,
   );
 
   const clearColumnPointerInteraction = () => {
@@ -5626,10 +5656,10 @@ function CominsTableInner<TData, TGroup>(
       commitState((current) => pasteCominsRow(current, copiedRowRef.current!, { mode: "insert-after", targetRowId: entry.rowId }));
     }
   };
-  const getClipboardState = (current: CominsTableState<TData>): CominsTableState<TData> => {
+  const getClipboardState = (current: CominsTableState<TData>, projectedRowIds = current.rowIds): CominsTableState<TData> => {
     const visibleIndexes = new Map<CominsRowId | undefined, number>();
     if (!viewportContext && typeof effectiveRowProps?.disabled === "function") {
-      projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
+      projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(projectedRowIds[index], visibleIndex));
     }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
       const index = viewportContext ? viewportIndexById?.get(payload.row.id) ?? -1 : payload.row.dataIndex;
@@ -5654,17 +5684,22 @@ function CominsTableInner<TData, TGroup>(
     })) };
   };
   const getSelectionRowOrder = () => selectionRowIds;
-  const prepareSelectionCopy = (target: CominsCopyTarget = "auto") => {
+  const prepareSelectionCopy = (target: CominsCopyTarget = "auto", published = false) => {
     const current = stateRef.current;
+    // Published methods can run between a render and its reconciliation, so they pair the reconciled rows with their own indexes.
+    const isLoadedRange = published
+      ? (anchorId: CominsRowId, focusId: CominsRowId) =>
+          isCominsLoadedCellRange(current.rowIds, stateInputRef.current.viewportIndices, anchorId, focusId)
+      : isLoadedCellRange;
     copiedRangeRef.current = null; copiedCellRef.current = null; copiedRowRef.current = null;
-    if (target !== "rows" && viewportContext && current.selection.range && !isLoadedCellRange(current.selection.range.anchor.rowId, current.selection.range.focus.rowId)) return null;
-    const result = copySelectionData(getClipboardState(current), target, getSelectionRowOrder());
+    if (target !== "rows" && viewportContext && current.selection.range && !isLoadedRange(current.selection.range.anchor.rowId, current.selection.range.focus.rowId)) return null;
+    const result = copySelectionData(getClipboardState(current, published ? state.rowIds : undefined), target, getSelectionRowOrder());
     if (viewportContext && result?.target === "cells") {
       const ids = selectedCellValues(current, getSelectionRowOrder()).map(cell => cell.rowId);
       const indexes = ids.map(id => current.rowIds.indexOf(id));
       const first = indexes.reduce((min, index) => Math.min(min, index), Infinity);
       const last = indexes.reduce((max, index) => Math.max(max, index), -1);
-      if (last >= 0 && !isLoadedCellRange(current.rowIds[first]!, current.rowIds[last]!)) return null;
+      if (last >= 0 && !isLoadedRange(current.rowIds[first]!, current.rowIds[last]!)) return null;
     }
     copiedRangeRef.current = result?.data ?? null;
     copiedCellRef.current = null;

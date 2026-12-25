@@ -16,6 +16,8 @@
   - 앱 계약: Viewport에서 `onChangeData` 값을 함수형 갱신 없이 저장하면 먼저 큐에 든 응답을 덮어쓸 수 있다. 25번 가이드가 함수형 갱신을 안내한다.
 - Q7: `ref.current`에서 꺼내 둔 `expand`, `fold`, `expandGroups`, `foldGroups`는 항상 최신 트리·그룹·펼침 목록·콜백으로 동작한다. 표가 언마운트됐거나 숨겨진 동안의 호출은 무시한다. `ref.current`에서 매번 읽는 호출은 그대로다.
   - 한계: 한 이벤트에서 렌더 없이 `fold(["a"])`, `fold(["b"])`를 연달아 부르면 뒤 호출이 앞 결과를 덮는다. 펼침 상태를 앱이 제어하기 때문이며 이번 범위가 아니다. 새 모델을 받는 커밋의 cleanup에서 부른 호출은 Q4·Q6과 같은 한계로 이전 모델을 넘길 수 있다.
+- Q8(2026-12-25): `ref.current`에서 꺼내 둔 `setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`, `copySelection`도 부르는 시점의 최신 표를 기준으로 동작한다. 언마운트·숨김 중 호출은 무시하고, 다시 보이면 동작한다. 새 렌더를 조정하기 전의 Viewport는 이미 조정된 행과 그 인덱스를 짝지어 다른 행을 고르지 않는다. `getColumnLayout`, `getSortModel`, `getSortState`는 이전 값 반환을 유지한다.
+  - 미결정: `ref.current`에서 매번 읽은 `setSelectedRow(s)`는 새 Viewport 블록을 받은 커밋의 부모 layout effect에서 다른 행을 고를 수 있다. 기존 동작이며 매번 읽는 호출의 결과가 바뀌므로 고치지 않았다.
 
 ## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)
 

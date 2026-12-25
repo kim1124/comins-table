@@ -111,8 +111,8 @@ try {
   assert.deepEqual(reachable(replaced), [], "The original disclosure callbacks retain the replaced Tree props");
   assert.deepEqual(reachable(current), current.map(([name]) => name));
 
-  const { expand, fold, expandGroups, foldGroups } = tableRef.current;
-  const copied = [expand, fold, expandGroups, foldGroups];
+  const { expand, fold, expandGroups, foldGroups, setMoveTargetRow, setSelectedRow, setSelectedRows, copySelection } = tableRef.current;
+  const copied = [expand, fold, expandGroups, foldGroups, () => setMoveTargetRow(0, 1), () => setSelectedRow(0), () => setSelectedRows([0])];
   flushSync(() => root.render(createElement("p", null, "Tree removed")));
   await setImmediate();
   flushSync(() => root.render(createElement("p", null, "Next view")));
@@ -120,6 +120,7 @@ try {
   assert.equal(handlers.length, 3, "Keep the original disclosure callbacks alive through both collections");
   assert.deepEqual(reachable(current), [], "The retained disclosure callbacks and copied ref methods must release the unmounted Tree props");
   for (const method of copied) assert.equal(method(), undefined);
+  assert.equal(await copySelection("rows"), null);
 } finally {
   root.unmount();
   delete globalThis[retain];

@@ -113,7 +113,7 @@ it.each(cases)("$mode from $boundary (grouped $grouped)", (scenario) => {
   }
 });
 
-it("retains a previously published selection for a live row on another page", () => {
+it("selects the row on the current page through a handle taken on another page", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -138,9 +138,9 @@ it("retains a previously published selection for a live row on another page", ()
     act(() => root.render(render(updated, 0)));
     expect(host.querySelector("[data-comins-row-data-index]")?.textContent?.trim()).toBe("Edited Alpha");
     act(() => previousHandle.setSelectedRow(0));
-    expect(ref.current!.getSelection().rowIds).toEqual(["b"]);
-    expect(ref.current!.getSelectedRows()).toEqual([updated[1]]);
-    expect(onChangeSelection.mock.calls.map(([selection]) => selection.rowIds)).toEqual([["b"]]);
+    expect(ref.current!.getSelection().rowIds).toEqual(["a"]);
+    expect(ref.current!.getSelectedRows()).toEqual([updated[0]]);
+    expect(onChangeSelection.mock.calls.map(([selection]) => selection.rowIds)).toEqual([["a"]]);
   } finally {
     act(() => root.unmount());
     host.remove();

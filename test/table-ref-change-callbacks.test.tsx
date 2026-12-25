@@ -161,10 +161,12 @@ it.each(["after commit", "layout cleanup", "callback ref detach"] as const)(
       act(() => root.render(view(replacement, currentCallback)));
       if (boundary === "after commit") act(select);
 
-      expect(ref.current!.getSelection().rowIds).toEqual(["a"]);
-      expect(ref.current!.getSelectedRows()).toEqual([replacement[1]]);
+      // After the commit the indexes identify the rows on screen now, not those of the saved handle's render.
+      const expected = boundary === "after commit" ? ["a", "c"] : ["a"];
+      expect(ref.current!.getSelection().rowIds).toEqual(expected);
+      expect(ref.current!.getSelectedRows()).toEqual(replacement.filter(({ id }) => expected.includes(id)));
       expect(originalCallback).not.toHaveBeenCalled();
-      expect(currentCallback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rowIds: ["a"] }));
+      expect(currentCallback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rowIds: expected }));
     } finally {
       selectFromPreviousView = undefined;
       act(() => root.unmount());
