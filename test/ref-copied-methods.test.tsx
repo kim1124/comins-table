@@ -335,4 +335,133 @@ describe.each([false, true])("ref methods called later (StrictMode: %s)", strict
       show({ data: [...data] }, "visible");
     }
   });
+
+  // 앞선 형제의 layout effect에서는 React가 ref를 비워 두므로 부를 수 없다.
+  it.each(["parent", "passive"] as const)("never selects another Viewport row through ref.current while a block arrives (%s)", at => {
+    const table = (...starts: number[]) => ({ data: viewport(...starts), viewportDatasource, onViewportRequest });
+    for (const [before, after] of [[[0], [2]], [[2], [0, 2]], [[0, 2], [2]], [[0, 4], [0, 2]]] as const) {
+      for (let index = 0; index < 6; index++) {
+        show(table(...before));
+        const call = vi.fn(() => ref.current!.setSelectedRow(index));
+        hooks[at] = call;
+        show(table(...after));
+        expect(call).toHaveBeenCalledOnce();
+        expect(["", names8[index]]).toContain(selection());
+        // 조정한 뒤에는 새 블록의 행도 고른다.
+        act(() => ref.current!.setSelectedRow(index));
+        expect(selection()).toBe(after.some(start => index === start || index === start + 1) ? names8[index] : "");
+        act(() => root.render(null));
+      }
+    }
+  });
+
+  describe("after only rowProps.disabled changed", () => {
+    const data = rows("abc");
+    const disable = (id: string) => ({ data, rowProps: { disabled: (row: Row) => row.id === id } });
+
+    it("leaves the cells of rows that are disabled now empty", async () => {
+      show({ data });
+      act(() => ref.current!.setSelectedRows([0, 1, 2]));
+      const { copySelection } = ref.current!;
+      // 비활성 행의 셀은 빈 값으로 복사한다.
+      for (const [next, expected] of [[disable("a"), ", 1b,b 1c,c"], [disable("b"), "1a,a , 1c,c"], [{ data }, "1a,a 1b,b 1c,c"]] as const) {
+        show(next);
+        expect(await copy(ref.current!, "rows")).toBe(expected);
+        expect(await copy({ copySelection }, "rows")).toBe(expected);
+      }
+    });
+
+    it.each(["sibling", "parent", "passive"] as const)("leaves the cells of rows disabled in the new render empty (%s)", at => {
+      show({ data });
+      act(() => ref.current!.setSelectedRows([0, 1, 2]));
+      const { copySelection } = ref.current!;
+      hooks[at] = () => { void ref.current!.copySelection("rows"); void copySelection("rows"); };
+      show(disable("a"));
+      expect(clipboard.map(text => text.replaceAll("\t", ",").replaceAll("\n", " "))).toEqual([", 1b,b 1c,c", ", 1b,b 1c,c"]);
+    });
+
+    it("keeps the same handle", () => {
+      show(disable("a"));
+      const handle = ref.current;
+      show(disable("b"));
+      expect(ref.current).toBe(handle);
+    });
+  });
+
+  describe.skipIf(!("Activity" in React))("the other methods taken before Activity hides the table", () => {
+    const layout = { columns: { name: { width: 222 } }, order: ["id", "name"] };
+    const sort = { columnId: "name", direction: "desc" as const };
+    const reopen = (props: object) => { show(props, "hidden"); show(props, "visible"); };
+
+    it("work on the latest table when it is displayed again", () => {
+      const before = { data: rows("ab"), cellSelection: true, fillHandle: true };
+      show(before, "visible");
+      const old = { ...ref.current! };
+      for (const version of ["2", "3"]) {
+        const data = rows("abc", version);
+        reopen({ ...before, data });
+        changed.mockClear();
+
+        act(() => old.setSortModel([sort]));
+        expect(ref.current!.getSortModel()).toEqual([sort]);
+        expect([old.getSortModel(), old.getSortState()]).toEqual([[sort], sort]);
+        act(() => old.clearSort());
+        expect(ref.current!.getSortModel()).toEqual([]);
+        act(() => old.setSortState(sort));
+        expect(ref.current!.getSortState()).toEqual(sort);
+        act(() => old.setSortState(null));
+
+        act(() => old.setColumnLayout(layout));
+        expect(ref.current!.getColumnLayout()).toMatchObject(layout);
+        expect(old.getColumnLayout()).toEqual(ref.current!.getColumnLayout());
+
+        click("b");
+        click("c", "name", { shiftKey: true });
+        expect(old.getSelection()).toEqual(ref.current!.getSelection());
+        expect(old.getSelectedRows()).toEqual(ref.current!.getSelectedRows());
+        expect(old.getSelectedCells().map(cell => cell.rowId)).toEqual(["b", "c"]);
+        let filled: boolean | undefined;
+        act(() => { filled = old.fillSelection("down"); });
+        expect(filled).toBe(true);
+        expect(names(changed.mock.lastCall![0])).toBe(`${version}a ${version}b ${version}b`);
+
+        act(() => host.querySelector<HTMLElement>("[data-testid='cell-b-name']")!.focus());
+        expect(old.releaseFocus()).toBe(true);
+      }
+    });
+
+    it("stay inactive while it is hidden and after it unmounts", () => {
+      const props = { data: rows("abc"), cellSelection: true, fillHandle: true };
+      show(props, "visible");
+      const old = { ...ref.current! };
+      click("a");
+      click("b", "name", { shiftKey: true });
+      const inactive = () => {
+        changed.mockClear();
+        selected.mockClear();
+        act(() => { old.setSortModel([sort]); old.setSortState(sort); old.setColumnLayout(layout); });
+        expect([old.getSortModel(), old.getSortState(), old.getColumnLayout()]).toEqual([[], null, { columns: {}, order: [] }]);
+        expect([old.getSelection().rowIds, old.getSelectedRows(), old.getSelectedCells()]).toEqual([[], [], []]);
+        expect([old.fillSelection("down"), old.releaseFocus()]).toEqual([false, false]);
+        expect(changed).not.toHaveBeenCalled();
+        expect(selected).not.toHaveBeenCalled();
+      };
+      show(props, "hidden");
+      inactive();
+      show(props, "visible");
+      expect(ref.current!.getSortModel()).toEqual([]);
+      act(() => root.render(null));
+      inactive();
+    });
+
+    it("keep returning the layout and sort of their render until the table is hidden", () => {
+      const props = { data: rows("ab") };
+      show(props, "visible");
+      const old = { ...ref.current! };
+      act(() => { ref.current!.setSortModel([sort]); ref.current!.setColumnLayout(layout); });
+      expect([old.getSortModel(), old.getSortState(), old.getColumnLayout().order]).toEqual([[], null, ["name", "id"]]);
+      reopen(props);
+      expect([old.getSortModel(), old.getSortState(), old.getColumnLayout().order]).toEqual([[sort], sort, ["id", "name"]]);
+    });
+  });
 });

@@ -190,6 +190,12 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
     }
 
     if (!handle) {
+      // 사라진 행을 기다리면 나중에 같은 ID가 돌아왔을 때 사용자가 옮긴 포커스를 가져온다.
+      if (!rowIds.some(id => isSameTreeRowId(id, focus.id))) {
+        pendingFocus.current = null;
+        pendingScrollTop.current = null;
+        return;
+      }
       navigateRef.current?.(focus.id);
       return;
     }

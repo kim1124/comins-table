@@ -73,7 +73,7 @@ function sortByNameAndAge() {
 - Header badges show the 1-based comparison priority. Removing a rule compacts the remaining priorities.
 - The sort indicator uses state-specific decorative Radix SVG icons (`aria-hidden="true"`) for `asc`, `desc`, and unsorted states. The Header keeps the existing click and `Enter`/`Space` keyboard cycle and continues to expose `aria-sort`.
 - `getSortModel()` and `setSortModel(model)` read and restore the full ordered model. `getSortState()` and `setSortState(rule)` remain available for one-rule compatibility; `setSortState` replaces the full model.
-- `clearSort()` clears every rule. `onChangeSort` continues to observe the first rule, while `onChangeSortModel` observes the complete model.
+- `clearSort()` clears every rule. `onChangeSort` continues to observe the first rule, while `onChangeSortModel` observes the complete model. If one of these callbacks changes the sort again, the older value is not reported after the newer one.
 - Hidden sortable Columns keep their rules. Removed or non-sortable Columns are removed from the model.
 - Two-level parent Group Headers are not sortable. Their sortable child Columns participate normally.
 - Tree Grid applies the same ordered comparator to each sibling set without flattening parents and descendants together.

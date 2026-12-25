@@ -83,7 +83,7 @@ Clipboard guards are configured through column `props.copyable`, `props.pasteabl
 
 ## Input commit timing
 
-A built-in `input` edits a local draft while typing. A changed value calls `onChange`/`onValueChange` once on Enter or blur. Enter used to confirm IME composition does not commit the draft or blur the input. After composition ends, the next ordinary Enter or blur commits the changed value once. If new `data` with changed rows has arrived but the Table has not applied it yet, the commit does not change rows and the new `data` is kept. `onChange`/`onValueChange` is still called with the entered value.
+A built-in `input` edits a local draft while typing. A changed value calls `onChange`/`onValueChange` once on Enter or blur. Enter used to confirm IME composition does not commit the draft or blur the input. After composition ends, the next ordinary Enter or blur commits the changed value once. If new `data` with changed rows has arrived but the Table has not applied it yet, the commit does not change rows and the new `data` is kept. `onChange`/`onValueChange` is still called with the entered value. The input then shows the Row's value again.
 
 ## Selection composition
 

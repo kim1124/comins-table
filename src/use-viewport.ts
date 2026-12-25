@@ -76,7 +76,7 @@ function useViewportController<T>(options: CominsViewportOptions<T>) {
     return runViewportRequest({ request, getRows: request => latest.current.getRows(request), dispatch });
   }, [initial, dispatch]);
   const onChangeData = useCallback((next: CominsViewportData<T>) => {
-    if (next.revision !== initial.revision) return;
+    if (activeInitial.current !== initial || next.revision !== initial.revision) return;
     if (next.changes.length) {
       latest.current.onEdit?.(next.changes);
       dispatch({ type: "patch", changes: next.changes });

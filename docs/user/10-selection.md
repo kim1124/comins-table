@@ -50,7 +50,9 @@ function SelectionTable() {
 }
 ```
 
-With the default `rowSelectionOnClick={true}`, plain click replaces the selected Row and Cell. Ctrl/Cmd+click toggles both the Row and the addressed Cell, while Shift+click selects the visible Row range and rectangular Cell range from the last anchors. Dragging between Cells creates a rectangular range when `cellSelection` is enabled. A drag ends if its starting row or column leaves the selection projection or if the table disconnects. A Viewport drag can only extend across loaded rows.
+With the default `rowSelectionOnClick={true}`, plain click replaces the selected Row and Cell. Ctrl/Cmd+click toggles both the Row and the addressed Cell, while Shift+click selects the visible Row range and rectangular Cell range from the last anchors. If the last Cell anchor's Row or Column was removed or hidden, Shift+click selects only the clicked Cell. In a Viewport Table, a range from an anchor that is not loaded is ignored. Dragging between Cells creates a rectangular range when `cellSelection` is enabled. A drag ends if its starting row or column leaves the selection projection or if the table disconnects. A Viewport drag can only extend across loaded rows.
+
+With `cellSelection={false}`, Cell and range selection state and styles are not applied. Turning it off clears the current Cell selection and calls `onChangeSelection` once if there was one. Selected Rows and Cell event callbacks are not affected.
 
 `CominsSelectionState.cell` remains the active focus and single-Cell Clipboard address. `CominsSelectionState.cells` contains the discontiguous Cell set used by Ctrl/Cmd interaction; it is optional for compatibility with application-created legacy state. `range` remains separate, and selecting a range clears the discontiguous set. With `clipboard`, discontiguous Cells can be copied as a matrix with unselected positions empty.
 

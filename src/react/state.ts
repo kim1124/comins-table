@@ -28,21 +28,31 @@ type ChangeCallbacks<TData> = {
   onChangeSortModel?: (sortModel: CominsSortModel) => void;
 };
 
-export function notifyReactStateChanges<TData>(current: CominsTableState<TData>, next: CominsTableState<TData>, callbacks: ChangeCallbacks<TData>, options: { columnLayoutChanged?: boolean } = {}) {
+/** 앞선 콜백이 표를 다시 바꿨으면 그 변경이 이미 알린 값을 이전 값으로 덮지 않는다. */
+function isStillLatest<TData>(next: CominsTableState<TData>, latest: CominsTableState<TData>, key: "selection" | "sort" | "sortModel") {
+  return latest === next || !getCoreStateChanges(next, latest)[key];
+}
+
+export function notifyReactStateChanges<TData>(
+  current: CominsTableState<TData>, next: CominsTableState<TData>, callbacks: ChangeCallbacks<TData>,
+  options: { columnLayoutChanged?: boolean } = {}, getLatest = () => next,
+) {
   const changes = getCoreStateChanges(current, next, options);
   if (changes.data) callbacks.onChangeData?.(next.rows);
-  if (changes.selection) callbacks.onChangeSelection?.(next.selection);
+  if (changes.selection && isStillLatest(next, getLatest(), "selection")) callbacks.onChangeSelection?.(next.selection);
   if (changes.columnLayout) callbacks.onChangeColumnLayout?.(serializeCominsColumnLayout(next));
-  if (changes.sort) callbacks.onChangeSort?.(next.sort);
-  if (changes.sortModel) callbacks.onChangeSortModel?.(next.sortModel);
+  if (changes.sort && isStillLatest(next, getLatest(), "sort")) callbacks.onChangeSort?.(next.sort);
+  if (changes.sortModel && isStillLatest(next, getLatest(), "sortModel")) callbacks.onChangeSortModel?.(next.sortModel);
 }
 
 /** Prop synchronization deliberately does not notify data or column layout. */
-export function notifyReactInputChanges<TData>(current: CominsTableState<TData>, next: CominsTableState<TData>, callbacks: ChangeCallbacks<TData>) {
+export function notifyReactInputChanges<TData>(
+  current: CominsTableState<TData>, next: CominsTableState<TData>, callbacks: ChangeCallbacks<TData>, getLatest = () => next,
+) {
   // 입력 변경을 구독하지 않으면 선택·정렬 비교도 수행하지 않는다.
   if (!callbacks.onChangeSelection && !callbacks.onChangeSort && !callbacks.onChangeSortModel) return;
   const changes = getCoreStateChanges(current, next);
   if (changes.selection) callbacks.onChangeSelection?.(next.selection);
-  if (changes.sort) callbacks.onChangeSort?.(next.sort);
-  if (changes.sortModel) callbacks.onChangeSortModel?.(next.sortModel);
+  if (changes.sort && isStillLatest(next, getLatest(), "sort")) callbacks.onChangeSort?.(next.sort);
+  if (changes.sortModel && isStillLatest(next, getLatest(), "sortModel")) callbacks.onChangeSortModel?.(next.sortModel);
 }
