@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findPowerProblems, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile, parseTrialMs } from "./playwright/helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, closeLongRunPage, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findPowerProblems, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile, parseTrialMs, readLongRunOptions } from "./playwright/helpers/memory-long-run";
 
 const minute = 60_000, forty = 40 * minute, sixty = 60 * minute;
 const heapRun = (heap: (index: number) => number, extra: (index: number) => Partial<{ nodes: number; listeners: number }> = () => ({})) =>
@@ -159,6 +159,7 @@ describe("long-run final verdict", () => {
     ["a reloaded document", { reloaded: true }, "The document reloaded"],
     ["changed bundles", { bundleProblem: "bundle changed" }, "bundle changed"],
     ["an unmeasured warmup", { warmupProblems: ["warmup sort: timeout"] }, "Unmeasured interaction during warmup: warmup sort: timeout"],
+    ["a failed cleanup", { cleanupProblem: "Page cleanup failed: closed" }, "Page cleanup failed: closed"],
     ["a page error after the last cycle", { pageErrors: ["late"] }, "1 page errors"],
   ])("does not pass %s", (_, problem, error) => {
     expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1, scroll: 2 }), names, run: { ...finished, ...problem } })).toMatchObject({ status: "INVALID", errors: [error] });
@@ -188,12 +189,26 @@ describe("long-run final verdict", () => {
   });
 });
 
+describe("long-run cleanup", () => {
+  it("keeps a page error that arrives while the page closes", async () => {
+    const errors: string[] = [];
+    const closed = await closeLongRunPage(errors, async () => { await Promise.resolve(); errors.push("late"); }, 1_000);
+    expect(closed).toEqual({ pageErrors: ["late"], problem: undefined });
+    errors.push("after close");
+    expect(closed.pageErrors).toEqual(["late"]);
+  });
+  it("reports a cleanup that fails or does not end", async () => {
+    expect(await closeLongRunPage(["early"], () => Promise.reject(new Error("closed")), 1_000)).toEqual({ pageErrors: ["early"], problem: "Page cleanup failed: closed" });
+    expect(await closeLongRunPage([], () => new Promise(() => {}), 5)).toEqual({ pageErrors: [], problem: "Page cleanup failed: timed out after 5ms" });
+  });
+});
+
 describe("long-run trial", () => {
   it("allows only the reasons a short trial on this machine must have", () => {
     const expected = ["Elapsed 60000ms is shorter than 2400000ms", "Window 1 has only 12 samples", "Trial run is not evidence", "Power state unavailable", ...findPowerProblems("Now drawing from 'Battery Power'\nCPU_Speed_Limit = 70\nCPU_Scheduler_Limit = x"), ...findPowerProblems("Now drawing from 'AC Power'"), ...findPowerProblems("Now drawing from 'AC Power'\nthermal warning level is 1")];
     expect(findTrialDefects(expected)).toEqual([]);
   });
-  it.each(["No interaction sample", "Invalid sample value", "Sample times must increase", "Required time cannot hold three windows", "1 samples have an unmeasured interaction", "2 samples do not match the interaction list", "Run aborted: click failed", "The document reloaded", "1 page errors", "Unmeasured interaction during warmup: warmup sort: timeout", "Bundle files changed during the run"])("does not hide %s", error => {
+  it.each(["No interaction sample", "Invalid sample value", "Sample times must increase", "Required time cannot hold three windows", "1 samples have an unmeasured interaction", "2 samples do not match the interaction list", "Run aborted: click failed", "The document reloaded", "Page cleanup failed: closed", "1 page errors", "Unmeasured interaction during warmup: warmup sort: timeout", "Bundle files changed during the run"])("does not hide %s", error => {
     expect(findTrialDefects(["Trial run is not evidence", error])).toEqual([error]);
   });
   it("accepts only a finite positive trial time", () => {
@@ -201,9 +216,22 @@ describe("long-run trial", () => {
     expect(parseTrialMs("60000")).toBe(60_000);
     for (const value of ["", "0", "-1", "abc", "Infinity"]) expect(() => parseTrialMs(value)).toThrow("MEMORY_LONG_TRIAL_MS");
   });
+  // 일반 E2E와 test:perf도 이 spec을 읽는다. 장시간 시험을 켜지 않았으면 남아 있는 예행 값으로 수집이 실패하지 않아야 한다.
+  it("reads the trial time only when the long run is enabled", () => {
+    for (const value of [undefined, "", "0", "abc", "60000"]) {
+      expect(readLongRunOptions({ MEMORY_LONG_TRIAL_MS: value })).toEqual({ enabled: false, trialMs: undefined });
+      expect(readLongRunOptions({ MEMORY_LONG_RUN: "0", MEMORY_LONG_TRIAL_MS: value })).toEqual({ enabled: false, trialMs: undefined });
+    }
+    expect(readLongRunOptions({ MEMORY_LONG_RUN: "1" })).toEqual({ enabled: true, trialMs: undefined });
+    expect(readLongRunOptions({ MEMORY_LONG_RUN: "1", MEMORY_LONG_TRIAL_MS: "60000" })).toEqual({ enabled: true, trialMs: 60_000 });
+    for (const value of ["", "0"]) expect(() => readLongRunOptions({ MEMORY_LONG_RUN: "1", MEMORY_LONG_TRIAL_MS: value })).toThrow("MEMORY_LONG_TRIAL_MS");
+  });
 });
 
 describe("long-run interaction boundaries", () => {
+  // 렌더한 행 범위(행 수:마지막 행 index). 크기 변화가 전달된 시점과 끝난 시점을 비교한다.
+  const moved = { windowAtResize: "18:17", windowAtEnd: "16:15", viewportKept: true };
+  const still = { windowAtResize: "18:17", windowAtEnd: "18:17", viewportKept: true };
   it("names the interaction behind every unusable value", () => {
     const explain = (latencies: Record<string, number>, reasons: Record<string, string> = {}, finished = true) => explainUnmeasured({ latencies, reasons, names, finished });
     expect(explain({ sort: 1, scroll: 2 })).toEqual({});
@@ -227,23 +255,40 @@ describe("long-run interaction boundaries", () => {
     expect(computeScrollLatency({ start: 100, acted: 100, nativeScrollAt: 100, end: 105, commitsAtActed: 2, commitsAtScroll: 2 }).value).toBe(5);
   });
   it("ends automatic height at the last commit after the row resize", () => {
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5, 8.4], windowChanged: true, settled: true }).value).toBe(8.4);
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5, 8.4], ...moved, settled: true }).value).toBe(8.4);
   });
   // 브라우저 시계가 뭉개지면 크기 변화와 그 뒤 커밋의 시각이 같을 수 있다.
   it("finds the commit after the row resize even when the clock does not advance", () => {
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.7, 4.7], windowChanged: true, settled: true }).value).toBe(4.7);
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 2, commits: [4.7, 4.7], windowChanged: true, settled: true })).toMatchObject({ value: Number.NaN, reason: "no commit after the row resize" });
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.7, 4.7], ...moved, settled: true }).value).toBe(4.7);
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 2, commits: [4.7, 4.7], ...moved, settled: true })).toMatchObject({ value: Number.NaN, reason: "no commit after the row resize" });
   });
   it("does not accept an automatic height run the table did not re-measure", () => {
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 79.2, commitsAtResize: 1, commits: [4.2, 7.5], windowChanged: true, settled: true })).toMatchObject({ value: Number.NaN, reason: "row height did not change" });
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2, 7.5], windowChanged: true, settled: true }).value).toBeNaN();
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5], windowChanged: true, settled: false })).toMatchObject({ value: Number.NaN, reason: "table did not settle" });
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2], windowChanged: true, settled: true }).value).toBeNaN();
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 79.2, commitsAtResize: 1, commits: [4.2, 7.5], ...moved, settled: true })).toMatchObject({ value: Number.NaN, reason: "row height did not change" });
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2, 7.5], ...moved, settled: true }).value).toBeNaN();
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5], ...moved, settled: false })).toMatchObject({ value: Number.NaN, reason: "table did not settle" });
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2], ...moved, settled: true }).value).toBeNaN();
     // 앞 단계가 빠져 멈추지 못한 실행은 그 단계를 사유로 남긴다.
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 79, commits: [4.2], windowChanged: false, settled: false }).reason).toBe("row height did not change");
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2], windowChanged: false, settled: false }).reason).toBe("row resize not observed");
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2], windowChanged: false, settled: false }).reason).toBe("no commit after the row resize");
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 79, commits: [4.2], ...still, settled: false }).reason).toBe("row height did not change");
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2], ...still, settled: false }).reason).toBe("row resize not observed");
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2], ...still, settled: false }).reason).toBe("no commit after the row resize");
     // 다른 컴포넌트의 커밋만 있고 Table의 가상 범위가 바뀌지 않았으면 높이 반영을 확인한 것이 아니다.
-    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5], windowChanged: false, settled: true })).toMatchObject({ value: Number.NaN, reason: "table window did not change" });
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5], ...still, settled: true })).toMatchObject({ value: Number.NaN, reason: "table window did not change" });
+    // 스크롤이나 뷰포트 크기가 바뀌었으면 행 범위의 변화가 높이 반영 때문인지 알 수 없다.
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5], ...moved, viewportKept: false, settled: true })).toMatchObject({ value: Number.NaN, reason: "table window did not change" });
+  });
+  // 클릭 전 범위가 18:17이어도, 크기 변화 전에 이미 16:15로 바뀌었으면 그 뒤 커밋은 높이를 반영한 것이 아니다.
+  it("does not accept a table window that moved before the row resize", () => {
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commitsAtResize: 1, commits: [4.2, 7.5], windowAtResize: "16:15", windowAtEnd: "16:15", viewportKept: true, settled: true })).toMatchObject({ value: Number.NaN, reason: "table window did not change" });
+  });
+  it("does not turn broken timestamps or commit counts into a latency", () => {
+    const scroll = { start: 100, acted: 100, nativeScrollAt: 100, end: 120, commitsAtActed: 0, commitsAtScroll: 0 };
+    expect(computeScrollLatency(scroll).value).toBe(20);
+    for (const broken of [{ acted: 90 }, { acted: Number.NaN }, { start: Number.NaN }, { start: -Infinity }, { start: Infinity }]) expect(computeScrollLatency({ ...scroll, ...broken })).toEqual({ value: Number.NaN, reason: "invalid scroll start" });
+    const height = { start: 0, h0: 79, h1: 139, commitsAtResize: 0, commits: [4.2, 7.5], ...moved, settled: true };
+    expect(computeAutoHeightLatency(height).value).toBe(7.5);
+    for (const commitsAtResize of [-1, Number.NaN, 0.5, Infinity]) expect(computeAutoHeightLatency({ ...height, commitsAtResize })).toEqual({ value: Number.NaN, reason: "invalid commit count at the row resize" });
+    // 행 범위를 기록하지 못했으면 끝난 시점과 다르다고 볼 수 없다.
+    expect(computeAutoHeightLatency({ ...height, windowAtResize: undefined })).toEqual({ value: Number.NaN, reason: "row resize not observed" });
+    for (const start of [Number.NaN, -Infinity, Infinity]) expect(computeAutoHeightLatency({ ...height, start })).toEqual({ value: Number.NaN, reason: "invalid automatic height start" });
   });
 });
