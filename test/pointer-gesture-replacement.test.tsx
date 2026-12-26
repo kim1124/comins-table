@@ -167,7 +167,7 @@ it("drops a moving column group after replacement", () => {
   expect(liveGestureEvents()).toEqual([]);
 });
 
-it("keeps resolving a column-group target from the columns visible when the move started", () => {
+it("keeps resolving a column-group target from the columns currently visible", () => {
   const onChangeColumnLayout = vi.fn();
   render({ columnGroups: createGroups(), onChangeColumnLayout });
   fire(find("column-move-handle-city"), "pointerdown");
@@ -175,7 +175,7 @@ it("keeps resolving a column-group target from the columns visible when the move
   fire(window, "pointermove");
   expect(find("header-group-profile").dataset.columnDropValid).toBe("true");
 
-  // 그룹 맨 앞에 새 열이 생겨도 시작할 때 첫 열이던 name을 기준으로 계산한다.
+  // 그룹 맨 앞에 새 열이 생기면 그 열을 기준으로 계산한다.
   render({
     columns: [{ id: "extra", field: "city", label: "Extra", width: 100 }, ...createColumns("2")],
     columnGroups: [{ id: "profile", label: "Profile", children: ["extra", "name", "age"] }],
@@ -185,9 +185,10 @@ it("keeps resolving a column-group target from the columns visible when the move
   onChangeColumnLayout.mockClear();
   hit = find("header-group-profile");
   fire(window, "pointermove");
-  expect(find("header-group-profile").dataset.columnDropValid).toBe("false");
+  expect(find("header-group-profile").dataset.columnDropValid).toBe("true");
   fire(window, "pointerup");
-  expect(onChangeColumnLayout).not.toHaveBeenCalled();
+  expect(onChangeColumnLayout).toHaveBeenCalledOnce();
+  expect(onChangeColumnLayout.mock.lastCall![0].order[0]).toBe("city");
 });
 
 it("suppresses the sort click of a canceled column move until its own pointer ends after replacement", () => {

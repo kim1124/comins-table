@@ -90,11 +90,15 @@ function createTreeDragLifetimeEffect(
 
 /** 표보다 먼저 두어, 표 안에서 이 커밋의 layout cleanup이 드롭해도 이전 트리를 쓰지 않게 한다. */
 export function CominsTreeDragInputs<T>({ committed, options, pendingRef }: {
-  committed: { readonly current: Options<T> };
+  committed: { current: Options<T> };
   options: Options<T>;
   pendingRef: { current: boolean };
 }) {
-  useInsertionEffect(() => { pendingRef.current = treeDragInputsChanged(committed.current, options); });
+  useInsertionEffect(() => {
+    pendingRef.current = treeDragInputsChanged(committed.current, options);
+    // 같은 트리면 앞선 형제의 layout effect도 이 커밋의 콜백을 쓴다.
+    if (!pendingRef.current) committed.current = options;
+  });
   return null;
 }
 

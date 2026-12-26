@@ -101,6 +101,8 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   selectRowFromInteraction: (event: Pick<React.KeyboardEvent | React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">, entry: RowEntry<TData>) => void;
   onClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
   commitState: CominsColumnResizeActions<TData>["commitState"];
+  /** 아직 그리지 않았을 수 있는 최신 상태. */
+  stateRef: { readonly current: CominsTableState<TData> };
   acceptsRowChanges: () => boolean;
   /** 조정이 끝났지만 아직 다시 그리지 않은 표에서는 화면에 남은 행이 이미 없을 수 있다. */
   isCurrentRow: (rowId: CominsRowId) => boolean;
@@ -110,7 +112,7 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   handleRowKeyDown: (event: React.KeyboardEvent<HTMLTableRowElement>, entry: RowEntry<TData>, disabled: boolean) => void;
   getRowHeight: ((params: CominsRowHeightParams<TData>) => CominsRowHeight | undefined) | undefined;
   cellSelection: boolean;
-  getSelectionRowOrder: () => readonly CominsRowId[];
+  getSelectionRowOrder: (current?: CominsTableState<TData>) => readonly CominsRowId[];
   cellTooltip: ReturnType<typeof useCominsCellTooltip>;
   cellFill: ReturnType<typeof useCominsCellFill<TData>>;
   onClickCell: ((payload: CominsCellEventPayload<TData>) => void) | undefined;
@@ -515,7 +517,7 @@ function selectCellFromClick<TData, TGroup>(
   cellDisabled: boolean,
 ): boolean {
   const { cellSelection, commitState, getSelectionRowOrder, getVisibleRowIdsBetween, isCurrentRow, isLoadedCellRange,
-    lastCellAnchorRef, lastRowAnchorRef, rangeDragMovedRef, rowSelectionOnClick, state, viewportContext, visibleColumns } = env;
+    lastCellAnchorRef, lastRowAnchorRef, rangeDragMovedRef, rowSelectionOnClick, state, stateRef, viewportContext, visibleColumns } = env;
   if (cellDisabled) {
     event.preventDefault();
     event.stopPropagation();
@@ -532,7 +534,7 @@ function selectCellFromClick<TData, TGroup>(
   const lastAnchor = cellSelection && event.shiftKey ? (state.selection.cell ?? lastCellAnchorRef.current) : null;
   // 사라졌거나 숨은 셀에서 시작하는 범위는 아무 셀도 고르지 못한다. Viewport 행은 아직 읽지 않았을 뿐일 수 있어 아래에서 거절한다.
   const anchor = lastAnchor && visibleColumns.some(column => column.id === lastAnchor.columnId) &&
-    (viewportContext || (isCurrentRow(lastAnchor.rowId) && getSelectionRowOrder().includes(lastAnchor.rowId))) ? lastAnchor : null;
+    (viewportContext || (isCurrentRow(lastAnchor.rowId) && getSelectionRowOrder(stateRef.current).includes(lastAnchor.rowId))) ? lastAnchor : null;
 
   if (anchor) {
     if (!isCurrentRow(address.rowId)) return false;
@@ -605,7 +607,7 @@ function selectCellFromContextMenu<TData, TGroup>(
   commitState((current) => {
     const nextRows = rowSelectionOnClick ? selectRowForContextMenu(current, address.rowId) : current;
     const alreadySelected = isCominsCellSelected(current, address)
-      || isCominsCellInSelectedRange(current, address, getSelectionRowOrder());
+      || isCominsCellInSelectedRange(current, address, getSelectionRowOrder(current));
     return cellSelection && !alreadySelected ? selectCell(nextRows, address) : nextRows;
   });
   lastRowAnchorRef.current = address.rowId;

@@ -222,6 +222,15 @@ export function getCominsTreeLeafItems<TItem>(nodes: readonly CominsTreeNode<TIt
   return nodes.flatMap((node) => (node.children?.length ? getCominsTreeLeafItems(node.children) : [node.item]));
 }
 
+/** 접힌 노드의 하위 행까지 모두 돌려준다. */
+export function getCominsTreeItems<TItem>(nodes: readonly CominsTreeNode<TItem>[], items: TItem[] = []): TItem[] {
+  for (const node of nodes) {
+    items.push(node.item);
+    if (node.children) getCominsTreeItems(node.children, items);
+  }
+  return items;
+}
+
 export function toggleCominsTreeNode<TItem>(
   nodes: readonly CominsTreeNode<TItem>[],
   rowId: CominsRowId,

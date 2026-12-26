@@ -126,9 +126,9 @@ function CominsInputComponent<TData, TValue>({
     }
 
     lastCommittedValueRef.current = draftValue;
-    // 표가 버린 값은 props가 그대로여도 화면에 남기지 않는다.
-    if (interaction?.acceptsRowChanges?.() === false) setDiscardedCommits(count => count + 1);
     component.onChange?.({ ...payload, event, value: draftValue } as never);
+    // onChange가 행을 바꿨을 수 있어 표에 반영하기 직전에 확인한다. 표가 버린 값은 props가 그대로여도 화면에 남기지 않는다.
+    if (interaction?.acceptsRowChanges?.() === false) setDiscardedCommits(count => count + 1);
     component.onValueChange?.({ ...payload, value: draftValue } as never);
   };
 

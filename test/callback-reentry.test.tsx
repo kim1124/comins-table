@@ -1,0 +1,426 @@
+// @vitest-environment jsdom
+import { act, createRef, StrictMode, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CominsTable, createCominsTableTransferCoordinator, type CominsTableRef, type CominsTreeNode,
+} from "../src";
+
+type Row = { group: string; id: string; name: string };
+type Group = { id: string };
+const getRowId = (row: Row) => row.id;
+const columns = [{ field: "name", label: "Name", width: 100, sort: true }, { field: "id", label: "ID", width: 100 }];
+/** "a:g1"은 그룹 g1의 행 a이다. */
+const rows = (spec: string, version = "1"): Row[] => spec.split(" ").map(item => {
+  const [id, group = "g"] = item.split(":");
+  return { id: id!, group, name: `${version}${id}` };
+});
+const names = (data: readonly Row[]) => data.map(row => row.name).join(" ");
+const grouping = (ids: string, extra: object = {}) => ({
+  groups: ids.split(" ").map(id => ({ id })), expandedGroupIds: ids.split(" "), onChangeExpandedGroupIds: () => {}, groupDraggable: true,
+  getGroupId: (group: Group) => group.id, getRowGroupId: (row: Row) => row.group,
+  setRowGroupId: ({ row, toGroupId }: { row: Row; toGroupId: string }) => ({ ...row, group: toGroupId }), ...extra,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let hit: () => Element | null;
+let hooks: Partial<Record<"sibling" | "parent" | "passive" | "cellCleanup" | "cellLayout", () => void>>;
+const runHook = (name: keyof typeof hooks) => { const run = hooks[name]; delete hooks[name]; run?.(); };
+const elementFromPoint = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  hooks = {};
+  hit = () => null;
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => hit() });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  if (elementFromPoint) Object.defineProperty(document, "elementFromPoint", elementFromPoint);
+  else Reflect.deleteProperty(document, "elementFromPoint");
+  vi.unstubAllGlobals();
+});
+const find = (id: string, table?: string) => host.querySelector<HTMLElement>(`${table ? `[data-testid='${table}'] ` : ""}[data-testid='${id}']`)!;
+const send = (target: EventTarget, type: string, init: MouseEventInit = {}) =>
+  target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, ...init }));
+const fire = (target: EventTarget, type: string, init: MouseEventInit = {}) => act(() => { send(target, type, init); });
+const key = (target: EventTarget, value: string) => target.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
+const paste = (id: string, text: string) => {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { types: ["text/plain"], getData: () => text } });
+  find(id).dispatchEvent(event);
+};
+function Sibling() { useLayoutEffect(() => runHook("sibling")); return null; }
+function Parent({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => runHook("parent"));
+  useEffect(() => runHook("passive"));
+  return <><Sibling />{children}</>;
+}
+function HookCell({ row }: { row: Row }) {
+  useLayoutEffect(() => runHook("cellLayout"));
+  useLayoutEffect(() => () => runHook("cellCleanup"));
+  return <>{row.name}</>;
+}
+const hookColumns = [{ field: "name", width: 100, cell: { render: ({ row }: { row: { data: Row } }) => <HookCell row={row.data} /> } }, columns[1]!];
+
+describe.each([false, true])("application callbacks and effects that change the table (StrictMode: %s)", strict => {
+  const render = (content: ReactNode) => act(() => root.render(strict ? <StrictMode><Parent>{content}</Parent></StrictMode> : <Parent>{content}</Parent>));
+
+  describe("an edit whose callback replaces the rows", () => {
+    const more = "a:A b:A x:B new:B";
+    const start = (props: (replace: () => void) => object) => {
+      const changed = vi.fn(), after = vi.fn(), ref = createRef<CominsTableRef<Row>>();
+      let replaced = false;
+      const replace = vi.fn(() => {
+        if (replaced) return;
+        replaced = true;
+        flushSync(() => setData(rows(more, "2")));
+      });
+      let setData!: (data: Row[]) => void;
+      const extra = props(replace);
+      function App() {
+        const [data, set] = useState(() => rows("a:A b:A x:B"));
+        setData = set;
+        return <CominsTable {...{ ref, columns, data, getRowId, rowProps: { draggable: true }, clipboardPaste: true, fillHandle: true, onChangeData: changed, onAfterDragRow: after, ...extra } as never} />;
+      }
+      render(<App />);
+      return { after, changed, ref, replace };
+    };
+    const kept = ({ changed, replace }: ReturnType<typeof start>) => {
+      expect(replace).toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+      expect(find("cell-new-name").textContent).toBe("2new");
+      expect(find("cell-a-name").textContent).toBe("2a");
+    };
+
+    it("keeps the new rows when setRowGroupId replaces them during a drop", () => {
+      const table = start(replace => ({ rowGrouping: grouping("A B", {
+        setRowGroupId: ({ row, toGroupId }: { row: Row; toGroupId: string }) => { replace(); return { ...row, group: toGroupId }; },
+      }) }));
+      hit = () => find("cell-x-name");
+      fire(find("row-drag-handle-a"), "pointerdown");
+      fire(window, "pointermove");
+      fire(window, "pointerup");
+      kept(table);
+      expect(table.after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
+    });
+
+    it("keeps the new rows when parseClipboard replaces them during a paste", () => {
+      const table = start(replace => ({ columns: [{ ...columns[0], cell: { parseClipboard: ({ text }: { text: string }) => { replace(); return text; } } }, columns[1]] }));
+      act(() => paste("cell-a-name", "P"));
+      kept(table);
+    });
+
+    it("keeps the new rows when validateFill replaces them during a fill", () => {
+      const table = start(replace => ({ columns: [{ ...columns[0], cell: { validateFill: () => { replace(); return true; } } }, columns[1]] }));
+      fire(find("cell-a-name"), "click");
+      fire(find("cell-b-name"), "click", { shiftKey: true });
+      let filled: boolean | undefined;
+      act(() => { filled = table.ref.current!.fillSelection("down"); });
+      kept(table);
+      expect(filled).toBe(false);
+    });
+  });
+
+  it("replaces an input value that onChange made the table discard", () => {
+    const changed = vi.fn();
+    let setData!: (data: Row[]) => void;
+    const onChange = vi.fn(() => { flushSync(() => setData([...rows("a"), ...rows("b", "2")])); });
+    const inputColumns = [{ field: "name", width: 100, cell: { components: [{ type: "input", onChange, props: ({ value }: { value: string }) => ({ value }) }] } }, columns[1]];
+    function App() {
+      const [data, set] = useState(() => rows("a b"));
+      setData = set;
+      return <CominsTable {...{ columns: inputColumns, data, getRowId, onChangeData: changed } as never} />;
+    }
+    render(<App />);
+    fire(find("row-a"), "click");
+    const input = find("cell-a-name").querySelector("input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "typed");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => { key(input, "Enter"); });
+    expect(onChange).toHaveBeenCalledOnce();
+    const accepted = changed.mock.calls.length > 0;
+    expect(input.value).toBe(accepted ? "typed" : "1a");
+    if (accepted) expect(names(changed.mock.lastCall![0])).toBe("typed 2b");
+  });
+
+  describe("a transfer whose policy changes", () => {
+    const setup = (kind: "row" | "group", config: (allow: () => boolean, rerender: () => void) => { source?: object; canTransfer: () => boolean }, targetColumns: object[] = columns) => {
+      const transferred = vi.fn(), after = vi.fn();
+      const coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
+      const state = { allow: true, targetGroups: "A T" };
+      const source = rows("a:A b:A"), target = rows("t:T");
+      let update!: () => void;
+      const getConfig = () => { const { allow } = state; return config(() => allow, () => flushSync(update)); };
+      const sourceGrouping = kind === "group" ? grouping("A") : grouping("T A"), targetGrouping = grouping("T");
+      function App() {
+        const [, set] = useState(0);
+        update = () => set(value => value + 1);
+        const { canTransfer, source: sourceProps } = getConfig();
+        const common = { getRowId, rowProps: { draggable: true } };
+        return <Parent>
+          <CominsTable {...{ ...common, columns, "data-testid": "source", data: source, rowGrouping: sourceGrouping, onAfterDragRow: after, tableTransfer: { coordinator, scope: "x", tableId: "source" }, ...sourceProps } as never} />
+          <CominsTable {...{ ...common, columns: targetColumns, "data-testid": "target", data: target, rowGrouping: targetGrouping, tableTransfer: { coordinator, canTransfer, scope: "x", tableId: "target" } } as never} />
+        </Parent>;
+      }
+      act(() => root.render(strict ? <StrictMode><App /></StrictMode> : <App />));
+      hit = () => find(kind === "row" ? "row-t" : "group-row-T", "target");
+      fire(find(kind === "row" ? "row-drag-handle-a" : "group-drag-handle-A", "source"), "pointerdown");
+      return { after, state, transferred, update: () => act(() => update()) };
+    };
+
+    it("rejects a row when the last onRowDrag makes canTransfer refuse it", () => {
+      const calls: boolean[] = [];
+      let forbid = () => {};
+      const { after, state, transferred } = setup("row", (allow, rerender) => ({ canTransfer: allow, source: { onRowDrag: ({ target }: { target: { tableId?: string; valid: boolean } }) => {
+        if (target.tableId !== "target") return;
+        calls.push(target.valid);
+        forbid();
+        rerender();
+      } } }));
+      hit = () => null;
+      fire(window, "pointermove");
+      forbid = () => { state.allow = false; };
+      hit = () => find("row-t", "target");
+      calls.length = 0;
+      fire(window, "pointerup");
+      expect(calls[0]).toBe(true);
+      expect(transferred).not.toHaveBeenCalled();
+      expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected" }));
+    });
+
+    it("rejects a group when canTransfer refuses it after the last check", () => {
+      const { state, transferred } = setup("group", (allow, rerender) => ({ canTransfer: () => {
+        const allowed = allow();
+        if (allowed) { state.allow = false; rerender(); }
+        return allowed;
+      } }));
+      fire(window, "pointerup");
+      expect(state.allow).toBe(false);
+      expect(transferred).not.toHaveBeenCalled();
+    });
+
+    it.each(["row", "group"] as const)("uses the new policy for a %s dropped from a cell's layout effect", kind => {
+      const { state, transferred, update } = setup(kind, allow => ({ canTransfer: allow }), hookColumns);
+      fire(window, "pointermove");
+      const attempt = vi.fn(() => { send(window, "pointerup"); });
+      state.allow = false;
+      hooks.cellLayout = attempt;
+      update();
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(transferred).not.toHaveBeenCalled();
+    });
+
+    it("still transfers an allowed row", () => {
+      const { after, transferred } = setup("row", allow => ({ canTransfer: allow }));
+      fire(window, "pointermove");
+      fire(window, "pointerup");
+      expect(transferred).toHaveBeenCalledOnce();
+      expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "moved" }));
+    });
+  });
+
+  it("keeps groups added in the commit whose cell layout effect drops a group on another table", () => {
+    const transferred = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
+    const source = rows("a:A"), target = rows("t:T"), before = grouping("A"), next = grouping("A B"), targetGrouping = grouping("T");
+    const tables = (sourceGrouping: object) => {
+      const common = { getRowId, columns: hookColumns };
+      return <>
+        <CominsTable {...{ ...common, "data-testid": "source", data: source, rowGrouping: sourceGrouping, tableTransfer: { coordinator, scope: "x", tableId: "source" } } as never} />
+        <CominsTable {...{ ...common, columns, "data-testid": "target", data: target, rowGrouping: targetGrouping, tableTransfer: { coordinator, scope: "x", tableId: "target" } } as never} />
+      </>;
+    };
+    render(tables(before));
+    hit = () => find("group-row-T", "target");
+    fire(find("group-drag-handle-A", "source"), "pointerdown");
+    fire(window, "pointermove");
+    const attempt = vi.fn(() => { send(window, "pointerup"); });
+    hooks.cellLayout = attempt;
+    render(tables(next));
+    expect(attempt).toHaveBeenCalledOnce();
+    for (const [result] of transferred.mock.calls) expect(result.source.groups).toEqual([{ id: "B" }]);
+  });
+
+  describe("a row drag", () => {
+    const table = (data: Row[], props: object = {}) => <CominsTable {...{ columns, data, getRowId, rowProps: { draggable: true }, rowGrouping: grouping("A B"), ...props } as never} />;
+
+    it.each(["pointerup", "pointercancel"])("reports the new row and group on a %s sent before the table's layout effects", type => {
+      const after = vi.fn(), dragged = vi.fn();
+      const props = { onAfterDragRow: after, onRowDrag: dragged };
+      render(table(rows("a:A b:A c:B"), props));
+      hit = () => find("cell-b-name");
+      fire(find("row-drag-handle-a"), "pointerdown");
+      fire(window, "pointermove");
+      dragged.mockClear();
+      const next = rows("b:A a:B c:B", "2"), attempt = vi.fn(() => { hit = () => find("cell-c-name"); send(window, type); });
+      hooks.sibling = attempt;
+      render(table(next, props));
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(after).toHaveBeenCalledOnce();
+      const expected = { row: { data: next[1], dataIndex: 1 }, sourceGroupId: "B" };
+      expect(after.mock.lastCall![0]).toMatchObject(expected);
+      expect(after.mock.lastCall![0].row.data).toBe(next[1]);
+      for (const [payload] of dragged.mock.calls) expect(payload).toMatchObject(expected);
+    });
+
+    it("keeps dragging a row whose ID is NaN until the row is removed", () => {
+      const after = vi.fn(), dragged = vi.fn();
+      const nanId = (row: Row) => row.id === "a" ? Number.NaN : row.id;
+      const show = (data: Row[]) => render(table(data, { rowGrouping: undefined, getRowId: nanId, onRowDrag: dragged, onAfterDragRow: after, onChangeData: () => {} }));
+      show(rows("a b c"));
+      hit = () => find("cell-c-name");
+      fire(find("row-drag-handle-NaN"), "pointerdown");
+      expect(after).not.toHaveBeenCalled();
+      fire(window, "pointermove");
+      expect(dragged).toHaveBeenCalled();
+      show(rows("c b a", "2"));
+      expect(after).not.toHaveBeenCalled();
+      show(rows("c b", "3"));
+      expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "cancelled", reason: "stale-target" }));
+    });
+  });
+
+  it("moves a column group before a group whose columns are replaced during the move", () => {
+    const ref = createRef<CominsTableRef<Row>>(), data = rows("a");
+    const table = (second: string) => <CominsTable {...{ ref, columns: ["a", second].map(id => ({ id, field: "name", label: id, width: 100 })), data, getRowId, showColumnMoveHandle: true,
+      columnGroups: [{ id: "one", label: "One", children: ["a"] }, { id: "two", label: "Two", children: [second] }] } as never} />;
+    render(table("b"));
+    const header = (id: string) => host.querySelector<HTMLElement>(`[data-comins-column-group-id='${id}']`)!;
+    hit = () => header("one");
+    fire(header("two").querySelector("[data-testid^='column-group-move'], .comins-column-move-handle") ?? header("two"), "pointerdown");
+    fire(window, "pointermove", { clientX: 20 });
+    render(table("c"));
+    hit = () => header("one");
+    fire(window, "pointermove", { clientX: 30 });
+    fire(window, "pointerup", { clientX: 30 });
+    expect(ref.current!.getColumnLayout().order).toEqual(["c", "a"]);
+  });
+
+  describe("a tree", () => {
+    const tree = (version: string, expand = false): CominsTreeNode<Row>[] => [
+      { item: rows("p")[0]!, expand, children: rows("x y", version).map(item => ({ item })) }, { item: rows("c")[0]! },
+    ] as CominsTreeNode<Row>[];
+    const list = (nodes: readonly CominsTreeNode<Row>[]): string[] => nodes.flatMap(({ item, children }) => [item.name, ...list(children ?? [])]);
+
+    it("keeps new hidden rows when a cell cleanup edits a visible row", () => {
+      const old = vi.fn(), changed = vi.fn(), first = tree("1"), next = [{ ...first[0]!, children: tree("2")[0]!.children }, first[1]!] as CominsTreeNode<Row>[];
+      const ref = createRef<CominsTableRef<Row>>();
+      const table = (data: CominsTreeNode<Row>[], onChangeData: () => void) => <CominsTable {...{ ref, tree: true, columns: hookColumns, data, getRowId, fillHandle: true, onChangeData } as never} />;
+      render(table(first, old));
+      fire(find("cell-p-name"), "click");
+      fire(find("cell-c-name"), "click", { shiftKey: true });
+      // React는 커밋 중 자기 이벤트를 막지만 앱이 보관한 ref 메서드는 실행된다.
+      const { fillSelection } = ref.current!, attempt = vi.fn(() => { fillSelection("down"); });
+      hooks.cellCleanup = attempt;
+      render(table(next, changed));
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(old).not.toHaveBeenCalled();
+      expect(changed).toHaveBeenCalledOnce();
+      expect(list(changed.mock.lastCall![0])).toEqual(["1p", "2x", "2y", "1p"]);
+    });
+
+    it("calls the callbacks of the commit that replaced only them", () => {
+      const old = vi.fn(), changed = vi.fn(), after = vi.fn(), data = tree("1", true), treeRowDrag = {};
+      const table = (onChangeData: () => void, onAfterDragRow: () => void) => <CominsTable {...{ tree: true, columns, data, getRowId, treeRowDrag, onChangeData, onAfterDragRow } as never} />;
+      render(table(old, old));
+      act(() => { key(find("row-drag-handle-y"), " "); });
+      act(() => { key(window, "ArrowUp"); });
+      hooks.sibling = () => { key(window, "Enter"); };
+      render(table(changed, after));
+      expect(old).not.toHaveBeenCalled();
+      expect(changed).toHaveBeenCalledOnce();
+      expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "moved" }));
+    });
+
+    it("keeps an unapplied checkbox while another row folds and restores it when a row changes", () => {
+      const checkColumns = [{ field: "name", width: 100, cell: { components: [{ type: "checkbox", props: { checked: false } }] } }];
+      const table = (data: CominsTreeNode<Row>[]) => <CominsTable {...{ tree: true, columns: checkColumns, data, getRowId, onChangeData: () => {} } as never} />;
+      const first = tree("1", true), box = () => find("cell-c-name").querySelector<HTMLInputElement>("input, [role='checkbox']")!;
+      const isChecked = () => box().checked ?? box().getAttribute("aria-checked") === "true";
+      render(table(first));
+      act(() => box().click());
+      expect(isChecked()).toBe(true);
+      render(table([{ ...first[0]!, expand: false }, first[1]!] as CominsTreeNode<Row>[]));
+      expect(isChecked()).toBe(true);
+      render(table([{ ...first[0]!, expand: false, children: tree("2")[0]!.children }, first[1]!] as CominsTreeNode<Row>[]));
+      expect(isChecked()).toBe(false);
+    });
+  });
+
+  it("checks disabled rows by their displayed index when pasting before new rows are displayed", () => {
+    const changed = vi.fn(), sorted = [{ ...columns[0] }, columns[1]];
+    const disabled = (_: Row, index: number) => index === 2;
+    const ref = createRef<CominsTableRef<Row>>();
+    const table = (data: Row[]) => <CominsTable {...{ ref, columns: sorted, data, getRowId, rowProps: { disabled }, clipboardPaste: true, onChangeData: changed } as never} />;
+    render(table(rows("a b c")));
+    act(() => ref.current!.setSortModel([{ columnId: "id", direction: "asc" }] as never));
+    changed.mockClear();
+    // 화면에서는 c가 세 번째라 막혀 있고, 새 배열에서는 b가 세 번째다.
+    hooks.passive = () => paste("cell-a-name", "P\nQ\nR");
+    render(table(rows("c a b")));
+    expect(changed).toHaveBeenCalledOnce();
+    expect(names(changed.mock.lastCall![0])).toBe("1c P Q");
+  });
+
+  describe("a selection in a grouped table that has not applied its new rows", () => {
+    const table = (ref: React.Ref<CominsTableRef<Row>>, data: Row[], selected = () => {}) =>
+      <CominsTable {...{ ref, columns, data, getRowId, rowGrouping: grouping("A"), onChangeSelection: selected } as never} />;
+    const values = (ref: React.RefObject<CominsTableRef<Row> | null>) => ref.current!.getSelectedCells().map(cell => cell.value);
+    const select = () => { fire(find("cell-a-name"), "click"); fire(find("cell-c-name"), "click", { shiftKey: true }); };
+    const named = (spec: string): Row[] => spec.split(" ").map(item => { const [id, name] = item.split("="); return { id: id!, name: name!, group: "A" }; });
+
+    it("reads values and their order from the same rows after sorting", () => {
+      const ref = createRef<CominsTableRef<Row>>();
+      render(table(ref, named("a=1 b=2 c=3")));
+      select();
+      let read: unknown[] = [];
+      hooks.parent = () => { ref.current!.setSortModel([{ columnId: "name", direction: "desc" }]); read = values(ref); };
+      render(table(ref, named("a=3 b=1 c=2")));
+      expect(read).toEqual(["3", "2", "1"]);
+    });
+
+    it("keeps the previous values when the anchor row is gone", () => {
+      const ref = createRef<CominsTableRef<Row>>();
+      render(table(ref, named("a=1 b=2 c=3")));
+      select();
+      let read: unknown[] = [];
+      hooks.parent = () => { read = values(ref); };
+      render(table(ref, named("b=2 c=3")));
+      expect(read).toEqual(["1", "2", "3"]);
+    });
+  });
+
+  describe("a click before a new filter result is displayed", () => {
+    const filterable = columns.map(column => ({ ...column, filter: { kind: "text" } }));
+    const table = (ref: React.Ref<CominsTableRef<Row>>, data: Row[]) => <CominsTable {...{ ref, columns: filterable, data, getRowId,
+      columnFiltering: { model: [{ columnId: "name", operator: "notEquals", value: "hidden" }], onChangeModel: () => {} } } as never} />;
+
+    it("starts a new selection when Shift+click finds its anchor filtered out", () => {
+      const ref = createRef<CominsTableRef<Row>>(), [a, b, c] = rows("a b c") as [Row, Row, Row];
+      render(table(ref, [a, b, c]));
+      fire(find("cell-a-name"), "click");
+      hooks.passive = () => { send(find("cell-b-name"), "click", { shiftKey: true }); };
+      render(table(ref, [{ ...a, name: "hidden" }, b, c]));
+      expect(ref.current!.getSelectedCells().map(cell => cell.rowId)).toEqual(["b"]);
+    });
+
+    it("keeps a range when the context menu opens on a row the new sorting puts in it", () => {
+      const ref = createRef<CominsTableRef<Row>>();
+      const data = [["a", "3"], ["b", "1"], ["c", "2"]].map(([id, name]) => ({ id: id!, name: name!, group: "g" }));
+      render(table(ref, data));
+      fire(find("cell-a-name"), "click");
+      fire(find("cell-b-name"), "click", { shiftKey: true });
+      act(() => {
+        ref.current!.setSortModel([{ columnId: "name", direction: "asc" }]);
+        send(find("cell-c-name"), "contextmenu");
+      });
+      expect(ref.current!.getSelectedCells().map(cell => cell.rowId).sort()).toEqual(["a", "b", "c"]);
+    });
+  });
+});

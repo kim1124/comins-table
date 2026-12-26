@@ -128,6 +128,7 @@ import { useCominsTreeDrag, type CominsBeforeTreeRowDragPayload, type CominsTree
 import { resolveCominsSummaryValues } from "./summary";
 import {
   flattenCominsTree,
+  getCominsTreeItems,
   getCominsTreeLeafItems,
   toggleCominsTreeNode,
   updateCominsTreeItem,
@@ -455,7 +456,6 @@ type CominsColumnPointerOptions = {
 /** 열 이동이 시작할 때 고정하는 값. 열 정의와 렌더 클로저를 넣지 않는다. */
 type CominsColumnMoveGesture = {
   source: CominsColumnMoveHeader;
-  visibleColumnIds: readonly string[];
 };
 type CominsSuppressedSortClick = {
   cleanup: () => void;
@@ -758,13 +758,18 @@ function createCominsExpansionOwnerEffect<TData, TGroup>(
   };
 }
 
-/** 같은 행 객체인지 비교한다. Tree의 정렬은 표시 순서만 바꾸므로 순서를 무시한다. */
+/** 같은 행 객체인지 비교한다. Tree에서 행을 옮기는 것은 행의 값을 바꾸지 않으므로 순서를 무시한다. */
 function hasSameCominsRows<TData>(previous: readonly TData[] | null, next: readonly TData[], ignoreOrder: boolean) {
   if (previous === null || previous.length !== next.length) return false;
   if (next.every((row, index) => row === previous[index])) return true;
   if (!ignoreOrder) return false;
-  const rows = new Set(previous);
-  return next.every((row) => rows.has(row));
+  const counts = new Map<TData, number>();
+  for (const row of previous) counts.set(row, (counts.get(row) ?? 0) + 1);
+  return next.every((row) => {
+    const count = counts.get(row) ?? 0;
+    counts.set(row, count - 1);
+    return count > 0;
+  });
 }
 
 function exposeCominsHandle<TData>(
@@ -1157,6 +1162,8 @@ type CominsTreeRenderContext<TData> = {
   onFold: (nodeIds?: readonly CominsRowId[]) => void;
   toggleOwner: CominsTreeToggleOwner;
   summaryRows: readonly TData[] | undefined;
+  /** 접힌 행까지 포함한 모든 행. */
+  items: readonly TData[];
   treeColumnId: string | null;
   slots?: CominsTreeSlots<TData>;
 };
@@ -2082,14 +2089,18 @@ function createTablePointerGestureCleanupEffect<TData>(
  * 표 루트의 첫 자식으로 두어 앞선 형제와 다른 자식의 effect도 최신 동작을 쓰게 한다.
  * 숨기면 비우고 다시 보일 때는 layout effect만 실행되므로 양쪽에서 게시한다.
  */
-function CominsGestureOwnerPublisher<TData>({ actions, domUpdatingRef, ownerRef }: {
+function CominsGestureOwnerPublisher<TData>({ actions, changeCallbacks, changeCallbacksRef, domUpdatingRef, ownerRef }: {
   actions: CominsGestureActions<TData>;
+  changeCallbacks: CominsTableChangeCallbacks<TData>;
+  /** Tree와 Viewport의 콜백은 자기 렌더의 data로 다음 모델을 만들므로 셀의 cleanup보다 먼저 바꾼다. */
+  changeCallbacksRef: { current: CominsTableChangeCallbacks<TData> };
   domUpdatingRef: { current: boolean };
   ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
 }) {
   const publish = () => { ownerRef.current = actions; };
   useInsertionEffect(() => {
     domUpdatingRef.current = true;
+    changeCallbacksRef.current = changeCallbacks;
     publish();
   });
   useCominsLayoutEffect(publish);
@@ -2145,7 +2156,7 @@ function createCominsCellRangePointerGesture<TData>({ ownerRef, activePointerGes
 type CominsRowDragSource<TData> = {
   /** 커밋마다 현재 행으로 바뀐다. */
   row: CominsEventRow<TData>;
-  readonly sourceGroupId: CominsRowId | undefined;
+  sourceGroupId: CominsRowId | undefined;
   readonly sourceRowId: CominsRowId;
   readonly sourceTableId: string | undefined;
 };
@@ -2252,6 +2263,8 @@ function createCominsRowDragGesture<TData>({
   ) => {
     const owner = ownerRef.current;
 
+    // 표의 layout effect보다 먼저 취소해도 이 커밋의 행을 알린다.
+    owner?.refreshRowDragSource(gesture);
     release();
     owner?.clearExternalDropMarker();
     if (resetRenderState) {
@@ -2273,14 +2286,18 @@ function createCominsRowDragGesture<TData>({
       return;
     }
 
+    // 앞선 형제나 셀의 layout effect는 표보다 먼저 실행되므로 이벤트마다 현재 행을 다시 읽는다.
+    ownerRef.current?.refreshRowDragSource(gesture);
     ownerRef.current?.updateRowDragTarget(gesture, moveEvent.clientX, moveEvent.clientY, moveEvent);
   };
   const handlePointerUp = (upEvent: PointerEvent) => {
+    ownerRef.current?.refreshRowDragSource(gesture);
     ownerRef.current?.updateRowDragTarget(gesture, upEvent.clientX, upEvent.clientY, upEvent);
     // 마지막 콜백이 표를 다시 렌더링했을 수 있다.
     const owner = ownerRef.current;
     if (!owner || gesture.finished) return;
 
+    owner.refreshRowDragSource(gesture);
     const moveState = rowMoveStateRef.current;
     const crossTarget = crossTableDropTarget.current;
 
@@ -2950,19 +2967,7 @@ const bodyRenderHelpers = Object.freeze({
   createCellPayload,
 });
 
-function useCommittedTableChangeCallbacks<TData>(
-  callbacks: Parameters<typeof notifyReactStateChanges<TData>>[2],
-) {
-  const callbacksRef = useRef(callbacks);
-
-  // Publish before exposing the handle and before layout effects of earlier siblings, which can edit rows.
-  // Tree and Viewport callbacks compute the next model from the data of their render.
-  useInsertionEffect(() => {
-    callbacksRef.current = callbacks;
-  });
-
-  return callbacksRef;
-}
+type CominsTableChangeCallbacks<TData> = Parameters<typeof notifyReactStateChanges<TData>>[2];
 
 /**
  * `source` is the grouped table's last reconciled data when rows were edited since, otherwise null.
@@ -3122,13 +3127,14 @@ function CominsTableInner<TData, TGroup>(
   const tableRootRef = useRef<HTMLDivElement | null>(null);
   const handleOwner = useRef<CominsHandleOwner<TData>["current"]>(null);
   const expansionOwner = useRef<CominsExpansionActions | null>(null);
-  const changeCallbacksRef = CominsLifetime.useCommittedTableChangeCallbacks<TData>({
+  const changeCallbacks: CominsTableChangeCallbacks<TData> = {
     onChangeColumnLayout,
     onChangeData,
     onChangeSelection,
     onChangeSort,
     onChangeSortModel,
-  });
+  };
+  const changeCallbacksRef = useRef(changeCallbacks);
   const bodyRenderOutput: CominsBodyRenderOutput = { activeCellTooltipContent: undefined };
   const copiedCellRef = useRef<CominsCopiedCell | null>(null);
   const copiedRangeRef = useRef<CominsCopiedCellRange | null>(null);
@@ -3862,6 +3868,10 @@ function CominsTableInner<TData, TGroup>(
     notifyChanges(current, next, options);
   };
 
+  /** 행을 바꾸는 동안 앱의 콜백이 표의 상태나 data를 바꾸거나 표를 제거했으면 그 결과를 버린다. */
+  const isCurrentEdit = (current: CominsTableState<TData>) =>
+    stateRef.current === current && !rowsPendingRef.current && gestureOwnerRef.current !== null;
+
   const { columns: runtimeColumns, columnGroups: runtimeGroups, columnOrder, columnState, columnGroupState } = state;
   const { visibleColumns, headerRows } = useMemo(() => initial?.state === state ? initial.layout : getReactColumnLayoutProjection({
     columns: runtimeColumns, columnGroups: runtimeGroups, columnOrder, columnState, columnGroupState,
@@ -4281,14 +4291,15 @@ function CominsTableInner<TData, TGroup>(
   const rangeMembership = useMemo(() => cellSelection && state.selection.range
     ? getCellRangeMembership(visibleColumns, state.selection.range, selectionRowIds)
     : null, [cellSelection, state.selection.range, visibleColumns, selectionRowIds]);
-  // Tree와 인라인 data는 행이 그대로여도 렌더마다 새 배열을 준다.
+  // Tree와 인라인 data는 행이 그대로여도 렌더마다 새 배열을 준다. Tree는 접힌 행까지 비교해 접기와 펼치기를 변경으로 보지 않는다.
+  const revisionRows = treeContext?.items ?? state.rows;
   const rowsRevision = useMemo(
-    () => hasSameCominsRows(rowsRevisionRef.current.rows, state.rows, Boolean(treeContext)) ? rowsRevisionRef.current.revision : {},
-    [state.rows],
+    () => hasSameCominsRows(rowsRevisionRef.current.rows, revisionRows, Boolean(treeContext)) ? rowsRevisionRef.current.revision : {},
+    [revisionRows],
   );
   useCominsLayoutEffect(() => {
-    rowsRevisionRef.current = { revision: rowsRevision, rows: state.rows };
-  }, [rowsRevision, state.rows]);
+    rowsRevisionRef.current = { revision: rowsRevision, rows: revisionRows };
+  }, [rowsRevision, revisionRows]);
   const visibleRowCount = projectedDataIndexes.length;
   const visibleSlotCount = viewportContext?.data.rowCount ?? groupingProjection?.entries.length ?? visibleRowCount;
   const { pageSize, maxPageIndex, effectivePageIndex, pageStartIndex } = getCorePageProjection(visibleRowCount, state.pagination);
@@ -5274,13 +5285,13 @@ function CominsTableInner<TData, TGroup>(
 
     return groupId ? { depth, id: groupId, kind: "group" } : null;
   };
-  const getColumnMoveTargetIndex = (target: CominsColumnMoveHeader, visibleColumnIds: readonly string[]) => {
+  const getColumnMoveTargetIndex = (target: CominsColumnMoveHeader) => {
     const targetColumnId =
       target.kind === "column"
         ? target.id
         : stateRef.current.columnGroups
             .find((group) => group.id === target.id)
-            ?.children.find((childId) => visibleColumnIds.includes(childId));
+            ?.children.find((childId) => visibleColumns.some((column) => column.id === childId));
 
     return targetColumnId
       ? stateRef.current.columnOrder.indexOf(targetColumnId)
@@ -5295,12 +5306,12 @@ function CominsTableInner<TData, TGroup>(
       ? stateRef.current.columnGroupState[header.parentGroupId]?.pinned
       : stateRef.current.columnState[header.id]?.pinned;
   };
-  const getColumnMoveResult = ({ source, visibleColumnIds }: CominsColumnMoveGesture, target: CominsColumnMoveHeader) => {
+  const getColumnMoveResult = ({ source }: CominsColumnMoveGesture, target: CominsColumnMoveHeader) => {
     if (getColumnMoveHeaderPinned(target) !== getColumnMoveHeaderPinned(source)) {
       return null;
     }
 
-    const targetIndex = getColumnMoveTargetIndex(target, visibleColumnIds);
+    const targetIndex = getColumnMoveTargetIndex(target);
 
     if (targetIndex < 0) {
       return null;
@@ -5401,45 +5412,47 @@ function CominsTableInner<TData, TGroup>(
     treeContext,
     virtualized,
   ];
-  // Handles use the row methods of this update, even before the ref gets the new handle.
+  const createHandleImplementation = (): CominsHandleImplementation<TData> => ({
+    releaseFocus: () => {
+      const root = tableRootRef.current;
+      const doc = root?.ownerDocument;
+      const view = doc?.defaultView;
+      const focused = doc?.activeElement;
+
+      if (!root || !doc || !view || !(focused instanceof view.HTMLElement) || !root.contains(focused)) {
+        return false;
+      }
+
+      focused.blur();
+      return doc.activeElement !== focused;
+    },
+    fillSelection: (direction) => cellFill.fillSelection(direction),
+    getSelectedRows: () => selectedRowData(stateRef.current),
+    getSelection: () => {
+      const selection = stateRef.current.selection;
+      return { ...selection, rowIds: [...selection.rowIds], cell: selection.cell ? { ...selection.cell } : null,
+        cells: selection.cells?.map(cell => ({ ...cell })),
+        range: selection.range ? { anchor: { ...selection.range.anchor }, focus: { ...selection.range.focus } } : null };
+    },
+    clearSort: () => commitState((current) => clearCominsSortState(current)),
+    getColumnLayout: () => serializeCominsColumnLayout(stateRef.current),
+    getSortModel: () => stateRef.current.sortModel,
+    getSortState: () => stateRef.current.sort,
+    setColumnLayout: (layout) =>
+      commitState((current) => applyCominsColumnLayout(current, layout), { columnLayoutChanged: true }),
+    setSortModel: (sortModel) => commitState((current) => setCominsSortModel(current, sortModel)),
+    setSortState: (sort) => commitState((current) => setCominsSortState(current, sort)),
+  });
+  // Handles use the methods of this update before the ref gets the new handle, and also after the ref is removed.
+  // Otherwise the previous methods would keep replaced rows in memory.
   useInsertionEffect(() => {
-    if (handleOwner.current) handleOwner.current.rowActions = createRowActions();
+    if (handleOwner.current) handleOwner.current = { latest: createHandleImplementation(), rowActions: createRowActions() };
   }, handleDependencies);
   // Not a handle dependency: an inline function would replace the handle on every render.
   useInsertionEffect(() => { rowDisabledRef.current = effectiveRowProps?.disabled; }, [effectiveRowProps?.disabled]);
   useImperativeHandle(
     tableRef,
-    () => CominsLifetime.exposeCominsHandle(handleOwner, expansionOwner, createRowActions(), {
-      releaseFocus: () => {
-        const root = tableRootRef.current;
-        const doc = root?.ownerDocument;
-        const view = doc?.defaultView;
-        const focused = doc?.activeElement;
-
-        if (!root || !doc || !view || !(focused instanceof view.HTMLElement) || !root.contains(focused)) {
-          return false;
-        }
-
-        focused.blur();
-        return doc.activeElement !== focused;
-      },
-      fillSelection: (direction) => cellFill.fillSelection(direction),
-      getSelectedRows: () => selectedRowData(stateRef.current),
-      getSelection: () => {
-        const selection = stateRef.current.selection;
-        return { ...selection, rowIds: [...selection.rowIds], cell: selection.cell ? { ...selection.cell } : null,
-          cells: selection.cells?.map(cell => ({ ...cell })),
-          range: selection.range ? { anchor: { ...selection.range.anchor }, focus: { ...selection.range.focus } } : null };
-      },
-      clearSort: () => commitState((current) => clearCominsSortState(current)),
-      getColumnLayout: () => serializeCominsColumnLayout(stateRef.current),
-      getSortModel: () => stateRef.current.sortModel,
-      getSortState: () => stateRef.current.sort,
-      setColumnLayout: (layout) =>
-        commitState((current) => applyCominsColumnLayout(current, layout), { columnLayoutChanged: true }),
-      setSortModel: (sortModel) => commitState((current) => setCominsSortModel(current, sortModel)),
-      setSortState: (sort) => commitState((current) => setCominsSortState(current, sort)),
-    }),
+    () => CominsLifetime.exposeCominsHandle(handleOwner, expansionOwner, createRowActions(), createHandleImplementation()),
     handleDependencies,
   );
 
@@ -5600,7 +5613,7 @@ function CominsTableInner<TData, TGroup>(
       ownerRef: gestureOwnerRef,
       interactionRef: columnPointerInteractionRef,
       suppressedRef: suppressedSortClickRef,
-      gesture: { source, visibleColumnIds: visibleColumns.map((column) => column.id) },
+      gesture: { source },
       pointerId,
       pointerType,
       isMousePointer: pointerType === "mouse" || pointerType === "",
@@ -5722,7 +5735,8 @@ function CominsTableInner<TData, TGroup>(
     const rowDisabled = rowDisabledRef.current;
     if (!viewportContext && typeof rowDisabled === "function") {
       if (displayedRowIds) displayedRowIds.forEach((rowId, visibleIndex) => visibleIndexes.set(rowId, visibleIndex));
-      else projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
+      // 투영은 화면에 나온 행의 인덱스이므로 아직 그리지 않은 current의 행과 섞지 않는다.
+      else projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(state.rowIds[index], visibleIndex));
     }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
       const index = viewportContext ? getViewportIndex(payload.row) ?? -1 : payload.row.dataIndex;
@@ -5747,9 +5761,7 @@ function CominsTableInner<TData, TGroup>(
     })) };
   };
   /** 화면에 나온 행 순서. `current`에 아직 그리지 않은 정렬이나 행이 있으면 그것을 그렸을 때의 순서를 구한다. */
-  const getSelectionRowOrder = (latest: CominsTableState<TData> = state): readonly CominsRowId[] => {
-    // 그룹 표의 첫 렌더는 조정 전에 새 행을 이미 투영했으므로 그 뒤에 바뀐 정렬만 반영한다.
-    const current = rowsPendingRef.current && groupingRequested ? { ...state, sortModel: latest.sortModel } : latest;
+  const getSelectionRowOrder = (current: CominsTableState<TData> = state): readonly CominsRowId[] => {
     if (current.rows === state.rows && current.rowIds === state.rowIds && current.columns === state.columns && current.sortModel === state.sortModel) {
       return selectionRowIds;
     }
@@ -5786,7 +5798,9 @@ function CominsTableInner<TData, TGroup>(
     copiedRangeRef.current = null; copiedCellRef.current = null; copiedRowRef.current = null;
     if (target !== "rows" && viewportContext && current.selection.range && !isLoadedRange(current.selection.range.anchor.rowId, current.selection.range.focus.rowId)) return null;
     const rowOrder = getSelectionRowOrder(current);
-    const result = copySelectionData(getClipboardState(current, rowOrder), target, rowOrder);
+    // 그룹 표의 첫 렌더는 조정 전에 새 행을 그렸으므로 비활성 여부는 새 화면의 위치로 판단한다.
+    const displayedRowIds = rowsPendingRef.current && groupingRequested ? undefined : rowOrder;
+    const result = copySelectionData(getClipboardState(current, displayedRowIds), target, rowOrder);
     if (viewportContext && result?.target === "cells") {
       const ids = selectedCellValues(current, rowOrder).map(cell => cell.rowId);
       const indexes = ids.map(id => current.rowIds.indexOf(id));
@@ -5854,15 +5868,14 @@ function CominsTableInner<TData, TGroup>(
         const endRowId = editingRowIds[end];
         if (start < 0 || endRowId === undefined || !isLoadedCellRange(address.rowId, endRowId)) return;
       }
-      commitState((current) => {
-        // 시작 행이 지워졌으면 다음 행만 바꾸지 않는다.
-        if (!current.rowIds.includes(address.rowId)) return current;
-        const clipboardState = getClipboardState(current);
-        const next = copiedRangeRef.current
-          ? pasteCominsCellRange(clipboardState, address, copiedRangeRef.current, editingRowIds)
-          : pasteCominsCell(clipboardState, address, copiedCellRef.current);
-        return next === clipboardState ? current : { ...next, columns: current.columns };
-      });
+      const current = stateRef.current;
+      // 시작 행이 지워졌으면 다음 행만 바꾸지 않는다.
+      if (!current.rowIds.includes(address.rowId)) return;
+      const clipboardState = getClipboardState(current);
+      const next = copiedRangeRef.current
+        ? pasteCominsCellRange(clipboardState, address, copiedRangeRef.current, editingRowIds)
+        : pasteCominsCell(clipboardState, address, copiedCellRef.current);
+      if (next !== clipboardState && isCurrentEdit(current)) commitState({ ...next, columns: current.columns });
     }
   };
   const getCellAddressFromElement = (cell: HTMLElement | null | undefined): CominsCellAddress | null => {
@@ -6022,9 +6035,10 @@ function CominsTableInner<TData, TGroup>(
   /** 끌던 행을 현재 값으로 바꾼다. 화면이 아니라 전체 데이터에서 찾고, 사라졌으면 false를 돌려준다. */
   const refreshRowDragSource = (gesture: CominsRowDragGesture<TData>) => {
     const { row: previous, sourceRowId } = gesture;
-    const dataIndex = state.rowIds[previous.dataIndex] === sourceRowId
+    // NaN인 ID도 찾는다.
+    const dataIndex = Object.is(state.rowIds[previous.dataIndex], sourceRowId)
       ? previous.dataIndex
-      : state.rowIds.indexOf(sourceRowId);
+      : state.rowIds.findIndex((rowId) => rowId === sourceRowId || Object.is(rowId, sourceRowId));
     const row = state.rows[dataIndex];
 
     if (row === undefined) return false;
@@ -6035,6 +6049,7 @@ function CominsTableInner<TData, TGroup>(
         dataIndex, row, rowId: sourceRowId, visibleIndex: visibleIndex < 0 ? previous.index : visibleIndex,
       });
     }
+    gesture.sourceGroupId = groupingActive && rowGrouping ? rowGrouping.getRowGroupId(row, dataIndex) : undefined;
     return true;
   };
   const resolveCrossTableRowTarget = (
@@ -6314,6 +6329,21 @@ function CominsTableInner<TData, TGroup>(
         return ["rejected", "stale-target"];
       }
 
+      const { data, getRowId: getSourceRowId } = sourceSnapshot.endpoint;
+      const row = data.find((item, index) => getSourceRowId(item, index) === sourceRowId);
+      // 마지막 onRowDrag나 canTransfer가 정책을 바꿨을 수 있다.
+      if (row !== undefined && !(targetSnapshot.config.canTransfer?.({
+        kind: "row",
+        row,
+        sourceRowId,
+        sourceTableId: sourceSnapshot.endpoint.tableId,
+        targetGroupId: crossTarget.targetGroupId,
+        targetRowId: crossTarget.targetRowId,
+        targetTableId: targetSnapshot.endpoint.tableId,
+      }) ?? true)) {
+        return ["rejected", "invalid-target"];
+      }
+
       const rejectedConflict: {
         conflict?: CominsTableTransferConflict<TData, TGroup>;
       } = {};
@@ -6382,6 +6412,7 @@ function CominsTableInner<TData, TGroup>(
           ? undefined
           : current.rowIds[moveState.targetDataIndex],
       });
+      if (!isCurrentEdit(current)) return ["rejected", "stale-target"];
       const changed =
         current.rows.length !== next.rows.length ||
         current.rows.some((currentRow, index) => currentRow !== next.rows[index]);
@@ -6629,6 +6660,25 @@ function CominsTableInner<TData, TGroup>(
     autoScroll.stop();
     setMoveState(null);
   };
+  /** 마지막으로 확인한 뒤 canTransfer나 앱의 콜백이 정책을 바꿨을 수 있어 드롭할 때 다시 확인한다. */
+  const isGroupTransferAllowed = (
+    source: CominsTableTransferRegistrationSnapshot<TData, TGroup>["endpoint"],
+    { config, endpoint }: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
+    sourceGroupId: CominsRowId,
+    targetGroupId: CominsRowId | undefined,
+  ) => {
+    if (!config.canTransfer || !isCominsGroupedTransferEndpoint(source)) return true;
+    const group = source.groups.find((item) => source.getGroupId(item) === sourceGroupId);
+    return group === undefined || config.canTransfer({
+      group,
+      kind: "group",
+      rows: source.data.filter((row, dataIndex) => source.getRowGroupId(row, dataIndex) === sourceGroupId),
+      sourceGroupId,
+      sourceTableId: source.tableId,
+      targetGroupId,
+      targetTableId: endpoint.tableId,
+    });
+  };
   const dropRowGroup = (
     sourceGroupId: CominsRowId,
     moveState: CominsRowGroupMoveState | null,
@@ -6653,6 +6703,7 @@ function CominsTableInner<TData, TGroup>(
       ) {
         return;
       }
+      if (!isGroupTransferAllowed(sourceSnapshot.endpoint, targetSnapshot, sourceGroupId, crossTarget.targetGroupId)) return;
 
       const rejectedConflict: {
         conflict?: CominsTableTransferConflict<TData, TGroup>;
@@ -6962,7 +7013,7 @@ function CominsTableInner<TData, TGroup>(
       try {
         const current = stateRef.current, clipboardState = getClipboardState(current);
         const next = fillCominsCellRange(clipboardState, { source, target }, editingRowIds);
-        if (next === clipboardState) return false;
+        if (next === clipboardState || !isCurrentEdit(current)) return false;
         commitState({ ...next, columns: current.columns });
         return true;
       } catch (error) { reportClipboardError(error); return false; }
@@ -6997,7 +7048,7 @@ function CominsTableInner<TData, TGroup>(
       }
       const clipboardState = getClipboardState(current);
       const next = pasteCominsText(clipboardState, target, text, editingRowIds);
-      if (next !== clipboardState) commitState({ ...next, columns: current.columns });
+      if (next !== clipboardState && isCurrentEdit(current)) commitState({ ...next, columns: current.columns });
     } catch (error) { reportClipboardError(error); }
   };
 
@@ -7127,6 +7178,7 @@ function CominsTableInner<TData, TGroup>(
       selectRowFromInteraction,
       onClickRow,
       commitState,
+      stateRef,
       acceptsRowChanges,
       isCurrentRow,
       lastRowAnchorRef,
@@ -7248,6 +7300,8 @@ function CominsTableInner<TData, TGroup>(
           hasResizeTarget,
           suppressSortClickAfterResize,
         }}
+        changeCallbacks={changeCallbacks}
+        changeCallbacksRef={changeCallbacksRef}
         domUpdatingRef={domUpdatingRef}
         ownerRef={gestureOwnerRef}
       />
@@ -7534,9 +7588,11 @@ function CominsTreeTableInner<TData>(
     return () => { toggleOwner.current = null; };
   }, [data, getRowId, initialDefaultExpandAll, onChangeData]);
 
+  const items = useMemo(() => getCominsTreeItems(data), [data]);
   const treeContext = useMemo<CominsTreeRenderContext<TData>>(
     () => ({
       drag: treeDrag,
+      items,
       entriesByRowId,
       onExpand: (nodeIds) => {
         const nextData = setCominsTreeExpansion(data, nodeIds, true, getRowId, initialDefaultExpandAll);
@@ -7557,7 +7613,7 @@ function CominsTreeTableInner<TData>(
       treeColumnId,
       slots: treeSlots,
     }),
-    [data, entriesByRowId, getRowId, initialDefaultExpandAll, onChangeData, props.summary, treeColumnId, treeDrag, treeSlots],
+    [data, entriesByRowId, getRowId, initialDefaultExpandAll, items, onChangeData, props.summary, treeColumnId, treeDrag, treeSlots],
   );
   const handleFlatDataChange = (nextRows: TData[]) => {
     let nextTree: readonly CominsTreeNode<TData>[] = data;
@@ -7731,7 +7787,6 @@ const CominsLifetime = Object.freeze({
   createColumnInteractionCleanupEffect,
   createCominsLazyLoadCleanup,
   createCominsLazyLoadSettledHandler,
-  useCommittedTableChangeCallbacks,
   observeCominsFontChanges,
   createCominsRowFontChangeHandler,
   observeCominsViewport,
