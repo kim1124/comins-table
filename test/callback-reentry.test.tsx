@@ -353,6 +353,33 @@ describe.each([false, true])("application callbacks and effects that change the 
     expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(change ? { result: "rejected", reason: "stale-target" } : { result: "moved" }));
   });
 
+  it.each([["A", "A", "A", 1], ["B", "A", "A", 0], ["B", "A", "B", 0], ["A", "A", "B", 0]] as const)(
+    "transfers a group only when its row stays in the group before canTransfer (%s), after it (%s), and after resolveConflict (%s)", (before, checked, resolved, count) => {
+      const transferred = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
+      const source = rows("a"), target = rows("t"), sourceGroups = grouping("A"), targetGroups = grouping("A B");
+      let setMember!: (group: string) => void, calls = Infinity;
+      const canTransfer = () => { if (calls-- === 0) flushSync(() => setMember(checked)); return true; };
+      const resolveConflict = vi.fn(() => { flushSync(() => setMember(resolved)); return "overwrite" as const; });
+      function App() {
+        const [member, set] = useState<string>(before);
+        const [, update] = useState(0);
+        setMember = group => { set(group); update(value => value + 1); };
+        const common = { columns, getRowId };
+        return <>
+          <CominsTable {...{ ...common, "data-testid": "source", data: source, rowGrouping: { ...sourceGroups, getRowGroupId: () => "A" }, tableTransfer: { coordinator, scope: "x", tableId: "source" } } as never} />
+          <CominsTable {...{ ...common, "data-testid": "target", data: target, rowGrouping: { ...targetGroups, getRowGroupId: (row: Row) => row.id === "a" ? member : "A" }, tableTransfer: { coordinator, canTransfer, resolveConflict, scope: "x", tableId: "target" } } as never} />
+        </>;
+      }
+      render(<App />);
+      hit = () => find("group-row-A", "target");
+      fire(find("group-drag-handle-A", "source"), "pointerdown");
+      fire(window, "pointermove");
+      calls = 1;
+      fire(window, "pointerup");
+      expect(resolveConflict).toHaveBeenCalled();
+      expect(transferred).toHaveBeenCalledTimes(count);
+    });
+
   it.each([true, false])("transfers a group only when the target still puts its rows in that group (changed: %s)", change => {
     const transferred = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
     const source = rows("a b"), target = rows("t"), sourceGroups = grouping("A"), targetGroups = grouping("A B");
@@ -548,6 +575,54 @@ describe.each([false, true])("application callbacks and effects that change the 
     render(table(true));
     expect(attempt).toHaveReturnedWith(allowed);
     expect(changed).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
+
+  it.each(["fill", "paste"])("keeps a %s in the commit that removes only a hidden column", by => {
+    const changed = vi.fn(), ref = createRef<CominsTableRef<Row>>(), data = rows("a b");
+    const table = (removed: boolean) => <CominsTable {...{ ref, columns: removed ? [columns[0]] : [columns[0], { ...columns[1], hidden: true }], data, getRowId, onChangeData: changed, fillHandle: true, clipboardPaste: true } as never} />;
+    render(table(false));
+    expect(find("cell-a-id")).toBeNull();
+    fire(find("cell-a-name"), "click");
+    fire(find("cell-b-name"), "click", { shiftKey: true });
+    const { fillSelection } = ref.current!;
+    const attempt = vi.fn(() => { if (by === "fill") fillSelection("down"); else paste("cell-a-name", "P"); });
+    hooks.parent = attempt;
+    render(table(true));
+    expect(attempt).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it.each(["fill", "paste"])("discards a %s whose callback removes a column", by => {
+    const changed = vi.fn(), ref = createRef<CominsTableRef<Row>>(), data = rows("a b");
+    let remove = () => {};
+    const callback = vi.fn(() => remove());
+    const all = [{ ...columns[0], cell: { validateFill: () => { callback(); return true; }, parseClipboard: ({ text }: { text: string }) => { callback(); return text; } } }, columns[1]];
+    function App() {
+      const [current, set] = useState(all);
+      remove = () => flushSync(() => set(all.slice(0, 1)));
+      return <CominsTable {...{ ref, columns: current, data, getRowId, onChangeData: changed, fillHandle: true, clipboardPaste: true } as never} />;
+    }
+    render(<App />);
+    fire(find("cell-a-name"), "click");
+    fire(find("cell-b-id"), "click", { shiftKey: true });
+    act(() => { if (by === "fill") expect(ref.current!.fillSelection("down")).toBe(false); else paste("cell-a-name", "P\tQ"); });
+    expect(callback).toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("does not paste copied cells with Ctrl+V in the commit that removes one of their columns", () => {
+    const changed = vi.fn(), data = rows("a b");
+    const table = (removed: boolean) => <CominsTable {...{ columns: removed ? [columns[0]] : columns, data, getRowId, onChangeData: changed } as never} />;
+    const press = (id: string, value: string) => find(id).dispatchEvent(new KeyboardEvent("keydown", { key: value, ctrlKey: true, bubbles: true, cancelable: true }));
+    render(table(false));
+    fire(find("cell-a-name"), "click");
+    fire(find("cell-a-id"), "click", { shiftKey: true });
+    act(() => { press("cell-a-name", "c"); });
+    const attempt = vi.fn(() => { press("cell-b-name", "v"); });
+    hooks.parent = attempt;
+    render(table(true));
+    expect(attempt).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
   });
 
   it.each(["fill", "paste"])("does not %s over columns from a parent's layout effect in the commit that removes one of them", by => {

@@ -5764,7 +5764,7 @@ function CominsTableInner<TData, TGroup>(
   const hasRemovedColumn = () => {
     if (stateInputRef.current.columns === columnsRef.current) return false;
     const latest = new Set(normalizeColumns(columnsRef.current).map(column => column.id));
-    return stateRef.current.columns.some(column => !latest.has(column.id));
+    return editingColumnIds.some(id => !latest.has(id));
   };
   const getClipboardState = (
     current: CominsTableState<TData>, displayedRowIds?: readonly CominsRowId[],
@@ -6343,18 +6343,17 @@ function CominsTableInner<TData, TGroup>(
       return hasSameCominsRows(endpoint.data, latest.endpoint.data, false) && hasSameCominsRows(groups, latestGroups, false) &&
         hasSameCominsTransferIdentities(endpoint, latest.endpoint);
     });
-  /** 옮긴 행도 대상 표의 최신 함수가 같은 ID와 그룹으로 읽어야 한다. */
+  /** 옮긴 행도 대상 표의 최신 함수가 앞선 확인 때마다와 같은 ID와 그룹으로 읽어야 한다. */
   const isCurrentTransferResult = (
     { target }: CominsTableTransferResult<TData, TGroup>,
     source: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
-    { endpoint, ...snapshot }: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
-  ) => {
-    if (!isUnchangedTransfer(source, { endpoint, ...snapshot })) return false;
+    ...targets: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]
+  ) => isUnchangedTransfer(source, ...targets) && targets.every(({ endpoint }) => {
     const latest = getRegisteredTransferSnapshot(endpoint.tableId)!.endpoint;
     return hasSameCominsTransferIdentities(endpoint, isCominsGroupedTransferEndpoint(latest)
       ? { ...latest, data: target.data, groups: target.groups ?? latest.groups }
       : { ...latest, data: target.data });
-  };
+  });
   const dropDraggedRow = (
     { sourceGroupId, sourceRowId }: CominsRowDragGesture<TData>,
     moveState: CominsRowMoveState | null,
@@ -6426,7 +6425,7 @@ function CominsTableInner<TData, TGroup>(
         targetRowId: crossTarget.targetRowId,
       });
 
-      if (result && !isCurrentTransferResult(result, sourceSnapshot, checkedTarget)) return ["rejected", "stale-target"];
+      if (result && !isCurrentTransferResult(result, sourceSnapshot, checkedTarget, targetSnapshot)) return ["rejected", "stale-target"];
       if (result && publishCrossTableTransfer(result, targetSnapshot.instanceId, "row", sourceRowId)) {
         return ["moved", "drop"];
       }
@@ -6799,7 +6798,7 @@ function CominsTableInner<TData, TGroup>(
       });
 
       if (result) {
-        if (!isCurrentTransferResult(result, sourceSnapshot, checkedTarget)) return;
+        if (!isCurrentTransferResult(result, sourceSnapshot, checkedTarget, targetSnapshot)) return;
         publishCrossTableTransfer(result, targetSnapshot.instanceId, "group", sourceGroupId);
       } else if (rejectedConflict.conflict) {
         const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
