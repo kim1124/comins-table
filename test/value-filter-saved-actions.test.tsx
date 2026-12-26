@@ -94,8 +94,19 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
     const rule: CominsColumnFilterRule = { columnId: "name", operator: "equals", value: "a" };
     model = [rule];
     show();
-    act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.clear(); });
+    act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.clear(); saved.actions.setQuery("zz"); saved.actions.close(); });
     expect(changed).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
+    model = [];
+    show();
+    expect(params.query).toBe("");
+  });
+  it("keeps search and close in a read-only panel", () => {
+    show(undefined, true, true);
+    act(() => params.actions.setQuery("b"));
+    expect(params.query).toBe("b");
+    act(() => params.actions.close());
+    expect(closed).toHaveBeenCalledExactlyOnceWith(null);
   });
   it("does nothing after the table is removed", () => {
     show();
@@ -123,11 +134,13 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
     const run = () => act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.close(); });
     show(undefined, true, false, "hidden");
     run();
+    act(() => saved.actions.setQuery("zz"));
     show(rows("abcd"), true, false, "hidden");
     run();
     expect(changed).not.toHaveBeenCalled();
     expect(closed).not.toHaveBeenCalled();
     show(rows("abcd"), true, false, "visible");
+    expect(params.query).toBe("");
     run();
     expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c", "d"] }]);
     expect(closed).toHaveBeenCalledOnce();
