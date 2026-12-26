@@ -71,7 +71,8 @@ export function assessLongRunHeap(samples: readonly LongRunSample[], elapsedMs: 
     return [name, { heaps, slopes, average, growth }];
   }));
   // 표본 하나의 저점은 GC 시점에 따라 생긴다. 두 번 이상 관측된 낮은 수준만 본다.
-  // 기울기는 구간 중앙이 아니라 floor 표본끼리의 주기 차이로 나눈다. 구간이 겹치지 않아 차이는 60주기 이상이다.
+  // 기울기는 구간 중앙이 아니라 floor 표본끼리의 주기 차이로 나눈다. 40분 실행은 구간 사이가 5분 비어 5초 간격이면 차이가 60주기 이상이다.
+  // 차이가 작아도 분모를 늘리지 않는다. 늘리면 실제 누수의 기울기가 희석된다.
   const picks = windows.map(items => [...items].sort((a, b) => a.sample.heap - b.sample.heap)[1]!);
   const floors = picks.map(({ sample }) => sample.heap);
   const floorSlope = (from: number, to: number) => (floors[to]! - floors[from]!) / (picks[to]!.index - picks[from]!.index);
@@ -125,25 +126,48 @@ export function assessLongRunLatency(samples: readonly LongRunLatency[], elapsed
 /**
  * 가상 스크롤 지연. scrollTop 대입부터 네이티브 scroll까지는 제품이 할 일이 없는 frame 대기라 뺀다.
  * 그 사이에 React 커밋이 있었거나 네이티브 scroll이 없으면 대기에 제품 작업이 섞였을 수 있어 판정하지 않는다.
+ * 커밋은 시각이 아니라 두 시점의 누적 수로 비교한다. 브라우저 시계는 뭉개져서 앞뒤 커밋의 시각이 같을 수 있다.
  */
-export function computeScrollLatency(input: { start: number; acted: number; nativeScrollAt?: number; end: number; gapCommits: number }): LongRunMeasurement {
-  const { start, acted, nativeScrollAt, end, gapCommits } = input;
-  if (gapCommits > 0) return { value: Number.NaN, reason: "commit before native scroll" };
-  if (nativeScrollAt === undefined || !(nativeScrollAt >= acted) || !(end >= nativeScrollAt)) return { value: Number.NaN, reason: "native scroll not observed before the end" };
+export function computeScrollLatency(input: { start: number; acted: number; nativeScrollAt?: number; end: number; commitsAtActed: number; commitsAtScroll?: number }): LongRunMeasurement {
+  const { start, acted, nativeScrollAt, end, commitsAtActed, commitsAtScroll } = input;
+  if (commitsAtScroll !== undefined && commitsAtScroll !== commitsAtActed) return { value: Number.NaN, reason: "commit before native scroll" };
+  if (commitsAtScroll === undefined || nativeScrollAt === undefined || !(nativeScrollAt >= acted) || !(end >= nativeScrollAt)) return { value: Number.NaN, reason: "native scroll not observed before the end" };
   return { value: acted - start + end - nativeScrollAt };
 }
 
 /** 자동 높이 지연. 대상 행의 크기 변화가 전달된 뒤, 커밋이 두 frame 동안 멈추기 전 마지막 React 커밋(layout 포함)까지 잰다. */
 export function computeAutoHeightLatency(input: { start: number; h0: number; h1: number; resizeAt?: number; commits: readonly number[]; windowChanged: boolean; settled: boolean }): LongRunMeasurement {
   const { start, h0, h1, resizeAt, commits, windowChanged, settled } = input;
-  if (!settled) return { value: Number.NaN, reason: "table did not settle" };
   if (!(Math.abs(h1 - h0) > 0.5)) return { value: Number.NaN, reason: "row height did not change" };
   if (resizeAt === undefined) return { value: Number.NaN, reason: "row resize not observed" };
   const after = commits.filter(time => time > resizeAt);
   if (!after.length) return { value: Number.NaN, reason: "no commit after the row resize" };
+  // 앞 단계가 빠져도 멈추지 못한 것으로 끝나므로, 앞 단계의 사유를 먼저 본다.
+  if (!settled) return { value: Number.NaN, reason: "table did not settle" };
   // 커밋만으로는 어느 컴포넌트가 바뀌었는지 모른다. 크기 변화 뒤 Table이 렌더하는 행 범위가 바뀌어야 높이 인덱스에 반영된 것으로 본다.
   if (!windowChanged) return { value: Number.NaN, reason: "table window did not change" };
   return { value: Math.max(...after) - start };
+}
+
+/** 한 주기에서 잴 수 없던 조작과 사유. 도중에 끊긴 주기(finished=false)는 실행하지 못한 조작을 누락으로 세지 않는다. */
+export function explainUnmeasured(input: { latencies: Record<string, number>; reasons: Record<string, string>; names: readonly string[]; finished: boolean }): Record<string, string> {
+  const { latencies, reasons, names, finished } = input;
+  const found = { ...reasons };
+  for (const name of new Set([...names, ...Object.keys(latencies)])) {
+    if (!names.includes(name)) found[name] ??= "not in the interaction list";
+    else if (!Object.hasOwn(latencies, name)) { if (finished) found[name] ??= "not measured"; }
+    else if (!(Number.isFinite(latencies[name]) && latencies[name]! > 0)) found[name] ??= "latency is not a positive number";
+  }
+  return found;
+}
+
+/** 실행 뒤 번들이 시작 때와 다르거나 읽을 수 없으면 사유를 돌려준다. */
+export function findBundleProblem(before: unknown, read: () => unknown): string | undefined {
+  try {
+    return JSON.stringify(read()) !== JSON.stringify(before) ? "Bundle files changed during the run" : undefined;
+  } catch (error) {
+    return `Bundle files unreadable after the run: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 /** macOS `pmset -g batt`와 `pmset -g therm`의 출력에서 측정 조건이 깨진 이유를 찾는다. */
@@ -151,8 +175,8 @@ export function findPowerProblems(state: string) {
   if (state.includes(longRunPowerUnavailable)) return ["Power state unavailable"];
   const problems: string[] = [];
   if (!state.includes("'AC Power'")) problems.push("Not on AC power");
-  for (const [line, kind] of state.matchAll(/^.*CPU_(Speed|Scheduler)_Limit.*$/gmu)) {
-    const value = /^\s*CPU_(?:Speed|Scheduler)_Limit\s*=\s*(\d+)\s*$/u.exec(line)?.[1];
+  for (const [line, kind] of state.matchAll(/^.*CPU_(Speed|Scheduler)_Limit.*$/gimu)) {
+    const value = /^\s*CPU_(?:Speed|Scheduler)_Limit\s*=\s*(\d+)\s*$/iu.exec(line)?.[1];
     if (value === undefined) problems.push("CPU limit unreadable");
     else if (Number(value) < 100) problems.push(`CPU ${kind!.toLowerCase()} limited to ${value}%`);
   }
@@ -171,7 +195,9 @@ export function finalizeLongRunVerdict<T extends { status: LongRunStatus; errors
   const errors = [...findLatencyKeyErrors(samples, names)];
   const unmeasured = samples.filter(sample => names.some(name => !Number.isFinite(readLatency(sample, name)) || readLatency(sample, name) <= 0)).length;
   if (unmeasured) errors.push(`${unmeasured} samples have an unmeasured interaction`);
-  errors.push(...new Set(power.flatMap(findPowerProblems)));
+  // 기록이 하나도 없으면 문제가 없는 것이 아니라 확인하지 못한 것이다.
+  if (!samples.length) errors.push("No interaction sample");
+  errors.push(...new Set(power.length ? power.flatMap(findPowerProblems) : ["Power state unavailable"]));
   if (trial) errors.push("Trial run is not evidence");
   const added = errors.filter(error => !assessed.errors.includes(error));
   return added.length ? { ...assessed, status: "INVALID", errors: [...assessed.errors, ...added] } : assessed;

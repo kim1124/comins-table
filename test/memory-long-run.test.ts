@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, finalizeLongRunVerdict, findPowerProblems, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile } from "./playwright/helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findPowerProblems, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile } from "./playwright/helpers/memory-long-run";
 
 const minute = 60_000, forty = 40 * minute, sixty = 60 * minute;
 const heapRun = (heap: (index: number) => number, extra: (index: number) => Partial<{ nodes: number; listeners: number }> = () => ({})) =>
@@ -136,6 +136,8 @@ it("reports broken power and thermal conditions", () => {
   expect(findPowerProblems(`${normal}\nCPU_Scheduler_Limit = `)).toEqual(["CPU limit unreadable"]);
   expect(findPowerProblems(`${normal}\nCPU_Speed_Limit`)).toEqual(["CPU limit unreadable"]);
   expect(findPowerProblems(`${normal}\nCPU_Speed_Limit 100`)).toEqual(["CPU limit unreadable"]);
+  // 표기의 대소문자가 달라도 제한 값을 놓치지 않는다.
+  expect(findPowerProblems("Now drawing from 'AC Power'\ncpu_speed_limit = 50")).toEqual(["CPU speed limited to 50%"]);
   expect(findPowerProblems(`${longRunPowerUnavailable} pmset -g therm: timeout`)).toEqual(["Power state unavailable"]);
 });
 
@@ -157,16 +159,39 @@ describe("long-run final verdict", () => {
   it("invalidates broken or unreadable power state", () => {
     expect(finalizeLongRunVerdict({ assessed: pass, power: [...power, `${longRunPowerUnavailable} pmset -g batt: failed`], trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
   });
+  it("invalidates a run without any power record or interaction sample", () => {
+    expect(finalizeLongRunVerdict({ assessed: pass, power: [], trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: [], names })).toMatchObject({ status: "INVALID", errors: ["No interaction sample"] });
+  });
+  it("reports bundles that changed or cannot be read", () => {
+    expect(findBundleProblem({ a: 1 }, () => ({ a: 1 }))).toBeUndefined();
+    expect(findBundleProblem({ a: 1 }, () => ({ a: 2 }))).toBe("Bundle files changed during the run");
+    expect(findBundleProblem({ a: 1 }, () => { throw new Error("ENOENT"); })).toBe("Bundle files unreadable after the run: ENOENT");
+  });
 });
 
 describe("long-run interaction boundaries", () => {
+  it("names the interaction behind every unusable value", () => {
+    const explain = (latencies: Record<string, number>, reasons: Record<string, string> = {}, finished = true) => explainUnmeasured({ latencies, reasons, names, finished });
+    expect(explain({ sort: 1, scroll: 2 })).toEqual({});
+    expect(explain({ sort: 0, scroll: -1 })).toEqual({ sort: "latency is not a positive number", scroll: "latency is not a positive number" });
+    expect(explain({ sort: Number.NaN, scroll: 2 }, { sort: "did not settle" })).toEqual({ sort: "did not settle" });
+    expect(explain({ sort: 1, extra: 1 })).toEqual({ scroll: "not measured", extra: "not in the interaction list" });
+    // 도중에 끊긴 주기는 실행하지 못한 조작을 누락으로 적지 않는다.
+    expect(explain({ sort: 0 }, {}, false)).toEqual({ sort: "latency is not a positive number" });
+  });
   it("adds the scroll assignment to the work after the native scroll", () => {
-    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 16.7, end: 22.5, gapCommits: 0 }).value).toBeCloseTo(5.9);
+    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 16.7, end: 22.5, commitsAtActed: 0, commitsAtScroll: 0 }).value).toBeCloseTo(5.9);
   });
   it("does not subtract a wait that held product work", () => {
-    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 16.7, end: 22.5, gapCommits: 1 })).toMatchObject({ value: Number.NaN, reason: "commit before native scroll" });
-    expect(computeScrollLatency({ start: 0, acted: 0.1, end: 22.5, gapCommits: 0 }).value).toBeNaN();
-    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 23, end: 22.5, gapCommits: 0 }).value).toBeNaN();
+    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 16.7, end: 22.5, commitsAtActed: 0, commitsAtScroll: 1 })).toMatchObject({ value: Number.NaN, reason: "commit before native scroll" });
+    expect(computeScrollLatency({ start: 0, acted: 0.1, end: 22.5, commitsAtActed: 0 }).value).toBeNaN();
+    expect(computeScrollLatency({ start: 0, acted: 0.1, nativeScrollAt: 23, end: 22.5, commitsAtActed: 0, commitsAtScroll: 0 }).value).toBeNaN();
+  });
+  // 브라우저 시계가 뭉개져 대기 구간의 길이가 0으로 보여도 그 사이의 커밋은 순서로 드러난다.
+  it("finds a commit in the wait even when the clock does not advance", () => {
+    expect(computeScrollLatency({ start: 100, acted: 100, nativeScrollAt: 100, end: 105, commitsAtActed: 2, commitsAtScroll: 3 })).toMatchObject({ value: Number.NaN, reason: "commit before native scroll" });
+    expect(computeScrollLatency({ start: 100, acted: 100, nativeScrollAt: 100, end: 105, commitsAtActed: 2, commitsAtScroll: 2 }).value).toBe(5);
   });
   it("ends automatic height at the last commit after the row resize", () => {
     expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2, 7.5, 8.4], windowChanged: true, settled: true }).value).toBe(8.4);
@@ -176,6 +201,10 @@ describe("long-run interaction boundaries", () => {
     expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2, 7.5], windowChanged: true, settled: true }).value).toBeNaN();
     expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2, 7.5], windowChanged: true, settled: false })).toMatchObject({ value: Number.NaN, reason: "table did not settle" });
     expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2], windowChanged: true, settled: true }).value).toBeNaN();
+    // 앞 단계가 빠져 멈추지 못한 실행은 그 단계를 사유로 남긴다.
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 79, commits: [4.2], windowChanged: false, settled: false }).reason).toBe("row height did not change");
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, commits: [4.2], windowChanged: false, settled: false }).reason).toBe("row resize not observed");
+    expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2], windowChanged: false, settled: false }).reason).toBe("no commit after the row resize");
     // 다른 컴포넌트의 커밋만 있고 Table의 가상 범위가 바뀌지 않았으면 높이 반영을 확인한 것이 아니다.
     expect(computeAutoHeightLatency({ start: 0, h0: 79, h1: 139, resizeAt: 4.7, commits: [4.2, 7.5], windowChanged: false, settled: true })).toMatchObject({ value: Number.NaN, reason: "table window did not change" });
   });

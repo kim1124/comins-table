@@ -7,7 +7,7 @@ import { chromium, expect, test } from "@playwright/test";
 import { exerciseColumnGroupLayout } from "../helpers/column-group-layout-workload";
 import { createLoadingWorkload } from "../helpers/memory-loading-workload";
 import { noOptimizerArgs } from "../helpers/memory-growth";
-import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, finalizeLongRunVerdict, longRunLatencyNames, longRunPowerUnavailable, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, longRunLatencyNames, longRunPowerUnavailable, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
 import { injectedByteLeakLength } from "../helpers/memory-sustained";
 import { readBrowserBundleEvidence } from "../helpers/memory-runtime";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
@@ -155,15 +155,19 @@ async function runLong(mode: Mode, baseURL: string) {
           return row !== undefined && row.height > 0 && row.top < view.bottom && row.bottom > view.top;
         };
         if (visible()) throw new Error(`Long-run interaction already settled: ${until}`);
-        let nativeScrollAt: number | undefined, observer: MutationObserver | undefined, timer: ReturnType<typeof setTimeout> | undefined;
-        const capture = (event: Event) => { if (event.isTrusted && event.target === element) nativeScrollAt ??= performance.now(); };
+        let nativeScrollAt: number | undefined, commitsAtScroll: number | undefined, observer: MutationObserver | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+        const capture = (event: Event) => {
+          if (!event.isTrusted || event.target !== element || nativeScrollAt !== undefined) return;
+          nativeScrollAt = performance.now();
+          commitsAtScroll = probe.count;
+        };
         window.addEventListener("scroll", capture, true);
         probe.commits.length = 0;
         probe.armed = true;
         try {
           const start = performance.now();
           element.scrollTop = element.scrollHeight;
-          const acted = performance.now();
+          const acted = performance.now(), commitsAtActed = probe.count;
           // DOM 변경 없이 위치만 바뀌는 경우도 놓치지 않게 frame마다도 확인한다.
           let polling = true;
           const settled = visible() || await new Promise<boolean>(resolve => {
@@ -176,8 +180,7 @@ async function runLong(mode: Mode, baseURL: string) {
           polling = false;
           document.body.getBoundingClientRect();
           const end = settled ? performance.now() : Number.NaN;
-          const gapCommits = probe.commits.filter(time => time > acted && (nativeScrollAt === undefined || time < nativeScrollAt)).length;
-          return { start, acted, nativeScrollAt, end, gapCommits };
+          return { start, acted, nativeScrollAt, end, commitsAtActed, commitsAtScroll };
         } finally {
           probe.armed = false;
           window.removeEventListener("scroll", capture, true);
@@ -348,9 +351,10 @@ async function runLong(mode: Mode, baseURL: string) {
     const heaps: LongRunSample[] = [], interactions: LongRunLatency[] = [];
     // INVALID 원인을 result.json에서 바로 볼 수 있게 측정 불가 사유를 조작별로 센다.
     const unmeasured: Record<string, number> = {};
-    // 조작이 도중에 실패한 주기의 사유도 남도록 센 뒤에는 비운다.
-    const countUnmeasured = (prefix = "") => {
-      for (const [name, reason] of Object.entries(reasons)) unmeasured[`${prefix}${name}: ${reason}`] = (unmeasured[`${prefix}${name}: ${reason}`] ?? 0) + 1;
+    // 조작이 도중에 실패한 주기의 사유도 남도록 센 뒤에는 비운다. 비우지 않으면 다음 확인이 실패했을 때 같은 주기를 두 번 센다.
+    const countUnmeasured = (prefix = "", finished = true) => {
+      for (const [name, reason] of Object.entries(explainUnmeasured({ latencies, reasons, names: longRunLatencyNames, finished }))) unmeasured[`${prefix}${name}: ${reason}`] = (unmeasured[`${prefix}${name}: ${reason}`] ?? 0) + 1;
+      latencies = {};
       reasons = {};
     };
     let warming = true;
@@ -380,24 +384,24 @@ async function runLong(mode: Mode, baseURL: string) {
     }
     } catch (error) {
       aborted = error instanceof Error ? error.message : String(error);
-      countUnmeasured(warming ? "warmup " : "");
+      countUnmeasured(warming ? "warmup " : "", false);
     }
     const elapsedMs = performance.now() - start;
     const reloaded = await page.evaluate(() => performance.timeOrigin).then(value => value !== origin, () => true);
-    const bundlesChanged = JSON.stringify(readBrowserBundleEvidence()) !== JSON.stringify(bundles);
+    const bundleProblem = findBundleProblem(bundles, () => readBrowserBundleEvidence());
     power.push({ at: elapsedMs, state: await readPower() });
     const assessed = mode === "latency" ? assessLongRunLatency(interactions, elapsedMs, requiredMs, longRunLatencyNames) : assessLongRunHeap(heaps, elapsedMs, requiredMs);
     // 조작이 빠졌거나 잴 수 없었던 실행, 전원이나 열 조건이 깨졌거나 확인할 수 없는 실행, 예행은 합격도 불합격도 아니다.
     const finalized = finalizeLongRunVerdict({ assessed, power: power.map(item => item.state), trial: trialMs !== undefined, samples: interactions, names: longRunLatencyNames });
     // 워밍업 표본은 판정에 들어가지 않으므로 그때 잴 수 없던 조작은 따로 INVALID 사유로 남긴다.
     const warmupProblems = Object.keys(unmeasured).filter(key => key.startsWith("warmup "));
-    const runErrors = [warmupProblems.length > 0 && `Unmeasured interaction during warmup: ${warmupProblems.join(", ")}`, aborted && `Run aborted: ${aborted}`, reloaded && "The document reloaded", bundlesChanged && "Bundle files changed during the run"].filter((item): item is string => Boolean(item));
+    const runErrors = [warmupProblems.length > 0 && `Unmeasured interaction during warmup: ${warmupProblems.join(", ")}`, aborted && `Run aborted: ${aborted}`, reloaded && "The document reloaded", bundleProblem].filter((item): item is string => Boolean(item));
     const verdict = runErrors.length ? { ...finalized, status: "INVALID" as const, errors: [...finalized.errors, ...runErrors] } : finalized;
     await writeFile(path.join(directory, "result.json"), JSON.stringify({ ...config, finishedAt: new Date().toISOString(), elapsedMs, cycles: interactions.length, verdict, unmeasured, power, errors }, null, 2));
     console.log(`${mode} verdict ${JSON.stringify(verdict)}`);
     expect(aborted, "The run must finish every cycle").toBeUndefined();
     expect(reloaded, "The document must not reload").toBe(false);
-    expect(bundlesChanged, "Bundle files changed during the run").toBe(false);
+    expect(bundleProblem, "Bundle files must stay the same during the run").toBeUndefined();
     await loading.dispose();
     return verdict;
   } finally {
