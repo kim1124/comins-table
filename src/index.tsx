@@ -5760,11 +5760,12 @@ function CominsTableInner<TData, TGroup>(
       commitState((current) => pasteCominsRow(current, copiedRowRef.current!, { mode: "insert-after", targetRowId: entry.rowId }));
     }
   };
-  /** 새 columns에서 빠진 열이 아직 화면에 있으면 편집하지 않는다. */
+  /** 새 columns에서 빠진 열이 아직 화면이나 편집할 상태에 보이면 편집하지 않는다. */
   const hasRemovedColumn = () => {
     if (stateInputRef.current.columns === columnsRef.current) return false;
     const latest = new Set(normalizeColumns(columnsRef.current).map(column => column.id));
-    return editingColumnIds.some(id => !latest.has(id));
+    return editingColumnIds.some(id => !latest.has(id)) ||
+      getCominsVisibleColumns(stateRef.current).some(column => !latest.has(column.id));
   };
   const getClipboardState = (
     current: CominsTableState<TData>, displayedRowIds?: readonly CominsRowId[],
@@ -6349,8 +6350,9 @@ function CominsTableInner<TData, TGroup>(
     source: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
     ...targets: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]
   ) => isUnchangedTransfer(source, ...targets) && targets.every(({ endpoint }) => {
-    const latest = getRegisteredTransferSnapshot(endpoint.tableId)!.endpoint;
-    return hasSameCominsTransferIdentities(endpoint, isCominsGroupedTransferEndpoint(latest)
+    // 앞선 비교가 부른 앱의 함수가 대상 표를 없앴을 수 있다.
+    const latest = getRegisteredTransferSnapshot(endpoint.tableId)?.endpoint;
+    return !!latest && hasSameCominsTransferIdentities(endpoint, isCominsGroupedTransferEndpoint(latest)
       ? { ...latest, data: target.data, groups: target.groups ?? latest.groups }
       : { ...latest, data: target.data });
   });
