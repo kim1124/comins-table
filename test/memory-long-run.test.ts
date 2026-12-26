@@ -71,7 +71,7 @@ describe("long-run memory verdict", () => {
     expect(result.levels?.floor).toMatchObject({ average: 80, minimums: [6_680_000, 6_694_400, 6_708_800] });
   });
   it("ignores a single deep dip in a later window", () => {
-    expect(assessLongRunHeap(heapRun(index => index === 300 ? 6_690_000 : 6_722_508), forty, forty).status).toBe("PASS");
+    expect(assessLongRunHeap(heapRun(index => index === 200 ? 6_690_000 : 6_722_508), forty, forty).status).toBe("PASS");
   });
   it("does not pass a short, sparse, or invalid run", () => {
     expect(assessLongRunHeap(heapRun(() => 1), forty - 1, forty).status).toBe("INVALID");
@@ -145,23 +145,34 @@ describe("long-run final verdict", () => {
   const pass = { status: "PASS" as const, errors: [] as string[], failures: [] as string[] };
   const power = ["Now drawing from 'AC Power'\nNote: No thermal warning level has been recorded"];
   const samples = (latencies: Record<string, number>) => [{ at: 0, latencies }, { at: 5000, latencies }];
+  const finished = { reloaded: false, warmupProblems: [], pageErrors: [] };
+  it.each([
+    ["an aborted run", { aborted: "click failed" }, "Run aborted: click failed"],
+    ["an aborted run without a message", { aborted: "" }, "Run aborted: no message"],
+    ["a reloaded document", { reloaded: true }, "The document reloaded"],
+    ["changed bundles", { bundleProblem: "bundle changed" }, "bundle changed"],
+    ["an unmeasured warmup", { warmupProblems: ["warmup sort: timeout"] }, "Unmeasured interaction during warmup: warmup sort: timeout"],
+    ["a page error after the last cycle", { pageErrors: ["late"] }, "1 page errors"],
+  ])("does not pass %s", (_, problem, error) => {
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1, scroll: 2 }), names, run: { ...finished, ...problem } })).toMatchObject({ status: "INVALID", errors: [error] });
+  });
   it("keeps a complete run", () => {
-    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "PASS" });
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1, scroll: 2 }), names, run: finished })).toMatchObject({ status: "PASS" });
   });
   it("never records a trial as evidence", () => {
-    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: true, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Trial run is not evidence"] });
-    expect(finalizeLongRunVerdict({ assessed: { ...pass, status: "FAIL", failures: ["heap-slope"] }, power, trial: true, samples: samples({ sort: 1, scroll: 2 }), names }).status).toBe("INVALID");
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: true, samples: samples({ sort: 1, scroll: 2 }), names, run: finished })).toMatchObject({ status: "INVALID", errors: ["Trial run is not evidence"] });
+    expect(finalizeLongRunVerdict({ assessed: { ...pass, status: "FAIL", failures: ["heap-slope"] }, power, trial: true, samples: samples({ sort: 1, scroll: 2 }), names, run: finished }).status).toBe("INVALID");
   });
   it("invalidates heap runs with incomplete or unmeasurable interactions", () => {
-    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1 }), names }).status).toBe("INVALID");
-    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: Number.NaN, scroll: 2 }), names }).status).toBe("INVALID");
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: 1 }), names, run: finished }).status).toBe("INVALID");
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: samples({ sort: Number.NaN, scroll: 2 }), names, run: finished }).status).toBe("INVALID");
   });
   it("invalidates broken or unreadable power state", () => {
-    expect(finalizeLongRunVerdict({ assessed: pass, power: [...power, `${longRunPowerUnavailable} pmset -g batt: failed`], trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
+    expect(finalizeLongRunVerdict({ assessed: pass, power: [...power, `${longRunPowerUnavailable} pmset -g batt: failed`], trial: false, samples: samples({ sort: 1, scroll: 2 }), names, run: finished })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
   });
   it("invalidates a run without any power record or interaction sample", () => {
-    expect(finalizeLongRunVerdict({ assessed: pass, power: [], trial: false, samples: samples({ sort: 1, scroll: 2 }), names })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
-    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: [], names })).toMatchObject({ status: "INVALID", errors: ["No interaction sample"] });
+    expect(finalizeLongRunVerdict({ assessed: pass, power: [], trial: false, samples: samples({ sort: 1, scroll: 2 }), names, run: finished })).toMatchObject({ status: "INVALID", errors: ["Power state unavailable"] });
+    expect(finalizeLongRunVerdict({ assessed: pass, power, trial: false, samples: [], names, run: finished })).toMatchObject({ status: "INVALID", errors: ["No interaction sample"] });
   });
   it("reports bundles that changed or cannot be read", () => {
     expect(findBundleProblem({ a: 1 }, () => ({ a: 1 }))).toBeUndefined();
