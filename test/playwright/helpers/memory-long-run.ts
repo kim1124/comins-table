@@ -135,12 +135,15 @@ export function computeScrollLatency(input: { start: number; acted: number; nati
   return { value: acted - start + end - nativeScrollAt };
 }
 
-/** 자동 높이 지연. 대상 행의 크기 변화가 전달된 뒤, 커밋이 두 frame 동안 멈추기 전 마지막 React 커밋(layout 포함)까지 잰다. */
-export function computeAutoHeightLatency(input: { start: number; h0: number; h1: number; resizeAt?: number; commits: readonly number[]; windowChanged: boolean; settled: boolean }): LongRunMeasurement {
-  const { start, h0, h1, resizeAt, commits, windowChanged, settled } = input;
+/**
+ * 자동 높이 지연. 대상 행의 크기 변화가 전달된 뒤, 커밋이 두 frame 동안 멈추기 전 마지막 React 커밋(layout 포함)까지 잰다.
+ * commitsAtResize는 크기 변화가 전달된 시점의 커밋 수다. 시계가 뭉개질 수 있어 시각이 아니라 순서로 그 뒤의 커밋을 가린다.
+ */
+export function computeAutoHeightLatency(input: { start: number; h0: number; h1: number; commitsAtResize?: number; commits: readonly number[]; windowChanged: boolean; settled: boolean }): LongRunMeasurement {
+  const { start, h0, h1, commitsAtResize, commits, windowChanged, settled } = input;
   if (!(Math.abs(h1 - h0) > 0.5)) return { value: Number.NaN, reason: "row height did not change" };
-  if (resizeAt === undefined) return { value: Number.NaN, reason: "row resize not observed" };
-  const after = commits.filter(time => time > resizeAt);
+  if (commitsAtResize === undefined) return { value: Number.NaN, reason: "row resize not observed" };
+  const after = commits.slice(commitsAtResize);
   if (!after.length) return { value: Number.NaN, reason: "no commit after the row resize" };
   // 앞 단계가 빠져도 멈추지 못한 것으로 끝나므로, 앞 단계의 사유를 먼저 본다.
   if (!settled) return { value: Number.NaN, reason: "table did not settle" };
@@ -216,3 +219,21 @@ export function finalizeLongRunVerdict<T extends { status: LongRunStatus; errors
   const added = errors.filter(error => !assessed.errors.includes(error));
   return added.length ? { ...assessed, status: "INVALID", errors: [...assessed.errors, ...added] } : assessed;
 }
+
+/** 예행 시간. 지정하지 않으면 정식 실행이다. */
+export function parseTrialMs(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const trialMs = Number(value);
+  if (!(Number.isFinite(trialMs) && trialMs > 0)) throw new Error("MEMORY_LONG_TRIAL_MS must be a finite positive number");
+  return trialMs;
+}
+
+// 예행에서 정상인 사유: 짧은 시간, 모자란 표본, 예행 표시, 실행 환경의 전원·열 상태.
+const trialReasons = [
+  /^Elapsed \d+ms is shorter than \d+ms$/u, /^Window \d has only \d+ samples$/u, /^Trial run is not evidence$/u,
+  /^Power state unavailable$/u, /^Not on AC power$/u, /^CPU limit unreadable$/u, /^CPU (?:speed|scheduler) limited to \d+%$/u,
+  /^Thermal state unknown$/u, /^Thermal or performance warning$/u,
+];
+
+/** 예행은 항상 INVALID이므로, 정상 사유가 아닌 오류를 골라 그 뒤에 가려지지 않게 한다. */
+export const findTrialDefects = (errors: readonly string[]) => errors.filter(error => !trialReasons.some(reason => reason.test(error)));

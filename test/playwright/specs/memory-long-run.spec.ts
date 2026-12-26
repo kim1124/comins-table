@@ -7,7 +7,7 @@ import { chromium, expect, test } from "@playwright/test";
 import { exerciseColumnGroupLayout } from "../helpers/column-group-layout-workload";
 import { createLoadingWorkload } from "../helpers/memory-loading-workload";
 import { noOptimizerArgs } from "../helpers/memory-growth";
-import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, longRunLatencyNames, longRunPowerUnavailable, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, parseTrialMs, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
 import { injectedByteLeakLength } from "../helpers/memory-sustained";
 import { readBrowserBundleEvidence } from "../helpers/memory-runtime";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
@@ -22,7 +22,7 @@ type CommitProbe = { injected: boolean; armed: boolean; count: number; commits: 
 const minute = 60_000, intervalMs = 5_000, warmup = 10;
 const runId = new Date().toISOString().replace(/[:.]/gu, "-");
 // 짧은 예행에서는 판정이 INVALID가 된다. 정식 시간은 환경 변수로 줄일 수 없다.
-const trialMs = process.env.MEMORY_LONG_TRIAL_MS === undefined ? undefined : Number(process.env.MEMORY_LONG_TRIAL_MS);
+const trialMs = parseTrialMs(process.env.MEMORY_LONG_TRIAL_MS);
 
 // 읽지 못한 상태도 예외로 끝내지 않고 표식으로 남겨 result.json이 INVALID로 기록되게 한다.
 async function readPower() {
@@ -207,8 +207,9 @@ async function runLong(mode: Mode, baseURL: string) {
         const frameOf = () => `${viewport.scrollTop}:${viewport.clientHeight}`;
         const window0 = windowOf(), frame0 = frameOf();
         const h0 = row.getBoundingClientRect().height;
-        let resizeAt: number | undefined;
-        const resize = new ResizeObserver(() => { if (resizeAt === undefined && Math.abs(row.getBoundingClientRect().height - h0) > 0.5) resizeAt = performance.now(); });
+        // 크기 변화가 전달된 시점의 커밋 수. 측정을 시작하기 전의 변화는 세지 않는다.
+        let commitsAtResize: number | undefined;
+        const resize = new ResizeObserver(() => { if (probe.armed && commitsAtResize === undefined && Math.abs(row.getBoundingClientRect().height - h0) > 0.5) commitsAtResize = probe.commits.length; });
         resize.observe(row);
         await new Promise(resolve => requestAnimationFrame(resolve));
         probe.commits.length = 0;
@@ -221,9 +222,9 @@ async function runLong(mode: Mode, baseURL: string) {
             const count = probe.count;
             await new Promise(resolve => requestAnimationFrame(resolve));
             quiet = probe.count === count ? quiet + 1 : 0;
-            if (resizeAt !== undefined && probe.commits.some(time => time > resizeAt!) && quiet >= 2) { settled = true; break; }
+            if (commitsAtResize !== undefined && probe.commits.length > commitsAtResize && quiet >= 2) { settled = true; break; }
           }
-          return { start, h0, h1: row.isConnected ? row.getBoundingClientRect().height : Number.NaN, resizeAt, commits: [...probe.commits], windowChanged: body.isConnected && windowOf() !== window0 && frameOf() === frame0, settled };
+          return { start, h0, h1: row.isConnected ? row.getBoundingClientRect().height : Number.NaN, commitsAtResize, commits: [...probe.commits], windowChanged: body.isConnected && windowOf() !== window0 && frameOf() === frame0, settled };
         } finally {
           probe.armed = false;
           resize.disconnect();
@@ -386,7 +387,8 @@ async function runLong(mode: Mode, baseURL: string) {
       aborted = error instanceof Error ? error.message : String(error);
       countUnmeasured(warming ? "warmup " : "", false);
     }
-    const elapsedMs = performance.now() - start;
+    // 워밍업에서 끊기면 측정은 시작되지 않았다.
+    const elapsedMs = warming ? 0 : performance.now() - start;
     const reloaded = await page.evaluate(() => performance.timeOrigin).then(value => value !== origin, () => true);
     const bundleProblem = findBundleProblem(bundles, () => readBrowserBundleEvidence());
     power.push({ at: elapsedMs, state: await readPower() });
@@ -412,7 +414,6 @@ async function runLong(mode: Mode, baseURL: string) {
 
 // 약 2시간 20분이 걸리므로 일반 E2E와 test:perf에 등록하지 않는다.
 if (process.env.MEMORY_LONG_RUN === "1") {
-  if (trialMs !== undefined && !(trialMs > 0)) throw new Error("MEMORY_LONG_TRIAL_MS must be positive");
   const expected = { heap: "PASS", "heap-control": "FAIL", latency: "PASS" } as const;
   for (const mode of ["heap", "heap-control", "latency"] as const) {
     test(`long run ${mode}${trialMs === undefined ? "" : " (trial, not evidence)"} @memory-long`, async ({ baseURL }) => {
@@ -420,8 +421,9 @@ if (process.env.MEMORY_LONG_RUN === "1") {
       if (!baseURL) throw new Error("Long run requires baseURL");
       const verdict = await runLong(mode, baseURL);
       expect(verdict.status, JSON.stringify(verdict)).toBe(trialMs === undefined ? expected[mode] : "INVALID");
-      // 예행은 INVALID가 정상이므로, 조작이 빠지거나 잴 수 없었던 문제가 그 뒤에 가려지지 않게 따로 본다.
-      expect(verdict.errors.filter(error => /unmeasured|do not match/iu.test(error)), JSON.stringify(verdict)).toEqual([]);
+      // 예행은 INVALID가 정상이므로, 시간·표본·전원 사유가 아닌 문제가 그 뒤에 가려지지 않게 따로 본다.
+      if (trialMs === undefined) expect(verdict.errors, JSON.stringify(verdict)).toEqual([]);
+      else expect(findTrialDefects(verdict.errors), JSON.stringify(verdict)).toEqual([]);
       if (mode === "heap-control" && trialMs === undefined) expect(verdict.failures, "The heap check itself must detect the injected leak").toContain("heap-slope");
     });
   }
