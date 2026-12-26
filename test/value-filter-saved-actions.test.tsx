@@ -88,6 +88,15 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
     act(() => saved.actions.setOptionSelected(option(saved, "a"), false));
     expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c"] }]);
   });
+  it("opens with an empty search after setQuery is called while closed", () => {
+    show();
+    const saved = params;
+    show(undefined, false);
+    act(() => saved.actions.setQuery("b"));
+    show();
+    expect(params.query).toBe("");
+    expect(params.visibleOptions).toHaveLength(3);
+  });
   it("does nothing after the column gets a condition filter", () => {
     show();
     const saved = params;

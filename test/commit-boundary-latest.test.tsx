@@ -210,7 +210,7 @@ describe.each([false, true])("actions between a render and the table's update (S
   it("does not move a row to a group that the last onRowDrag removed", () => {
     const changed = vi.fn(), after = vi.fn(), data = rows("a:A b:B");
     let removed = false;
-    const setRowGroupId = (row: Row, group: string) => ({ ...row, group });
+    const setRowGroupId = ({ row, toGroupId }: { row: Row; toGroupId: string }) => ({ ...row, group: toGroupId });
     let show = () => {};
     const onRowDrag = ({ target }: { target: { groupId?: string } }) => {
       if (target.groupId !== "B" || removed) return;
@@ -276,7 +276,7 @@ describe.each([false, true])("actions between a render and the table's update (S
 
   it.each(["row", "group"])("does not move a %s to another group from a cell cleanup while new groups are displayed", kind => {
     const changed = vi.fn(), changedGroups = vi.fn(), data = rows("a:A b:B c:C");
-    const setRowGroupId = (row: Row, group: string) => ({ ...row, group });
+    const setRowGroupId = ({ row, toGroupId }: { row: Row; toGroupId: string }) => ({ ...row, group: toGroupId });
     const table = (ids: string) => <CominsTable {...{ columns: [...cleanupColumns], data, getRowId, onChangeData: changed, rowProps: { draggable: true },
       rowGrouping: grouping(ids, { setRowGroupId, onChangeGroups: changedGroups }) } as never} />;
     render(table("A B C"));
@@ -287,8 +287,8 @@ describe.each([false, true])("actions between a render and the table's update (S
     hooks.cellCleanup = attempt;
     render(table("X A B C"));
     expect(attempt).toHaveBeenCalledOnce();
-    for (const [next] of changed.mock.calls) expect(next.find((row: Row) => row.id === "c")!.group).toBe("B");
-    for (const [next] of changedGroups.mock.calls) expect(next.map((group: Group) => group.id).join("")).toBe("XABC");
+    expect(changed).not.toHaveBeenCalled();
+    expect(changedGroups).not.toHaveBeenCalled();
   });
 
   it("does not start a group drag that the previous drag's callback turned off", () => {

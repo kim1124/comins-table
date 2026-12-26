@@ -6370,6 +6370,7 @@ function CominsTableInner<TData, TGroup>(
       }) ?? true)) {
         return ["rejected", "invalid-target"];
       }
+      if (!isUnchangedTransfer(sourceSnapshot, targetSnapshot)) return ["rejected", "stale-target"];
 
       const rejectedConflict: {
         conflict?: CominsTableTransferConflict<TData, TGroup>;
@@ -6732,6 +6733,7 @@ function CominsTableInner<TData, TGroup>(
         return;
       }
       if (!isGroupTransferAllowed(sourceSnapshot.endpoint, targetSnapshot, sourceGroupId, crossTarget.targetGroupId)) return;
+      if (!isUnchangedTransfer(sourceSnapshot, targetSnapshot)) return;
 
       const rejectedConflict: {
         conflict?: CominsTableTransferConflict<TData, TGroup>;

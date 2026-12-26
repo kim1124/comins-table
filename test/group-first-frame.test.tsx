@@ -67,6 +67,7 @@ function render(node: ReactNode) {
 function replace(node: ReactNode) {
   commits = [];
   render(node);
+  expect(commits.length).toBeGreaterThan(0);
   return commits;
 }
 const cell = (rowId: string, columnId = "name") => host.querySelector<HTMLElement>(`[data-testid='cell-${rowId}-${columnId}']`)!;

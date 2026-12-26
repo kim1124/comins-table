@@ -396,7 +396,11 @@ async function runLong(mode: Mode, baseURL: string) {
     }
     // 워밍업에서 끊기면 측정은 시작되지 않았다.
     const elapsedMs = warming ? 0 : performance.now() - start;
-    const reloaded = await page.evaluate(() => performance.timeOrigin).then(value => value !== origin, () => true);
+    // 화면이 멈추면 evaluate가 끝나지 않는다. 새로고침 여부를 모르면 INVALID로 남기고 결과를 쓴다.
+    const reloaded = await Promise.race([
+      page.evaluate(() => performance.timeOrigin).then(value => value !== origin, () => true),
+      sleep(10_000).then(() => true),
+    ]);
     const bundleProblem = findBundleProblem(bundles, () => readBrowserBundleEvidence());
     power.push({ at: elapsedMs, state: await readPower() });
     const assessed = mode === "latency" ? assessLongRunLatency(interactions, elapsedMs, requiredMs, longRunLatencyNames) : assessLongRunHeap(heaps, elapsedMs, requiredMs);

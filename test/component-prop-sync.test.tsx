@@ -129,11 +129,12 @@ describe.each([false, true])("displayed content follows the latest props (Strict
       let data = flags();
       const columns = flagColumns("checked", ({ checked }) => { data = flags(checked); paint(); });
       // onRender는 DOM을 바꾼 커밋마다 불린다.
-      const paint = () => root.render(
-        <Profiler id="table" onRender={() => { if (box()) shown.push(on()); }}>
+      const paint = () => {
+        const content = <Profiler id="table" onRender={() => { if (box()) shown.push(on()); }}>
           <Parent><CominsTable<Flag> {...{ columns, data, getRowId } as never} /></Parent>
-        </Profiler>,
-      );
+        </Profiler>;
+        root.render(strict ? <StrictMode>{content}</StrictMode> : content);
+      };
       act(paint);
       shown.length = 0;
       await act(async () => box().click());

@@ -133,7 +133,7 @@
   - `clearColumnPointerInteraction`
 - 리스너, 터치 timer, `interaction.cleanup`은 `CominsLifetime.createCominsColumnPointerGesture(ownerRef, columnPointerInteractionRef, suppressedSortClickRef, data)`가 만듭니다.
 - 데이터나 열이 바뀌어도 계속합니다(현재 유지).
-- 그룹 대상의 첫 보이는 자식은 시작 시점의 열 ID 목록을 레코드에 고정해 고릅니다. 최신 `visibleColumns`로 바꾸면 승인 범위를 넘는 동작 변화가 되므로 지금 결과를 유지합니다.
+- 그룹 대상의 첫 보이는 자식은 시작 시점의 열 ID 목록을 레코드에 고정해 고릅니다. 처음에는 이 결과를 유지했습니다. 2026-12-27 통합 검토에서, 이동 중에 열이 교체되면 그룹 대상이 이전 열을 가리켜 드롭이 무시되는 결함으로 확인해 최신 `visibleColumns`를 쓰도록 바꿨습니다. 이동 중에 열이 바뀌지 않으면 결과는 같습니다.
 
 ### G5 정렬 클릭 억제(PR-1, 동작 동일)
 

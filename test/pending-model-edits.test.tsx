@@ -166,7 +166,9 @@ describe.each([false, true])("changing a tree while it receives new data (Strict
     show(first, "visible");
     act(() => ref.current!.fold(["p"]));
     expect(lastTree()).toEqual(["1-p folded", "1-a", "1-b", "1-c"]);
+    changed.mockClear();
     act(() => mouse(find("tree-expander-p"), "click"));
+    expect(changed).toHaveBeenCalledOnce();
     expect(lastTree()).toEqual(["1-p folded", "1-a", "1-b", "1-c"]);
     for (const { start, drop } of drags) { start(); act(drop); }
     expect(outcome()).toEqual([["moved", "drop"], ["moved", "drop"]]);

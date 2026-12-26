@@ -38,7 +38,8 @@ function createValueFilterActions<TData>(
   latestRef: { readonly current: LatestValueFilter<TData> | null }, hiddenRef: { readonly current: boolean }, updateQuery: (query: string) => void,
 ): CominsValueFilterPanelRenderParams<TData>["actions"] {
   const getLatest = () => hiddenRef.current ? null : latestRef.current;
-  const setQuery = (query: string) => { if (getLatest()) updateQuery(query); };
+  // 닫힌 동안에는 result가 없다. 그때의 검색어는 다음에 열 때 남는다.
+  const setQuery = (query: string) => { if (getLatest()?.result) updateQuery(query); };
   const apply = (action: CominsColumnFilterValuesAction) => {
     const current = getLatest();
     if (!current?.onChangeModel) return;
