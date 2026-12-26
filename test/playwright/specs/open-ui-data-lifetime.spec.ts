@@ -8,6 +8,7 @@ test.use({ channel: "chromium", launchOptions: { chromiumSandbox: true } });
 
 // 열린 UI가 교체 전 행을 붙잡지 않는지 본다. 교체 뒤에도 열린 사용자 정의 패널은 남는다.
 // Fill 메뉴는 교체 때 닫히므로, 교체 뒤 행에서 다시 열고 열린 채로 언마운트한다.
+// fixture가 B 배열을 들고 있어 B의 생존만으로는 부족하므로, 교체 뒤 B에만 있는 값을 화면에서 확인한다.
 const scenarios = [
   { profile: "custom-filter-panel", async open(page: Page) {
     const panel = page.getByTestId("custom-filter-panel");
@@ -16,7 +17,10 @@ const scenarios = [
     await panel.getByRole("checkbox", { name: "Ready", exact: true }).click();
     await panel.getByTestId("custom-select-all").click();
     await expect.poll(() => page.evaluate(() => window.openUiData.inspect().modelChanges)).toBe(2);
-  }, async afterReplace(page: Page) { await expect(page.getByTestId("custom-filter-panel")).toBeVisible(); },
+  }, async afterReplace(page: Page) {
+    // 이미 고른 값은 새 데이터에 없어도 목록에 남으므로, B에만 있는 값이 나타나는지로 판정한다.
+    await expect(page.getByTestId("custom-filter-panel").getByRole("checkbox", { name: "Ready B", exact: true })).toBeVisible();
+  },
   async beforeUnmount(page: Page) { await expect(page.getByTestId("custom-filter-panel")).toBeVisible(); } },
   { profile: "fill-menu", async open(page: Page) {
     await page.getByTestId("cell-open-ui-0-status").click();
@@ -24,7 +28,10 @@ const scenarios = [
     await page.getByTestId("fill-handle").click();
     const menu = page.getByRole("dialog", { name: "Fill selection" });
     await expect(menu.getByRole("button", { name: "Fill down", exact: true })).toBeFocused();
-  }, async afterReplace(page: Page) { await expect(page.getByRole("dialog", { name: "Fill selection" })).toHaveCount(0); },
+  }, async afterReplace(page: Page) {
+    await expect(page.getByRole("dialog", { name: "Fill selection" })).toHaveCount(0);
+    await expect(page.getByTestId("cell-open-ui-0-status")).toHaveText("Ready B");
+  },
   async beforeUnmount(page: Page) {
     await page.getByTestId("cell-open-ui-3-status").click();
     await page.getByTestId("cell-open-ui-5-status").click({ modifiers: ["Shift"] });
@@ -51,7 +58,10 @@ for (const build of builds) for (const scenario of scenarios) test(`${build.name
   let session: CDPSession | undefined;
   try {
     session = await page.context().newCDPSession(page);
-    if (build.options.forceInline) expect(site.provenance.inlined.length, "Forced inlining must change the bundle").toBeGreaterThan(0);
+    if (build.options.forceInline) {
+      expect(site.provenance.inlined.length, "Forced inlining must change the bundle").toBeGreaterThan(0);
+      expect(site.provenance.skipped, "Every single-use function must be inlined").toEqual([]);
+    }
     await page.goto(site.url + `?profile=${scenario.profile}`);
     const origin = await page.evaluate(() => performance.timeOrigin);
     // 같은 페이지·같은 GC 절차로 강한 보유 검출 → 해제 → 소멸을 먼저 확인한다.
