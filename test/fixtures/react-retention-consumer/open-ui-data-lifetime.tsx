@@ -6,7 +6,8 @@ import { CominsTable, type CominsColumnFilterModel, type CominsTableColumn, type
 // 행 수명은 WeakRef로만 관찰하고, 애플리케이션 소유 참조는 교체·언마운트 때 비운다.
 type Generation = "A" | "B";
 type Row = { id: string; status: string; generation: Generation };
-const createRows = (generation: Generation) => Array.from({ length: 1000 }, (_, index): Row => ({ id: `open-ui-${index}`, status: index % 2 ? "Blocked" : "Ready", generation }));
+// B에만 있는 상태 값으로 표와 열린 패널이 새 행을 화면에 반영했는지 구분한다.
+const createRows = (generation: Generation) => Array.from({ length: 1000 }, (_, index): Row => ({ id: `open-ui-${index}`, status: index % 2 ? "Blocked" : generation === "A" ? "Ready" : "Ready B", generation }));
 const getRowId = (row: Row) => row.id;
 const ignore = () => undefined;
 
