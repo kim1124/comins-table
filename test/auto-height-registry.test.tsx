@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import * as React from "react";
 import { act, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
@@ -279,6 +280,29 @@ describe("automatic height registry", () => {
       expect(measuredTargets(observers)).toHaveLength(1000);
       unmount();
       expect(measuredTargets(observers)).toEqual([]);
+    });
+  });
+});
+
+// React 18에는 Activity가 없다.
+const Activity = (React as { Activity?: typeof React.Activity }).Activity;
+describe.skipIf(!Activity)("automatic height while the Table is hidden", () => {
+  it.each([["row", false], ["row", true], ["detail", false], ["detail", true]] as const)("stops observing a %s and measures it again once shown (StrictMode: %s)", (kind, strict) => {
+    withLayout(({ render, host, observers, activeTargets, resize }) => {
+      const Hidden = Activity!, rows = createRows(100);
+      const table = kind === "row" ? autoRowTable(rows, [100]) : detailTable(rows, [100]);
+      const show = (mode: "visible" | "hidden") => render(wrap(strict, <Hidden mode={mode}>{table}</Hidden>));
+      const target = () => host.querySelector<HTMLElement>(kind === "row" ? '[data-testid="row-100"]' : ".comins-table__detail-content")!;
+      show("visible");
+      expect(activeTargets(target())).toHaveLength(1);
+      show("hidden");
+      expect(measuredTargets(observers)).toEqual([]);
+      show("visible");
+      expect(measuredTargets(observers)).toEqual([target()]);
+      const before = Number.parseFloat(sizerHeight(host));
+      if (kind === "row") mockRect(target(), 240);
+      resize(target(), 240);
+      expect(Number.parseFloat(sizerHeight(host))).toBeGreaterThan(before);
     });
   });
 });
