@@ -409,6 +409,41 @@ describe.each([false, true])("application callbacks and effects that change the 
       expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(count ? { result: "moved" } : { result: "rejected", reason: "stale-target" }));
     });
 
+  it.each(["restores", "unmounts"])("stops comparing a drop when reading a target row %s the target", change => {
+    const transferred = vi.fn(), after = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
+    const source = [{ id: "a", group: "A", name: "source" }] as Row[], target = [{ id: "a", group: "A", name: "target" }, ...rows("t:A")] as Row[];
+    const sourceGrouping = grouping("A"), targetGroups = grouping("A B");
+    let use!: (step: number) => void, stage = 0, movedReads = 0;
+    // 원래 함수(0) → resolveConflict 뒤 함수(1) → 첫 비교 중 다른 함수(2) → 다음 비교 중 원래 함수(0)
+    const readers = [0, 1, 2].map(step => (row: Row) => {
+      if (row === source[0]) { if (stage > 1) movedReads += 1; return step === 2 ? "B" : "A"; }
+      if (row.id === "t" && step === 1 && stage === 1) { stage = -1; flushSync(() => use(change === "unmounts" ? -1 : 2)); stage = 2; }
+      else if (row.id === "t" && step === 2 && stage === 2) { stage = -1; flushSync(() => use(1)); stage = 3; }
+      return "A";
+    });
+    const resolveConflict = vi.fn(() => { flushSync(() => use(1)); stage = 1; return "overwrite" as const; });
+    const canTransfer = () => true;
+    function App() {
+      const [step, set] = useState(0);
+      use = set;
+      const common = { columns, getRowId, rowProps: { draggable: true } };
+      return <>
+        <CominsTable {...{ ...common, "data-testid": "source", data: source, rowGrouping: sourceGrouping, onAfterDragRow: after, tableTransfer: { coordinator, scope: "x", tableId: "source" } } as never} />
+        {step >= 0 && <CominsTable {...{ ...common, "data-testid": "target", data: target, rowGrouping: { ...targetGroups, getRowGroupId: readers[step] }, tableTransfer: { coordinator, canTransfer, resolveConflict, scope: "x", tableId: "target" } } as never} />}
+      </>;
+    }
+    render(<App />);
+    hit = () => find("row-t", "target");
+    fire(find("row-drag-handle-a", "source"), "pointerdown");
+    fire(window, "pointermove");
+    fire(window, "pointerup");
+    expect(resolveConflict).toHaveBeenCalledOnce();
+    expect(stage).toBe(2);
+    expect(movedReads).toBe(0);
+    expect(transferred).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
+  });
+
   const targetChanges = ["unmounts", ...(Activity ? ["is hidden"] : []), "receives new data", "receives new groups", "turns row grouping off", "receives another getRowGroupId", "stays while the source receives another getRowGroupId"];
   it.each(targetChanges.flatMap(change => [["before the result", "t", change], ["with the result", "a", change]] as const))("rejects a drop when, while it is compared %s by reading %s, the target %s", (_when, readId, change) => {
     const transferred = vi.fn(), after = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });

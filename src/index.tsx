@@ -6343,32 +6343,40 @@ function CominsTableInner<TData, TGroup>(
       const latestGroups = isCominsGroupedTransferEndpoint(latest.endpoint) ? latest.endpoint.groups : [];
       return hasSameCominsRows(endpoint.data, latest.endpoint.data, false) && hasSameCominsRows(groups, latestGroups, false);
     });
-  /** 비교하려고 부른 앱의 함수가 표를 다시 그리면 이미 비교한 값도 믿을 수 없으므로, 행과 그 함수가 그대로인지 끝에 확인한다. */
+  /** 비교하려고 부른 앱의 함수가 표를 다시 그리면 이미 비교한 값도 믿을 수 없으므로, 비교할 때마다 행과 그 함수가 그대로인지 확인한다. */
   const isStableTransfer = (
     snapshots: CominsTableTransferRegistrationSnapshot<TData, TGroup>[],
-    compare: (snapshot: CominsTableTransferRegistrationSnapshot<TData, TGroup>, latest: CominsTableTransferEndpoint<TData, TGroup>) => boolean,
+    comparisons: (() => boolean)[],
   ) => {
     const getReaders = () => snapshots.flatMap(({ endpoint }) => {
       const latest = getRegisteredTransferSnapshot(endpoint.tableId)?.endpoint;
       return [latest?.getRowId, ...(latest && isCominsGroupedTransferEndpoint(latest) ? [latest.getGroupId, latest.getRowGroupId] : [])];
     });
     const readers = getReaders();
-    return snapshots.every(snapshot => hasSameTransferRows(snapshot) &&
-        compare(snapshot, getRegisteredTransferSnapshot(snapshot.endpoint.tableId)!.endpoint)) &&
-      hasSameTransferRows(...snapshots) && hasSameCominsRows(readers, getReaders(), false);
+    const isStable = () => hasSameTransferRows(...snapshots) && hasSameCominsRows(readers, getReaders(), false);
+    return comparisons.every(compare => isStable() && compare()) && isStable();
+  };
+  const compareTransferIdentities = (
+    { endpoint }: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
+    result?: CominsTableTransferResult<TData, TGroup>["target"],
+  ) => () => {
+    const latest = getRegisteredTransferSnapshot(endpoint.tableId)!.endpoint;
+    if (!result) return hasSameCominsTransferIdentities(endpoint, latest);
+    return hasSameCominsTransferIdentities(endpoint, isCominsGroupedTransferEndpoint(latest)
+      ? { ...latest, data: result.data, groups: result.groups ?? latest.groups }
+      : { ...latest, data: result.data });
   };
   const isUnchangedTransfer = (...snapshots: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]) =>
-    isStableTransfer(snapshots, ({ endpoint }, latest) => hasSameCominsTransferIdentities(endpoint, latest));
+    isStableTransfer(snapshots, snapshots.map(snapshot => compareTransferIdentities(snapshot)));
   /** 옮긴 행도 대상 표의 최신 함수가 앞선 확인 때마다와 같은 ID와 그룹으로 읽어야 한다. */
   const isCurrentTransferResult = (
     { target }: CominsTableTransferResult<TData, TGroup>,
     source: CominsTableTransferRegistrationSnapshot<TData, TGroup>,
     ...targets: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]
-  ) => isStableTransfer([source, ...targets], (snapshot, latest) =>
-    hasSameCominsTransferIdentities(snapshot.endpoint, latest) && (snapshot === source ||
-      hasSameCominsTransferIdentities(snapshot.endpoint, isCominsGroupedTransferEndpoint(latest)
-        ? { ...latest, data: target.data, groups: target.groups ?? latest.groups }
-        : { ...latest, data: target.data })));
+  ) => isStableTransfer([source, ...targets], [
+    ...[source, ...targets].map(snapshot => compareTransferIdentities(snapshot)),
+    ...targets.map(snapshot => compareTransferIdentities(snapshot, target)),
+  ]);
   const dropDraggedRow = (
     { sourceGroupId, sourceRowId }: CominsRowDragGesture<TData>,
     moveState: CominsRowMoveState | null,
