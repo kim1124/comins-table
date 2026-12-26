@@ -16,7 +16,7 @@
   - 앱 계약: Viewport에서 `onChangeData` 값을 함수형 갱신 없이 저장하면 먼저 큐에 든 응답을 덮어쓸 수 있다. 25번 가이드가 함수형 갱신을 안내한다.
 - Q7: `ref.current`에서 꺼내 둔 `expand`, `fold`, `expandGroups`, `foldGroups`는 항상 최신 트리·그룹·펼침 목록·콜백으로 동작한다. 표가 언마운트됐거나 숨겨진 동안의 호출은 무시한다. `ref.current`에서 매번 읽는 호출은 그대로다.
   - 한계: 한 이벤트에서 렌더 없이 `fold(["a"])`, `fold(["b"])`를 연달아 부르면 뒤 호출이 앞 결과를 덮는다. 펼침 상태를 앱이 제어하기 때문이며 이번 범위가 아니다. 새 모델을 받는 커밋의 cleanup에서 부른 호출은 Q4·Q6과 같은 한계로 이전 모델을 넘길 수 있다.
-- Q8(2026-12-25): `ref.current`에서 꺼내 둔 `setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`, `copySelection`도 부르는 시점의 최신 표를 기준으로 동작한다. 언마운트·숨김 중 호출은 무시하고, 다시 보이면 동작한다. 새 렌더를 조정하기 전의 Viewport는 이미 조정된 행과 그 인덱스를 짝지어 다른 행을 고르지 않는다. `getColumnLayout`, `getSortModel`, `getSortState`는 이전 값 반환을 유지한다.
+- Q8(2026-12-25): `ref.current`에서 꺼내 둔 `setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`, `copySelection`도 부르는 시점의 최신 표를 기준으로 동작한다. 언마운트·숨김 중 호출은 무시하고, 다시 보이면 동작한다. 새 렌더를 조정하기 전의 Viewport는 이미 조정된 행과 그 인덱스를 짝지어 다른 행을 고르지 않는다. `getColumnLayout`, `getSortModel`, `getSortState`는 이전 값 반환을 유지한다(Q10에서 바꿈).
   - 해결(Q9): `ref.current`에서 매번 읽은 `setSelectedRow(s)`도 새 Viewport 블록을 조정하기 전에는 이미 조정된 행과 그 인덱스를 짝짓는다. 아직 조정하지 않은 위치는 아무 행도 고르지 않는다.
 - Q9(2026-12-25): 0.2.7 전수 점검에서 재현된 결함을 유지관리자 지시로 한 번에 고친다. 공개 API와 정상 상태의 동작은 유지하고, 결함마다 회귀 시험을 둔다.
   - 고침:
@@ -30,7 +30,11 @@
   - 한계: 가상화한 그룹 표는 행의 DOM을 위치별로 다시 쓴다. 위쪽 그룹을 접어 행 수가 줄면, `data`가 그대로여도 계속 보이는 행의 포커스가 사라질 수 있다. 이번 변경 전부터 있던 동작이다.
   - 한계: 포커스가 있던 행의 삭제와 그 그룹 접기가 같은 렌더에서 일어나면 포커스가 그룹 버튼으로 가지 않는다. 삭제된 행은 그룹을 알 수 없다. 이전에는 같은 위치의 다음 행으로 찾아 맞는 경우가 있었다.
   - 한계: 열 크기를 조절하는 동안 `setColumnLayout`으로 바꾼 다른 열의 너비는 다음 이동에서 조절을 시작할 때의 너비로 돌아간다.
-  - 미결정: Infinite Scroll의 재요청 조건, 화면 갱신 전 `getSortModel`·`getSortState`·`getColumnLayout`·`getSelectedCells`의 값, 셀 복사와 행 복사의 분리된 버퍼, 앱이 반영하지 않은 checkbox·toggle 표시
+- Q10(2026-12-26): Q9에서 남긴 네 건을 유지관리자가 정했다.
+  - 고침: Infinite Scroll은 행 수가 같아도 행 객체가 하나라도 다른 새 `data`를 반영하면 `onLoadMore`를 다시 부를 수 있다. 요청 중에 `data`가 바뀌면 한 번 더 부를 수 있다. 행이 늘지 않은 실패 뒤의 재시도는 바꾸지 않았다.
+  - 고침: `getSortModel`, `getSortState`, `getColumnLayout`, `getSelectedCells`는 화면을 그리기 전이나 꺼내 둔 뒤에도 최신 값을 반환한다. `copySelection`의 행 순서와 비활성 행 판단도 같은 순서를 쓴다. Tree는 정렬로 행 순서가 바뀌면 선택을 비우므로 순서를 미리 계산하지 않는다.
+  - 고침: `checked`를 받은 checkbox·toggle은 표가 새 행을 그릴 때 `checked` 값으로 돌아간다.
+  - 유지: `clipboard`를 켜지 않은 표에서 셀 복사와 행 복사는 버퍼를 따로 쓴다. 셀에 붙여넣으면 나중에 행을 복사했어도 먼저 복사한 셀 값이 들어간다.
 
 ## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)
 

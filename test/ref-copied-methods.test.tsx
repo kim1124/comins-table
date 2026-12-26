@@ -454,12 +454,12 @@ describe.each([false, true])("ref methods called later (StrictMode: %s)", strict
       inactive();
     });
 
-    it("keep returning the layout and sort of their render until the table is hidden", () => {
+    it("return the latest layout and sort, before and after the table is hidden", () => {
       const props = { data: rows("ab") };
       show(props, "visible");
       const old = { ...ref.current! };
       act(() => { ref.current!.setSortModel([sort]); ref.current!.setColumnLayout(layout); });
-      expect([old.getSortModel(), old.getSortState(), old.getColumnLayout().order]).toEqual([[], null, ["name", "id"]]);
+      expect([old.getSortModel(), old.getSortState(), old.getColumnLayout().order]).toEqual([[sort], sort, ["id", "name"]]);
       reopen(props);
       expect([old.getSortModel(), old.getSortState(), old.getColumnLayout().order]).toEqual([[sort], sort, ["id", "name"]]);
     });

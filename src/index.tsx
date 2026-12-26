@@ -87,7 +87,7 @@ import {
   resolveCominsColumnPinning,
   type CominsResolvedColumnPinning,
 } from "./column-pinning";
-import { renderCominsBuiltInComponent, type CominsBuiltInComponentInteraction } from "./component-renderer";
+import { CominsRowsRevisionContext, renderCominsBuiltInComponent, type CominsBuiltInComponentInteraction } from "./component-renderer";
 import {
   getCominsDragAutoScrollTop,
   getCominsDragAutoScrollVelocity,
@@ -668,7 +668,7 @@ export type CominsTableRef<TData = unknown> = {
 };
 
 type CominsHandleImplementation<TData> = Omit<CominsTableRef<TData>, keyof CominsExpansionActions | keyof CominsRowActions>;
-type CominsRowActions = Pick<CominsTableRef<unknown>, "copySelection" | "setMoveTargetRow" | "setSelectedRow" | "setSelectedRows">;
+type CominsRowActions = Pick<CominsTableRef<unknown>, "copySelection" | "getSelectedCells" | "setMoveTargetRow" | "setSelectedRow" | "setSelectedRows">;
 
 type CominsHandleOwner<TData> = {
   current: {
@@ -776,7 +776,7 @@ function exposeCominsHandle<TData>(
     copySelection: (target) => getRowActions()?.copySelection(target) ?? Promise.resolve(null),
     fillSelection: (direction) => get()?.fillSelection(direction) ?? false,
     getSelectedRows: () => get()?.getSelectedRows() ?? [],
-    getSelectedCells: () => get()?.getSelectedCells() ?? [],
+    getSelectedCells: () => getRowActions()?.getSelectedCells() ?? [],
     getSelection: () => get()?.getSelection() ?? { cell: null, range: null, rowIds: [] },
     clearSort: () => get()?.clearSort(),
     expand: (ids) => getExpansion()?.expand(ids),
@@ -3264,7 +3264,6 @@ function CominsTableInner<TData, TGroup>(
     });
     return { source: null, table: initial.state };
   });
-  // The last reconciled table. Handle getters keep reading it while new input is pending.
   const committedTable = box.table;
   const { pending: rowsPending, table: state } = CominsLifetime.useCominsRenderTable(box, groupingRequested, {
     columnGroups, columns, getRowId, pagination: effectivePagination, rows: effectiveData, showHeader,
@@ -3582,6 +3581,10 @@ function CominsTableInner<TData, TGroup>(
     columnOrderHistoryRef.current = result.columnOrderHistory;
     retiredColumnIdsRef.current = result.retiredColumnIds;
     result.invalidatedDetailRowIds.forEach(rowId => detailMeasurementsRef.current.delete(rowId));
+    // 행 수가 같아도 새 목록이면 다음 행을 다시 요청할 수 있다. 길이가 바뀐 경우는 아래 effect가 처리한다.
+    if (lastLoadMoreRowCountRef.current !== null && next.rows.some((row, index) => row !== current.rows[index])) {
+      lastLoadMoreRowCountRef.current = null;
+    }
     stateRef.current = next;
     sourceDataRef.current = groupingRequested ? effectiveData : null;
     rowsPendingRef.current = false;
@@ -4253,6 +4256,7 @@ function CominsTableInner<TData, TGroup>(
   const rangeMembership = useMemo(() => cellSelection && state.selection.range
     ? getCellRangeMembership(visibleColumns, state.selection.range, selectionRowIds)
     : null, [cellSelection, state.selection.range, visibleColumns, selectionRowIds]);
+  const rowsRevision = useMemo(() => ({}), [state.rows]);
   const visibleRowCount = projectedDataIndexes.length;
   const visibleSlotCount = viewportContext?.data.rowCount ?? groupingProjection?.entries.length ?? visibleRowCount;
   const { pageSize, maxPageIndex, effectivePageIndex, pageStartIndex } = getCorePageProjection(visibleRowCount, state.pagination);
@@ -5341,6 +5345,7 @@ function CominsTableInner<TData, TGroup>(
     });
   const createRowActions = (): CominsRowActions => ({
     copySelection: copySelectionText,
+    getSelectedCells: () => selectedCellValues(stateRef.current, getSelectionRowOrder(stateRef.current)),
     setMoveTargetRow: moveTargetRow,
     setSelectedRow: (index) => selectRowsByVisibleIndexes([index]),
     setSelectedRows: selectRowsByVisibleIndexes,
@@ -5387,7 +5392,6 @@ function CominsTableInner<TData, TGroup>(
       },
       fillSelection: (direction) => cellFill.fillSelection(direction),
       getSelectedRows: () => selectedRowData(stateRef.current),
-      getSelectedCells: () => selectedCellValues(stateRef.current, getSelectionRowOrder()),
       getSelection: () => {
         const selection = stateRef.current.selection;
         return { ...selection, rowIds: [...selection.rowIds], cell: selection.cell ? { ...selection.cell } : null,
@@ -5395,9 +5399,9 @@ function CominsTableInner<TData, TGroup>(
           range: selection.range ? { anchor: { ...selection.range.anchor }, focus: { ...selection.range.focus } } : null };
       },
       clearSort: () => commitState((current) => clearCominsSortState(current)),
-      getColumnLayout: () => serializeCominsColumnLayout(committedTable),
-      getSortModel: () => committedTable.sortModel,
-      getSortState: () => committedTable.sort,
+      getColumnLayout: () => serializeCominsColumnLayout(stateRef.current),
+      getSortModel: () => stateRef.current.sortModel,
+      getSortState: () => stateRef.current.sort,
       setColumnLayout: (layout) =>
         commitState((current) => applyCominsColumnLayout(current, layout), { columnLayoutChanged: true }),
       setSortModel: (sortModel) => commitState((current) => setCominsSortModel(current, sortModel)),
@@ -5676,11 +5680,12 @@ function CominsTableInner<TData, TGroup>(
       commitState((current) => pasteCominsRow(current, copiedRowRef.current!, { mode: "insert-after", targetRowId: entry.rowId }));
     }
   };
-  const getClipboardState = (current: CominsTableState<TData>, projectedRowIds = current.rowIds): CominsTableState<TData> => {
+  const getClipboardState = (current: CominsTableState<TData>, displayedRowIds?: readonly CominsRowId[]): CominsTableState<TData> => {
     const visibleIndexes = new Map<CominsRowId | undefined, number>();
     const rowDisabled = rowDisabledRef.current;
     if (!viewportContext && typeof rowDisabled === "function") {
-      projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(projectedRowIds[index], visibleIndex));
+      if (displayedRowIds) displayedRowIds.forEach((rowId, visibleIndex) => visibleIndexes.set(rowId, visibleIndex));
+      else projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
     }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
       const index = viewportContext ? viewportIndexById?.get(payload.row.id) ?? -1 : payload.row.dataIndex;
@@ -5704,7 +5709,38 @@ function CominsTableInner<TData, TGroup>(
       },
     })) };
   };
-  const getSelectionRowOrder = () => selectionRowIds;
+  /** 화면에 나온 행 순서. `current`에 아직 그리지 않은 정렬이나 행이 있으면 그것을 그렸을 때의 순서를 구한다. */
+  const getSelectionRowOrder = (current: CominsTableState<TData> = state): readonly CominsRowId[] => {
+    if (
+      (current.rows === state.rows && current.rowIds === state.rowIds && current.columns === state.columns && current.sortModel === state.sortModel) ||
+      // 그룹 표의 첫 렌더는 조정 전에 새 행을 이미 투영했다.
+      (rowsPendingRef.current && groupingRequested)
+    ) {
+      return selectionRowIds;
+    }
+
+    // Tree는 정렬한 트리를 data로 다시 받으며, 그때 행 순서가 바뀌면 선택을 비운다.
+    if (treeContext) return current.rowIds;
+
+    const { columns: currentColumns, rowIds, rows, sortModel } = current;
+    const toModelRow = (dataIndex: number) => ({ data: rows[dataIndex]!, dataIndex, id: rowIds[dataIndex]! });
+    const indexes = rows.map((_row, index) => index);
+    const dataIndexes = filteringRequested
+      ? getCominsFilteredRowIndexes({ columns: currentColumns, model: columnFiltering?.model, rows: indexes.map(toModelRow) })
+      : indexes;
+
+    if (normalizedGrouping && groupingGetRowGroupId) {
+      const model = createCominsGroupModel({ ...normalizedGrouping, getRowGroupId: groupingGetRowGroupId, rows: dataIndexes.map(toModelRow) });
+
+      return projectCominsGroups({
+        expandedGroupIds: normalizedExpandedGroupIds,
+        model: orderCominsGroupModel({ columns: currentColumns, model, rows, sortModel }),
+        rowIds,
+      }).visibleLeafRowIds;
+    }
+
+    return getCominsSortedRowIndexes(current, dataIndexes).map(index => rowIds[index]!);
+  };
   const prepareSelectionCopy = (target: CominsCopyTarget = "auto", published = false) => {
     const current = stateRef.current;
     // Published methods can run between a render and its reconciliation, so they pair the reconciled rows with their own indexes.
@@ -5714,9 +5750,10 @@ function CominsTableInner<TData, TGroup>(
       : isLoadedCellRange;
     copiedRangeRef.current = null; copiedCellRef.current = null; copiedRowRef.current = null;
     if (target !== "rows" && viewportContext && current.selection.range && !isLoadedRange(current.selection.range.anchor.rowId, current.selection.range.focus.rowId)) return null;
-    const result = copySelectionData(getClipboardState(current, published ? state.rowIds : undefined), target, getSelectionRowOrder());
+    const rowOrder = getSelectionRowOrder(current);
+    const result = copySelectionData(getClipboardState(current, rowOrder), target, rowOrder);
     if (viewportContext && result?.target === "cells") {
-      const ids = selectedCellValues(current, getSelectionRowOrder()).map(cell => cell.rowId);
+      const ids = selectedCellValues(current, rowOrder).map(cell => cell.rowId);
       const indexes = ids.map(id => current.rowIds.indexOf(id));
       const first = indexes.reduce((min, index) => Math.min(min, index), Infinity);
       const last = indexes.reduce((max, index) => Math.max(max, index), -1);
@@ -7096,7 +7133,7 @@ function CominsTableInner<TData, TGroup>(
     renderedBodyRows = rows;
   }
 
-  return (
+  const table = (
     <div
       className={["comins-table comins-typography-base h-full w-full overflow-hidden", densityClass, theme?.className, className]
         .filter(Boolean)
@@ -7360,6 +7397,8 @@ function CominsTableInner<TData, TGroup>(
       ) : null}
     </div>
   );
+
+  return <CominsRowsRevisionContext.Provider value={rowsRevision}>{table}</CominsRowsRevisionContext.Provider>;
 }
 
 function CominsTreeTableInner<TData>(

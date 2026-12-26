@@ -81,6 +81,8 @@ Clipboard guards are configured through column `props.copyable`, `props.pasteabl
 }
 ```
 
+A `checkbox` or `toggle` shows the changed state as soon as it is pressed. When `props.checked` is set, it follows `checked` again the next time the Table renders new `data`, so a change the application did not apply is undone at that point. If other `data` can arrive while a save is pending, pass the pending value as `checked`.
+
 ## Input commit timing
 
 A built-in `input` edits a local draft while typing. A changed value calls `onChange`/`onValueChange` once on Enter or blur. Enter used to confirm IME composition does not commit the draft or blur the input. After composition ends, the next ordinary Enter or blur commits the changed value once. If new `data` with changed rows has arrived but the Table has not applied it yet, the commit does not change rows and the new `data` is kept. `onChange`/`onValueChange` is still called with the entered value. The input then shows the Row's value again.

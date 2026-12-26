@@ -79,6 +79,8 @@ When the body viewport gets close to the bottom, Comins Table calls `onLoadMore`
 
 `infiniteScrollThreshold` is measured in pixels from the bottom of the table body viewport.
 
+After calling `onLoadMore`, the Table does not call it again until the Rows change. A new list of the same length, for example after a refresh or search, counts as a change when any Row object differs, so the next scroll near the bottom calls it again. It can be called once more when `data` changes during a request; use `loadingMore` and the guard below to prevent duplicate requests.
+
 Set a synchronous request guard before starting the Promise. This prevents repeated scroll events from racing React state propagation before `loadingMore` is rendered. Change `refreshKey` to remount the Table and reload from offset 0. The effect aborts the active request on refresh or unmount.
 
 Infinite Scroll and Lazy Load have different ownership:

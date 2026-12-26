@@ -86,6 +86,8 @@ function InfiniteUsersTable({ refreshKey = 0 }: { refreshKey?: number }) {
 | `loadingMore` | 중복 요청을 막고 body 하단 loading row를 표시한다. |
 | `onLoadMore` | threshold에 도달했을 때 소비자의 append callback을 호출한다. |
 
+`onLoadMore`를 호출한 뒤에는 Row가 바뀔 때까지 다시 호출하지 않는다. 새로고침이나 검색으로 Row 수가 같은 새 목록이 와도 Row 객체가 하나라도 다르면 다음 하단 스크롤에서 다시 호출한다. 요청 중에 `data`가 바뀌면 한 번 더 호출될 수 있으므로 `loadingMore`와 아래의 동기식 guard로 중복 요청을 막는다.
+
 Promise를 시작하기 전에 동기식 ref guard를 설정해야 React가 `loadingMore`를 반영하기 전 반복 scroll event가 요청을 중복 생성하지 않는다. `refreshKey`를 바꾸면 Table을 다시 마운트하고 offset 0부터 로드한다. 갱신과 unmount 시에는 진행 중인 application 요청을 취소한다.
 
 ## Infinite Scroll과 Lazy Load
