@@ -186,12 +186,25 @@ export function findPowerProblems(state: string) {
   return [...new Set(problems)];
 }
 
+/** 실행 자체의 문제. 값이 비어 있어도 aborted가 undefined가 아니면 중단된 실행이다. */
+export type LongRunProblems = { aborted?: string; reloaded: boolean; bundleProblem?: string; warmupProblems: readonly string[]; pageErrors: readonly string[] };
+
+function describeRunProblems(run: LongRunProblems) {
+  return [
+    ...(run.warmupProblems.length ? [`Unmeasured interaction during warmup: ${run.warmupProblems.join(", ")}`] : []),
+    ...(run.aborted === undefined ? [] : [`Run aborted: ${run.aborted || "no message"}`]),
+    ...(run.reloaded ? ["The document reloaded"] : []),
+    ...(run.bundleProblem === undefined ? [] : [run.bundleProblem]),
+    ...(run.pageErrors.length ? [`${run.pageErrors.length} page errors`] : []),
+  ];
+}
+
 /**
- * result.json에 남길 최종 판정. 시간 판정에 조작 측정의 완전성, 전원·열 상태, 예행 여부를 더한다.
+ * result.json에 남길 최종 판정. 시간 판정에 조작 측정의 완전성, 전원·열 상태, 예행 여부, 실행 자체의 문제를 더한다.
  * 힙 모드도 조작이 빠지거나 측정할 수 없었으면 같은 부하를 반복했다고 볼 수 없어 INVALID다.
  */
-export function finalizeLongRunVerdict<T extends { status: LongRunStatus; errors: string[] }>(input: { assessed: T; power: readonly string[]; trial: boolean; samples: readonly LongRunLatency[]; names: readonly string[] }): T {
-  const { assessed, power, trial, samples, names } = input;
+export function finalizeLongRunVerdict<T extends { status: LongRunStatus; errors: string[] }>(input: { assessed: T; power: readonly string[]; trial: boolean; samples: readonly LongRunLatency[]; names: readonly string[]; run: LongRunProblems }): T {
+  const { assessed, power, trial, samples, names, run } = input;
   const errors = [...findLatencyKeyErrors(samples, names)];
   const unmeasured = samples.filter(sample => names.some(name => !Number.isFinite(readLatency(sample, name)) || readLatency(sample, name) <= 0)).length;
   if (unmeasured) errors.push(`${unmeasured} samples have an unmeasured interaction`);
@@ -199,6 +212,7 @@ export function finalizeLongRunVerdict<T extends { status: LongRunStatus; errors
   if (!samples.length) errors.push("No interaction sample");
   errors.push(...new Set(power.length ? power.flatMap(findPowerProblems) : ["Power state unavailable"]));
   if (trial) errors.push("Trial run is not evidence");
+  errors.push(...describeRunProblems(run));
   const added = errors.filter(error => !assessed.errors.includes(error));
   return added.length ? { ...assessed, status: "INVALID", errors: [...assessed.errors, ...added] } : assessed;
 }

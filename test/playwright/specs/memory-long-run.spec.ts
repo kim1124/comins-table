@@ -392,15 +392,16 @@ async function runLong(mode: Mode, baseURL: string) {
     power.push({ at: elapsedMs, state: await readPower() });
     const assessed = mode === "latency" ? assessLongRunLatency(interactions, elapsedMs, requiredMs, longRunLatencyNames) : assessLongRunHeap(heaps, elapsedMs, requiredMs);
     // 조작이 빠졌거나 잴 수 없었던 실행, 전원이나 열 조건이 깨졌거나 확인할 수 없는 실행, 예행은 합격도 불합격도 아니다.
-    const finalized = finalizeLongRunVerdict({ assessed, power: power.map(item => item.state), trial: trialMs !== undefined, samples: interactions, names: longRunLatencyNames });
     // 워밍업 표본은 판정에 들어가지 않으므로 그때 잴 수 없던 조작은 따로 INVALID 사유로 남긴다.
     const warmupProblems = Object.keys(unmeasured).filter(key => key.startsWith("warmup "));
-    const runErrors = [warmupProblems.length > 0 && `Unmeasured interaction during warmup: ${warmupProblems.join(", ")}`, aborted && `Run aborted: ${aborted}`, reloaded && "The document reloaded", bundleProblem].filter((item): item is string => Boolean(item));
-    const verdict = runErrors.length ? { ...finalized, status: "INVALID" as const, errors: [...finalized.errors, ...runErrors] } : finalized;
-    await writeFile(path.join(directory, "result.json"), JSON.stringify({ ...config, finishedAt: new Date().toISOString(), elapsedMs, cycles: interactions.length, verdict, unmeasured, power, errors }, null, 2));
+    // 마지막 주기의 확인 뒤에 난 페이지 오류도 판정에 들어가도록 여기서 한 번에 고정한다.
+    const pageErrors = [...errors];
+    const verdict = finalizeLongRunVerdict({ assessed, power: power.map(item => item.state), trial: trialMs !== undefined, samples: interactions, names: longRunLatencyNames, run: { aborted, reloaded, bundleProblem, warmupProblems, pageErrors } });
+    await writeFile(path.join(directory, "result.json"), JSON.stringify({ ...config, finishedAt: new Date().toISOString(), elapsedMs, cycles: interactions.length, verdict, unmeasured, power, errors: pageErrors }, null, 2));
     console.log(`${mode} verdict ${JSON.stringify(verdict)}`);
     expect(aborted, "The run must finish every cycle").toBeUndefined();
     expect(reloaded, "The document must not reload").toBe(false);
+    expect(pageErrors, "The page must not throw").toEqual([]);
     expect(bundleProblem, "Bundle files must stay the same during the run").toBeUndefined();
     await loading.dispose();
     return verdict;
