@@ -7,7 +7,7 @@ import { chromium, expect, test } from "@playwright/test";
 import { exerciseColumnGroupLayout } from "../helpers/column-group-layout-workload";
 import { createLoadingWorkload } from "../helpers/memory-loading-workload";
 import { noOptimizerArgs } from "../helpers/memory-growth";
-import { assessLongRunHeap, assessLongRunLatency, closeLongRunPage, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, readLongRunOptions, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, closeLongRunPage, readLongRunReload, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, readLongRunOptions, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
 import { injectedByteLeakLength } from "../helpers/memory-sustained";
 import { readBrowserBundleEvidence } from "../helpers/memory-runtime";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
@@ -396,11 +396,7 @@ async function runLong(mode: Mode, baseURL: string) {
     }
     // 워밍업에서 끊기면 측정은 시작되지 않았다.
     const elapsedMs = warming ? 0 : performance.now() - start;
-    // 화면이 멈추면 evaluate가 끝나지 않는다. 새로고침 여부를 모르면 INVALID로 남기고 결과를 쓴다.
-    const reloaded = await Promise.race([
-      page.evaluate(() => performance.timeOrigin).then(value => value !== origin, () => true),
-      sleep(10_000).then(() => true),
-    ]);
+    const reloaded = await readLongRunReload(() => page.evaluate(() => performance.timeOrigin), origin, 10_000);
     const bundleProblem = findBundleProblem(bundles, () => readBrowserBundleEvidence());
     power.push({ at: elapsedMs, state: await readPower() });
     const assessed = mode === "latency" ? assessLongRunLatency(interactions, elapsedMs, requiredMs, longRunLatencyNames) : assessLongRunHeap(heaps, elapsedMs, requiredMs);

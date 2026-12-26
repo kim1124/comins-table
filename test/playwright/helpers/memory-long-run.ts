@@ -195,17 +195,28 @@ export function findPowerProblems(state: string) {
 }
 
 /** 실행 자체의 문제. 값이 비어 있어도 aborted가 undefined가 아니면 중단된 실행이다. */
-export type LongRunProblems = { aborted?: string; reloaded: boolean; bundleProblem?: string; cleanupProblem?: string; warmupProblems: readonly string[]; pageErrors: readonly string[] };
+export type LongRunProblems = { aborted?: string; reloaded: boolean | undefined; bundleProblem?: string; cleanupProblem?: string; warmupProblems: readonly string[]; pageErrors: readonly string[] };
 
 function describeRunProblems(run: LongRunProblems) {
   return [
     ...(run.warmupProblems.length ? [`Unmeasured interaction during warmup: ${run.warmupProblems.join(", ")}`] : []),
     ...(run.aborted === undefined ? [] : [`Run aborted: ${run.aborted || "no message"}`]),
-    ...(run.reloaded ? ["The document reloaded"] : []),
+    ...(run.reloaded ? ["The document reloaded"] : run.reloaded === undefined ? ["The page did not answer after the run"] : []),
     ...(run.bundleProblem === undefined ? [] : [run.bundleProblem]),
     ...(run.cleanupProblem === undefined ? [] : [run.cleanupProblem]),
     ...(run.pageErrors.length ? [`${run.pageErrors.length} page errors`] : []),
   ];
+}
+
+/** 화면이 멈추면 읽기가 끝나지 않는다. 제한 시간까지 답이 없으면 undefined를 돌려준다. */
+export async function readLongRunReload(readOrigin: () => Promise<number>, origin: number, timeoutMs: number): Promise<boolean | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      readOrigin().then(value => value !== origin, () => true),
+      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 /**

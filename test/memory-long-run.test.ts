@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessLongRunHeap, assessLongRunLatency, closeLongRunPage, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findPowerProblems, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile, parseTrialMs, readLongRunOptions } from "./playwright/helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, closeLongRunPage, readLongRunReload, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findPowerProblems, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, longRunQuantile, parseTrialMs, readLongRunOptions } from "./playwright/helpers/memory-long-run";
 
 const minute = 60_000, forty = 40 * minute, sixty = 60 * minute;
 const heapRun = (heap: (index: number) => number, extra: (index: number) => Partial<{ nodes: number; listeners: number }> = () => ({})) =>
@@ -157,6 +157,7 @@ describe("long-run final verdict", () => {
     ["an aborted run", { aborted: "click failed" }, "Run aborted: click failed"],
     ["an aborted run without a message", { aborted: "" }, "Run aborted: no message"],
     ["a reloaded document", { reloaded: true }, "The document reloaded"],
+    ["a page that does not answer", { reloaded: undefined }, "The page did not answer after the run"],
     ["changed bundles", { bundleProblem: "bundle changed" }, "bundle changed"],
     ["an unmeasured warmup", { warmupProblems: ["warmup sort: timeout"] }, "Unmeasured interaction during warmup: warmup sort: timeout"],
     ["a failed cleanup", { cleanupProblem: "Page cleanup failed: closed" }, "Page cleanup failed: closed"],
@@ -197,6 +198,12 @@ describe("long-run cleanup", () => {
     errors.push("after close");
     expect(closed.pageErrors).toEqual(["late"]);
   });
+  it("tells a page that does not answer from a reloaded one", async () => {
+    expect(await readLongRunReload(async () => 1, 1, 1_000)).toBe(false);
+    expect(await readLongRunReload(async () => 2, 1, 1_000)).toBe(true);
+    expect(await readLongRunReload(() => Promise.reject(new Error("closed")), 1, 1_000)).toBe(true);
+    expect(await readLongRunReload(() => new Promise(() => {}), 1, 5)).toBeUndefined();
+  });
   it("reports a cleanup that fails or does not end", async () => {
     expect(await closeLongRunPage(["early"], () => Promise.reject(new Error("closed")), 1_000)).toEqual({ pageErrors: ["early"], problem: "Page cleanup failed: closed" });
     expect(await closeLongRunPage([], () => new Promise(() => {}), 5)).toEqual({ pageErrors: [], problem: "Page cleanup failed: timed out after 5ms" });
@@ -208,7 +215,7 @@ describe("long-run trial", () => {
     const expected = ["Elapsed 60000ms is shorter than 2400000ms", "Window 1 has only 12 samples", "Trial run is not evidence", "Power state unavailable", ...findPowerProblems("Now drawing from 'Battery Power'\nCPU_Speed_Limit = 70\nCPU_Scheduler_Limit = x"), ...findPowerProblems("Now drawing from 'AC Power'"), ...findPowerProblems("Now drawing from 'AC Power'\nthermal warning level is 1")];
     expect(findTrialDefects(expected)).toEqual([]);
   });
-  it.each(["No interaction sample", "Invalid sample value", "Sample times must increase", "Required time cannot hold three windows", "1 samples have an unmeasured interaction", "2 samples do not match the interaction list", "Run aborted: click failed", "The document reloaded", "Page cleanup failed: closed", "1 page errors", "Unmeasured interaction during warmup: warmup sort: timeout", "Bundle files changed during the run"])("does not hide %s", error => {
+  it.each(["No interaction sample", "Invalid sample value", "Sample times must increase", "Required time cannot hold three windows", "1 samples have an unmeasured interaction", "2 samples do not match the interaction list", "Run aborted: click failed", "The document reloaded", "The page did not answer after the run", "Page cleanup failed: closed", "1 page errors", "Unmeasured interaction during warmup: warmup sort: timeout", "Bundle files changed during the run"])("does not hide %s", error => {
     expect(findTrialDefects(["Trial run is not evidence", error])).toEqual([error]);
   });
   it("accepts only a finite positive trial time", () => {
