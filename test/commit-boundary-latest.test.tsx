@@ -69,21 +69,23 @@ describe.each([false, true])("actions between a render and the table's update (S
   const render = (content: ReactNode) => act(() => root.render(strict ? <StrictMode><Parent>{content}</Parent></StrictMode> : <Parent>{content}</Parent>));
 
   describe("dropping on another table", () => {
-    const setup = (kind: "row" | "group", grouped: boolean, props: () => { source?: object; target?: object } = () => ({})) => {
+    const setup = (kind: "row" | "group", grouped: boolean, props: () => { source?: object; target?: object; resolveConflict?: () => "overwrite" } = () => ({})) => {
       const transferred = vi.fn(), after = vi.fn(), ref = createRef<CominsTableRef<Row>>();
       const coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
       const targetRows = rows("t:A"), sourceGrouping = grouping("A"), targetGrouping = grouping(kind === "row" ? "A" : "T");
-      let setSource!: (data: Row[]) => void;
+      let setSource!: (data: Row[]) => void, rerender!: () => void;
       function App() {
         const [data, setData] = useState(() => rows("a:A b:A c:A"));
+        const [, update] = useState(0);
         setSource = setData;
+        rerender = () => update(value => value + 1);
         const common = { columns, getRowId, rowProps: { draggable: true } };
-        const { source, target } = props();
+        const { source, target, resolveConflict } = props();
         return <Parent>
           <CominsTable {...{ ...common, ref, "data-testid": "source", data, onChangeData: setData, onAfterDragRow: after, fillHandle: true,
             ...(grouped ? { rowGrouping: sourceGrouping } : {}), tableTransfer: { coordinator, scope: "x", tableId: "source" }, ...source } as never} />
           <CominsTable {...{ ...common, "data-testid": "target", data: targetRows, ...(grouped ? { rowGrouping: targetGrouping } : {}),
-            tableTransfer: { coordinator, scope: "x", tableId: "target" }, ...target } as never} />
+            ...target, tableTransfer: { coordinator, resolveConflict, scope: "x", tableId: "target" } } as never} />
         </Parent>;
       }
       act(() => root.render(strict ? <StrictMode><App /></StrictMode> : <App />));
@@ -92,7 +94,7 @@ describe.each([false, true])("actions between a render and the table's update (S
         fire(find(kind === "row" ? "row-drag-handle-c" : "group-drag-handle-A", "source"), "pointerdown");
         fire(window, "pointermove");
       };
-      return { after, pickUp, ref, setSource: (data: Row[]) => setSource(data), transferred };
+      return { after, pickUp, ref, rerender: () => rerender(), setSource: (data: Row[]) => setSource(data), transferred };
     };
 
     it.each([["row", true], ["group", true], ["row", false]] as const)("does not send a %s without an edit the app has not returned yet (grouped: %s)", (kind, grouped) => {
@@ -151,14 +153,30 @@ describe.each([false, true])("actions between a render and the table's update (S
       expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "stale-target" }));
     });
 
-    it("does not send an old group from an earlier sibling's layout effect", () => {
-      let next: object | null = null;
-      const { pickUp, setSource, transferred } = setup("group", true, () => next ? { source: next } : {});
+    it.each(["row", "group"] as const)("does not send a %s with the old groups from a cell cleanup", kind => {
+      let ids = "A";
+      const { pickUp, rerender, transferred } = setup(kind, true, () => ({ source: { columns: [...cleanupColumns], rowGrouping: grouping(ids) } }));
       pickUp();
-      hooks.sibling = () => { send(window, "pointerup"); };
-      next = { rowGrouping: grouping("A B") };
-      act(() => setSource(rows("a:A b:A c:A new:A", "2")));
-      for (const [result] of transferred.mock.calls) expect(names(result.target.data)).toBe("1t 2a 2b 2c 2new");
+      const attempt = vi.fn(() => { send(window, "pointerup"); });
+      hooks.cellCleanup = attempt;
+      ids = "A B";
+      act(rerender);
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(transferred).not.toHaveBeenCalled();
+    });
+
+    it.each(["rows", "groups"])("does not send a group over %s that resolveConflict added to the source", changed => {
+      let more = false;
+      const conflicting = rows("a:T");
+      const resolveConflict = vi.fn(() => { more = true; flushSync(() => { if (changed === "rows") setSource(rows("a:A b:A c:A new:A")); else rerender(); }); return "overwrite" as const; });
+      const { pickUp, rerender, setSource, transferred } = setup("group", true, () => ({
+        source: { rowGrouping: grouping(more && changed === "groups" ? "A B" : "A") },
+        target: { data: conflicting }, resolveConflict,
+      }));
+      pickUp();
+      fire(window, "pointerup");
+      expect(resolveConflict).toHaveBeenCalled();
+      expect(transferred).not.toHaveBeenCalled();
     });
   });
 
@@ -199,6 +217,64 @@ describe.each([false, true])("actions between a render and the table's update (S
     expect(removed).toBe(true);
     expect(changed).not.toHaveBeenCalled();
     expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected" }));
+  });
+
+  it("does not move a row to another place after the last onRowDrag added a row", () => {
+    const changed = vi.fn(), after = vi.fn();
+    let data = rows("a:A b:A c:A"), show = () => {}, added = false;
+    const onRowDrag = ({ target }: { target: { rowId?: string } }) => {
+      if (target.rowId !== "b" || added) return;
+      added = true;
+      data = [...rows("x:A"), ...data];
+      flushSync(() => show());
+    };
+    function App() {
+      const [, update] = useState(0);
+      show = () => update(value => value + 1);
+      return <CominsTable {...{ columns, data, getRowId, onChangeData: changed, onAfterDragRow: after, onRowDrag, rowProps: { draggable: true }, rowGrouping: grouping("A") } as never} />;
+    }
+    render(<App />);
+    hit = () => find("row-c");
+    fire(find("row-drag-handle-c"), "pointerdown");
+    hit = () => find("row-b");
+    fire(window, "pointerup");
+    expect(added).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "stale-target", result: "rejected" }));
+  });
+
+  it("does not move a row to another place from a cell cleanup while new rows are displayed", () => {
+    const changed = vi.fn(), after = vi.fn();
+    const table = (data: Row[]) => <CominsTable {...{ columns: cleanupColumns, data, getRowId, onChangeData: changed, onAfterDragRow: after, rowProps: { draggable: true } } as never} />;
+    render(table(rows("a b c")));
+    hit = () => find("row-c");
+    fire(find("row-drag-handle-c"), "pointerdown");
+    hit = () => find("row-b");
+    fire(window, "pointermove");
+    const attempt = vi.fn(() => { send(window, "pointerup"); });
+    // 표가 새 행을 조정한 뒤 그것을 그리는 커밋에서 실행한다.
+    hooks.passive = () => { hooks.cellCleanup = attempt; };
+    render(table(rows("x a b c")));
+    expect(attempt).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "stale-target", result: "rejected" }));
+  });
+
+  it.each(["row", "group"])("does not move a %s to another group from a cell cleanup while new groups are displayed", kind => {
+    const changed = vi.fn(), changedGroups = vi.fn(), data = rows("a:A b:B c:C");
+    const setRowGroupId = (row: Row, group: string) => ({ ...row, group });
+    const table = (ids: string) => <CominsTable {...{ columns: [...cleanupColumns], data, getRowId, onChangeData: changed, rowProps: { draggable: true },
+      rowGrouping: grouping(ids, { setRowGroupId, onChangeGroups: changedGroups }) } as never} />;
+    render(table("A B C"));
+    fire(find(kind === "row" ? "row-drag-handle-c" : "group-drag-handle-C"), "pointerdown");
+    hit = () => find("group-row-B");
+    fire(window, "pointermove");
+    const attempt = vi.fn(() => { send(window, "pointerup"); });
+    hooks.cellCleanup = attempt;
+    render(table("X A B C"));
+    expect(attempt).toHaveBeenCalledOnce();
+    for (const [next] of changed.mock.calls) expect(next.find((row: Row) => row.id === "c")!.group).toBe("B");
+    for (const [next] of changedGroups.mock.calls) expect(next.map((group: Group) => group.id).join("")).toBe("XABC");
   });
 
   it("does not start a group drag that the previous drag's callback turned off", () => {
@@ -259,8 +335,11 @@ describe.each([false, true])("actions between a render and the table's update (S
     render(table("a b c d"));
     fire(find("cell-a-name"), "click");
     selected.mockClear();
-    hooks.passive = () => { send(find("cell-c-name"), "click", { shiftKey: true }); };
+    const attempt = vi.fn(() => { send(find("cell-c-name"), "click", { shiftKey: true }); });
+    hooks.passive = attempt;
     render(table("a c d"));
+    expect(attempt).toHaveBeenCalledOnce();
+    expect(selected).toHaveBeenCalled();
     for (const [selection] of selected.mock.calls) expect(selection.rowIds).not.toContain("b");
     expect(ref.current!.getSelection().rowIds).not.toContain("b");
   });
@@ -366,6 +445,16 @@ describe.each([false, true])("actions between a render and the table's update (S
     hooks.parent = () => { seen.length = 0; ref.current!.copySelection("rows").catch(() => {}); copied = [...new Set(seen)]; };
     render(change === "a new block" ? table(0, 2, 4) : table(2));
     expect(copied).toEqual(["b1", "c2"]);
+    // 표가 조정했지만 아직 그리지 않은 때의 Ctrl+C는 화면의 행을 그 행의 인덱스로 복사한다.
+    hooks.passive = () => {
+      seen.length = 0;
+      send(find("cell-c-name"), "keydown");
+      find("cell-c-name").dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }));
+      copied = [...new Set(seen)];
+    };
+    render(table(0, 2));
+    render(table(2));
+    expect(copied.every(item => item === "c2")).toBe(true);
   });
 });
 

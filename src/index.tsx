@@ -467,6 +467,8 @@ type CominsRowMoveState = {
   sourceRowId: CominsRowId;
   targetDataIndex?: number;
   targetGroupId?: CominsRowId;
+  /** 대상을 정할 때 targetDataIndex에 보이던 행. */
+  targetRowId?: CominsRowId;
   targetTableId?: string;
   valid: boolean;
 };
@@ -2080,12 +2082,16 @@ function createTablePointerGestureCleanupEffect<TData>(
  * 표 루트의 첫 자식으로 두어 앞선 형제와 다른 자식의 effect도 최신 동작을 쓰게 한다.
  * 숨기면 비우고 다시 보일 때는 layout effect만 실행되므로 양쪽에서 게시한다.
  */
-function CominsGestureOwnerPublisher<TData>({ actions, ownerRef }: {
+function CominsGestureOwnerPublisher<TData>({ actions, domUpdatingRef, ownerRef }: {
   actions: CominsGestureActions<TData>;
+  domUpdatingRef: { current: boolean };
   ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
 }) {
   const publish = () => { ownerRef.current = actions; };
-  useInsertionEffect(publish);
+  useInsertionEffect(() => {
+    domUpdatingRef.current = true;
+    publish();
+  });
   useCominsLayoutEffect(publish);
   return null;
 }
@@ -3284,6 +3290,10 @@ function CominsTableInner<TData, TGroup>(
   const boxRef = useRef(box);
   const sourceDataRef = useRef<readonly TData[] | null>(groupingRequested ? effectiveData : null);
   const rowsPendingRef = useRef(false);
+  /** 새 동작은 게시했지만 행의 DOM은 아직 이전 인덱스를 가진 동안 참이다. */
+  const domUpdatingRef = useRef(false);
+  // 자식의 DOM을 모두 바꾸고 cleanup까지 실행한 뒤에 끝난다.
+  useInsertionEffect(() => { domUpdatingRef.current = false; });
   const rowDisabledRef = useRef(effectiveRowProps?.disabled);
   const stateRef = useRef(committedTable);
   const rowsRevisionRef = useRef<{ revision: object; rows: readonly TData[] | null }>({ revision: {}, rows: null });
@@ -5703,7 +5713,11 @@ function CominsTableInner<TData, TGroup>(
       commitState((current) => pasteCominsRow(current, copiedRowRef.current!, { mode: "insert-after", targetRowId: entry.rowId }));
     }
   };
-  const getClipboardState = (current: CominsTableState<TData>, displayedRowIds?: readonly CominsRowId[]): CominsTableState<TData> => {
+  const getClipboardState = (
+    current: CominsTableState<TData>, displayedRowIds?: readonly CominsRowId[],
+    // 표가 조정한 행의 위치는 그 행과 함께 조정한 인덱스로 구한다.
+    getViewportIndex = (row: { dataIndex: number; id: CominsRowId }) => stateInputRef.current.viewportIndices?.[row.dataIndex],
+  ): CominsTableState<TData> => {
     const visibleIndexes = new Map<CominsRowId | undefined, number>();
     const rowDisabled = rowDisabledRef.current;
     if (!viewportContext && typeof rowDisabled === "function") {
@@ -5711,8 +5725,7 @@ function CominsTableInner<TData, TGroup>(
       else projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
     }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
-      // 표가 조정한 행의 위치는 그 행과 함께 조정한 인덱스로 구한다.
-      const index = viewportContext ? stateInputRef.current.viewportIndices?.[payload.row.dataIndex] ?? -1 : payload.row.dataIndex;
+      const index = viewportContext ? getViewportIndex(payload.row) ?? -1 : payload.row.dataIndex;
       const visibleIndex = viewportContext ? index : visibleIndexes.get(payload.row.id) ?? payload.row.index;
       const disabled = resolveRowProp(rowDisabled, payload.row.data, visibleIndex) === true;
       return { ...payload, row: { ...payload.row, disabled, dataIndex: index, index: viewportContext ? index : payload.row.index } };
@@ -5816,7 +5829,8 @@ function CominsTableInner<TData, TGroup>(
       event.preventDefault();
       event.stopPropagation();
       if (viewportContext && state.selection.range && !isLoadedCellRange(state.selection.range.anchor.rowId, state.selection.range.focus.rowId)) return;
-      const clipboardState = getClipboardState(state);
+      // 화면의 행은 이미 조정한 인덱스와 짝이 아닐 수 있다.
+      const clipboardState = getClipboardState(state, undefined, row => viewportIndexById?.get(row.id));
       copiedRangeRef.current = state.selection.range
         ? copyCominsCellRange(
             clipboardState,
@@ -6132,7 +6146,7 @@ function CominsTableInner<TData, TGroup>(
     clientY: number,
     pointerEvent: PointerEvent | null = gesture.lastPointerEvent,
   ) => {
-    if (gesture.finished || !pointerEvent) return;
+    if (gesture.finished || !pointerEvent || domUpdatingRef.current) return;
     const { autoScroll, crossTableDropTarget, notifyTarget, row, setMoveState, sourceRowId, sourceTableId } = gesture;
     gesture.lastPointerEvent = pointerEvent;
     const updateRowTarget = (targetDataIndex: number) => {
@@ -6148,12 +6162,13 @@ function CominsTableInner<TData, TGroup>(
         sourceGroupId === targetGroupId ||
         (typeof rowGrouping?.setRowGroupId === "function" && typeof onChangeData === "function");
 
-      setMoveState({ sourceRowId, targetDataIndex, targetGroupId, valid });
+      const targetRowId = state.rowIds[targetDataIndex];
+      setMoveState({ sourceRowId, targetDataIndex, targetGroupId, targetRowId, valid });
       autoScroll.update(containerRef.current, clientX, clientY, valid);
       notifyTarget(pointerEvent, {
         dataIndex: targetDataIndex,
         groupId: targetGroupId,
-        rowId: targetRow === undefined ? undefined : state.rowIds[targetDataIndex],
+        rowId: targetRow === undefined ? undefined : targetRowId,
         tableId: sourceTableId,
         valid,
       });
@@ -6278,7 +6293,7 @@ function CominsTableInner<TData, TGroup>(
 
     const { rowIds } = state, { rowIds: currentRowIds } = stateRef.current, { targetDataIndex } = moveState;
     // 화면과 표의 상태 중 한쪽에서만 사라진 행도 다른 표로 보내지 않는다.
-    if (!rowIds.includes(sourceRowId) || !currentRowIds.includes(sourceRowId)) {
+    if (domUpdatingRef.current || !rowIds.includes(sourceRowId) || !currentRowIds.includes(sourceRowId)) {
       return ["rejected", "stale-target"];
     }
 
@@ -6347,7 +6362,7 @@ function CominsTableInner<TData, TGroup>(
     if (
       rowsPendingRef.current ||
       (stateInputRef.current.data !== effectiveData && stateRef.current.rows !== effectiveData) ||
-      (targetDataIndex !== undefined && rowIds[targetDataIndex] !== currentRowIds[targetDataIndex])
+      (targetDataIndex !== undefined && !Object.is(moveState.targetRowId, currentRowIds[targetDataIndex]))
     ) {
       return ["rejected", "stale-target"];
     }
@@ -6535,7 +6550,7 @@ function CominsTableInner<TData, TGroup>(
     };
   };
   const updateRowGroupDragTarget = (gesture: CominsRowGroupDragGesture, clientX: number, clientY: number) => {
-    if (gesture.finished) return;
+    if (gesture.finished || domUpdatingRef.current) return;
     const { autoScroll, crossTableDropTarget, setMoveState, sourceGroupId } = gesture;
     const onChangeGroups = rowGrouping?.onChangeGroups;
     const pointElement = document.elementFromPoint(clientX, clientY);
@@ -6617,6 +6632,7 @@ function CominsTableInner<TData, TGroup>(
     crossTarget: CominsCrossTableGroupTarget | null,
     upEvent: PointerEvent,
   ) => {
+    if (domUpdatingRef.current) return;
     if (
       moveState?.targetTableId &&
       crossTarget?.valid &&
@@ -7229,6 +7245,7 @@ function CominsTableInner<TData, TGroup>(
           hasResizeTarget,
           suppressSortClickAfterResize,
         }}
+        domUpdatingRef={domUpdatingRef}
         ownerRef={gestureOwnerRef}
       />
       {cellFill.menu}
@@ -7424,6 +7441,7 @@ function CominsTableInner<TData, TGroup>(
           grouped={groupingRequested}
           endpoint={transferEndpoint}
           inputRef={stateInputRef}
+          domUpdatingRef={domUpdatingRef}
           pendingRef={rowsPendingRef}
           instanceId={tableInstanceId}
           root={tableRootRef}
