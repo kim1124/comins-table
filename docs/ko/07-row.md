@@ -40,7 +40,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 
 `CominsBeforeRowDragPayload`, `CominsRowDragPayload`, `CominsAfterDragRowPayload`는 typed source Row, 선택적인 source Group/Table identity, pointer event와 target identity를 유지한다. 같은 Table, 다른 Group, Cross-Table Row gesture가 같은 lifecycle 계약을 사용하지만 Cross-Table model 변경은 계속 Coordinator가 소유한다.
 
-`onRowDrag`와 `onAfterDragRow`는 항상 최신 render의 callback을 호출하고, `row`는 drag를 시작할 때의 Row가 아니라 현재 Row다. Row가 사라졌으면 `row`는 마지막 값이다. 정렬, 접힌 Group, pagination, filter로 끌던 Row가 화면에서 빠져 있는 동안 `row.index`는 마지막으로 보이던 위치를 유지한다.
+`onRowDrag`와 `onAfterDragRow`는 항상 최신 render의 callback을 호출하고, `row`는 drag를 시작할 때의 Row가 아니라 현재 Row다. Row가 사라졌으면 `row`는 마지막 값이다. `row.index`는 모든 page를 통틀어 센 위치다. 접힌 Group이나 filter로 끌던 Row가 빠져 있는 동안에는 마지막으로 보이던 위치를 유지한다.
 
 새 `data`가 화면에 모두 반영되기 전에 놓으면 `result: "rejected"`, `reason: "stale-target"`으로 끝날 수 있다. render마다 새 배열을 넘기면 내용이 같아도 새 `data`로 보므로, Row가 바뀌지 않았으면 같은 배열 참조를 유지한다.
 

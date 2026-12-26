@@ -101,6 +101,7 @@ try {
   retainHandlers = true;
   const replaced = render(1);
   retainHandlers = false;
+  const early = { ...tableRef.current };
   assert.deepEqual(handlers?.map(handler => typeof handler), ["function", "function", "function"]);
   let current;
   for (let generation = 2; generation <= 5; generation++) {
@@ -108,8 +109,11 @@ try {
     current = render(generation);
   }
   await collect();
-  assert.deepEqual(reachable(replaced), [], "The original disclosure callbacks retain the replaced Tree props");
+  assert.deepEqual(reachable(replaced), [], "The original disclosure callbacks and copied ref methods retain the replaced Tree props");
   assert.deepEqual(reachable(current), current.map(([name]) => name));
+
+  assert.deepEqual(early.getSelection(), tableRef.current.getSelection());
+  assert.equal(early.getSortModel(), tableRef.current.getSortModel());
 
   const { expand, fold, expandGroups, foldGroups, setMoveTargetRow, setSelectedRow, setSelectedRows, copySelection } = tableRef.current;
   const copied = [expand, fold, expandGroups, foldGroups, () => setMoveTargetRow(0, 1), () => setSelectedRow(0), () => setSelectedRows([0])];
