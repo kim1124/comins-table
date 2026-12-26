@@ -5879,6 +5879,8 @@ function CominsTableInner<TData, TGroup>(
         if (start < 0 || endRowId === undefined || !isLoadedCellRange(address.rowId, endRowId)) return;
       }
       commitState((current) => {
+        // 시작 행이 지워졌으면 다음 행만 바꾸지 않는다.
+        if (!current.rowIds.includes(address.rowId)) return current;
         const clipboardState = getClipboardState(current);
         const next = copiedRangeRef.current
           ? pasteCominsCellRange(clipboardState, address, copiedRangeRef.current, editingRowIds)
@@ -6301,6 +6303,7 @@ function CominsTableInner<TData, TGroup>(
     snapshots.every(({ endpoint, instanceId }) => {
       const latest = getRegisteredTransferSnapshot(endpoint.tableId);
       if (!latest || latest.updating || latest.instanceId !== instanceId) return false;
+      if (isCominsGroupedTransferEndpoint(endpoint) !== isCominsGroupedTransferEndpoint(latest.endpoint)) return false;
       const groups = isCominsGroupedTransferEndpoint(endpoint) ? endpoint.groups : [];
       const latestGroups = isCominsGroupedTransferEndpoint(latest.endpoint) ? latest.endpoint.groups : [];
       return hasSameCominsRows(endpoint.data, latest.endpoint.data, false) && hasSameCominsRows(groups, latestGroups, false);

@@ -69,7 +69,7 @@ describe.each([false, true])("actions between a render and the table's update (S
   const render = (content: ReactNode) => act(() => root.render(strict ? <StrictMode><Parent>{content}</Parent></StrictMode> : <Parent>{content}</Parent>));
 
   describe("dropping on another table", () => {
-    const setup = (kind: "row" | "group", grouped: boolean, props: () => { source?: object; target?: object; resolveConflict?: () => "overwrite" } = () => ({})) => {
+    const setup = (kind: "row" | "group", grouped: boolean, props: () => { source?: object; target?: object; resolveConflict?: () => "overwrite" } = () => ({}), targetId = kind === "row" ? "row-t" : "group-row-T") => {
       const transferred = vi.fn(), after = vi.fn(), ref = createRef<CominsTableRef<Row>>();
       const coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
       const targetRows = rows("t:A"), sourceGrouping = grouping("A"), targetGrouping = grouping(kind === "row" ? "A" : "T");
@@ -90,7 +90,7 @@ describe.each([false, true])("actions between a render and the table's update (S
       }
       act(() => root.render(strict ? <StrictMode><App /></StrictMode> : <App />));
       const pickUp = () => {
-        hit = () => find(kind === "row" ? "row-t" : "group-row-T", "target");
+        hit = () => find(targetId, "target");
         fire(find(kind === "row" ? "row-drag-handle-c" : "group-drag-handle-A", "source"), "pointerdown");
         fire(window, "pointermove");
       };
@@ -163,6 +163,20 @@ describe.each([false, true])("actions between a render and the table's update (S
       act(rerender);
       expect(attempt).toHaveBeenCalledOnce();
       expect(transferred).not.toHaveBeenCalled();
+    });
+
+    it("does not send a row to a table that resolveConflict turned into a grouped table", () => {
+      let grouped = false;
+      const conflicting = rows("c:A");
+      const resolveConflict = vi.fn(() => { grouped = true; flushSync(() => rerender()); return "overwrite" as const; });
+      const { after, pickUp, rerender, transferred } = setup("row", false, () => ({
+        target: { data: conflicting, "data-testid": "target", ...(grouped ? { rowGrouping: { ...grouping("A"), groups: [] } } : {}) }, resolveConflict,
+      }), "row-c");
+      pickUp();
+      fire(window, "pointerup");
+      expect(resolveConflict).toHaveBeenCalled();
+      expect(transferred).not.toHaveBeenCalled();
+      expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "stale-target" }));
     });
 
     it.each(["rows", "groups"])("does not send a group over %s that resolveConflict added to the source", changed => {
@@ -358,6 +372,23 @@ describe.each([false, true])("actions between a render and the table's update (S
     expect(ref.current!.getSelection().range?.focus.rowId).toBe("b");
   });
 
+  it("does not paste the following copied rows with Ctrl+V when the first row was deleted", () => {
+    const changed = vi.fn();
+    const table = (spec: string, version: string) => <CominsTable {...{ columns, data: rows(spec, version), getRowId, onChangeData: changed } as never} />;
+    const press = (id: string, value: string) => find(id).dispatchEvent(new KeyboardEvent("keydown", { key: value, ctrlKey: true, bubbles: true, cancelable: true }));
+    render(table("a b c d", "1"));
+    fire(find("cell-c-name"), "click");
+    fire(find("cell-d-name"), "click", { shiftKey: true });
+    act(() => { press("cell-c-name", "c"); press("cell-a-name", "v"); });
+    expect(names(changed.mock.lastCall![0])).toBe("1c 1d 1c 1d");
+    changed.mockClear();
+    const attempt = vi.fn(() => { press("cell-a-name", "v"); });
+    hooks.passive = attempt;
+    render(table("b c d", "2"));
+    expect(attempt).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it("does not paste the following lines when the first row was deleted", () => {
     const changed = vi.fn();
     const table = (spec: string, version: string) => <CominsTable {...{ columns, data: rows(spec, version), getRowId, clipboardPaste: true, onChangeData: changed } as never} />;
@@ -474,6 +505,7 @@ describe.skipIf(!Activity)("a hidden useCominsViewport", () => {
     render("hidden");
     await act(async () => current.tableProps.onChangeData(reduceCominsViewportData(current.data, { type: "patch", changes: [{ index: 0, row: { id: "a", group: "g", name: "edited" } }] })));
     render("visible");
-    expect(current.data.blocks[0]!.rows[0]!.name === "edited").toBe(edited.mock.calls.length > 0);
+    expect(edited).not.toHaveBeenCalled();
+    expect(current.data.blocks[0]!.rows[0]!.name).toBe("1a");
   });
 });
