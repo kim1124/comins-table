@@ -50,6 +50,7 @@ export function validateDocumentationContract(root, manifest, evidence) {
 
   const features = Array.isArray(manifest?.features) ? manifest.features : [];
   const ssrRestrictionGuides = arrayValue(manifest?.restrictions?.["ssr-hydration"]);
+  const isSsrGuide = (path, directory) => typeof path === "string" && path.startsWith(directory) && ssrRestrictionGuides.includes(path);
   const featureIds = new Set();
   const classifiedApiSymbols = new Set();
 
@@ -87,7 +88,8 @@ export function validateDocumentationContract(root, manifest, evidence) {
       && routes.length === 0
       && englishGuides.length > 0
       && koreanGuides.length > 0
-      && guides.every((path) => ssrRestrictionGuides.includes(path));
+      && englishGuides.every((path) => isSsrGuide(path, "docs/user/"))
+      && koreanGuides.every((path) => isSsrGuide(path, "docs/ko/"));
 
     if (feature?.status === "shipped") {
       if (arrayValue(feature?.apiSymbols).length === 0) violations.push(`shipped feature has no API symbol: ${featureLabel}`);

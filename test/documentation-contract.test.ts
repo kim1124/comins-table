@@ -56,6 +56,9 @@ describe("documentation contract", () => {
       playgroundRoutes: [],
       tests: expect.arrayContaining(["test/ssr.test.tsx", "scripts/verify-ssr.mjs"]),
     });
+    for (const supported of [/\bReact 18\b/u, /\b19\b/u, /initial Table HTML with renderToString/u, /hydrating it with hydrateRoot/u]) {
+      expect(ssr?.description).toMatch(supported);
+    }
     expect(serverComponents).toMatchObject({
       status: "unsupported",
       playgroundRoutes: [],
@@ -83,6 +86,17 @@ describe("documentation contract", () => {
     const nextManifest = structuredClone(manifest);
     const ssr = nextManifest.features.find((feature) => feature.id === "ssr");
     ssr!.guides[language] = [];
+
+    expect(validate(nextManifest)).toContain("shipped feature has no Playground route: ssr");
+  });
+
+  it.each([
+    ["ko", "docs/user/01-quick-start.md"],
+    ["en", "docs/ko/01-quick-start.md"],
+  ] as const)("requires a Playground route when the %s SSR guide points to the other language: %s", (language, path) => {
+    const nextManifest = structuredClone(manifest);
+    const ssr = nextManifest.features.find((feature) => feature.id === "ssr");
+    ssr!.guides[language] = [path];
 
     expect(validate(nextManifest)).toContain("shipped feature has no Playground route: ssr");
   });
