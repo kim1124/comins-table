@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { RetentionController } from "../../fixtures/react-retention-consumer/main";
 import { collectAfterJob, startProductionRetention } from "../helpers/production-retention";
 
-declare global { interface Window { retention: RetentionController; activeGestures: () => number } }
+declare global { interface Window { retention: RetentionController; activeGestures: () => number; gestureListeners: () => number } }
 
 // 소비자 압축기는 한 번만 호출되는 함수를 렌더 안으로 합칠 수 있다. 그래도 이전 데이터가 남지 않아야 한다.
 type Scenario = {
@@ -19,6 +19,7 @@ type Scenario = {
 const scenarios: Scenario[] = [
   { name: "basic" },
   { name: "paths", query: "paths" },
+  { name: "ref-removed", query: "paths&ref-removed" },
   { name: "tree", query: "tree" },
   { name: "public", query: "public" },
   { name: "features", query: "features" },
@@ -34,6 +35,7 @@ const scenarios: Scenario[] = [
   { name: "column-move" },
   { name: "range-drag", hold: holdCellRange, beforeRelease: { sourceRemoved: "ends" } },
   { name: "column-move-drag", hold: holdColumnMove, beforeRelease: { sourceRemoved: "continues" } },
+  { name: "column-move-touch-wait", hold: holdTouchWait, beforeRelease: { sourceRemoved: "continues" } },
   { name: "column-move-escape", hold: cancelColumnMove, beforeRelease: { sourceRemoved: "continues" } },
   { name: "group-move-drag", query: "column-groups", hold: holdGroupMove, beforeRelease: { sourceRemoved: "continues" } },
   { name: "column-resize-drag", hold: page => holdResize(page, "resize-value"), beforeRelease: { sourceRemoved: "continues" } },
@@ -43,21 +45,27 @@ const cases = [false, true].flatMap(library => scenarios.map(scenario => ({ scen
 
 /**
  * window의 pointercancel 리스너 수로 진행 중인 제스처를 확인한다. pointerup은 Playwright도 등록하므로 쓰지 않는다.
+ * 언마운트 뒤에는 제스처가 쓰는 다른 리스너도 모두 사라졌는지 본다.
  * 리스너를 보유하지 않도록 WeakSet과 숫자만 쓴다.
  */
 function countActiveGestures() {
   const live = new WeakSet<object>();
-  let count = 0;
+  const others = new Map(["pointermove", "blur", "keydown"].map(type => [type, new WeakSet<object>()]));
+  let count = 0, otherCount = 0;
   const { addEventListener, removeEventListener } = window;
   window.addEventListener = (...args: Parameters<typeof addEventListener>) => {
     if (args[0] === "pointercancel" && args[1] && !live.has(args[1])) { live.add(args[1]); count++; }
+    const other = others.get(args[0]);
+    if (other && args[1] && !other.has(args[1])) { other.add(args[1]); otherCount++; }
     addEventListener.apply(window, args);
   };
   window.removeEventListener = (...args: Parameters<typeof removeEventListener>) => {
     if (args[0] === "pointercancel" && args[1] && live.delete(args[1])) count--;
+    if (args[1] && others.get(args[0])?.delete(args[1])) otherCount--;
     removeEventListener.apply(window, args);
   };
   window.activeGestures = () => count;
+  window.gestureListeners = () => count + otherCount;
 }
 
 async function dragBetween(page: Page, source: Locator, target: Locator) {
@@ -114,6 +122,24 @@ async function cancelColumnMove(page: Page) {
   await holdColumnMove(page);
   // 포인터를 놓을 때까지 정렬 클릭을 막는 리스너가 남는다.
   await page.keyboard.press("Escape");
+  await expect(page.locator("[data-column-placeholder]")).toHaveCount(0);
+}
+
+/** 길게 누르기 타이머가 울리지 않게 늦춰, 열 이동을 시작하기 전 상태로 검사한다. */
+async function holdTouchWait(page: Page) {
+  const waiting = await page.getByTestId("header-value").evaluate(header => {
+    const { setTimeout } = window;
+    let delayed = 0;
+    window.setTimeout = ((handler: () => void, delay?: number) => {
+      delayed++;
+      return setTimeout(handler, (delay ?? 0) + 600_000);
+    }) as typeof window.setTimeout;
+    const { left, top } = header.getBoundingClientRect();
+    header.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 77, pointerType: "touch", clientX: left + 8, clientY: top + 8 }));
+    window.setTimeout = setTimeout;
+    return delayed;
+  });
+  expect(waiting).toBe(1);
   await expect(page.locator("[data-column-placeholder]")).toHaveCount(0);
 }
 
@@ -235,10 +261,12 @@ for (const { scenario, library } of cases) {
         if (edited) await editFirstRow(page, "B", "9005");
       }
       // paths는 소비자가 imperative handle을 계속 보유한 채 언마운트한다.
-      expect(await page.evaluate(() => window.retention.handleHeld())).toBe(name === "paths");
+      expect(await page.evaluate(() => window.retention.handleHeld())).toBe(name === "paths" || name === "ref-removed");
       // 놓지 않은 제스처가 있는 채로 언마운트한다.
       await hold?.(page);
+      if (beforeRelease) expect(await page.evaluate(() => window.activeGestures())).toBe(idleListeners + 1);
       await page.evaluate(() => window.retention.unmount());
+      if (beforeRelease) expect(await page.evaluate(() => window.gestureListeners()), "Unmount must remove every gesture listener").toBe(0);
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await collectAfterJob(page, session);
       const released = await page.evaluate(() => window.retention.inspect());

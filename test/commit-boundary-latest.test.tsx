@@ -477,15 +477,18 @@ describe.each([false, true])("actions between a render and the table's update (S
     render(change === "a new block" ? table(0, 2, 4) : table(2));
     expect(copied).toEqual(["b1", "c2"]);
     // 표가 조정했지만 아직 그리지 않은 때의 Ctrl+C는 화면의 행을 그 행의 인덱스로 복사한다.
-    hooks.passive = () => {
-      seen.length = 0;
-      send(find("cell-c-name"), "keydown");
-      find("cell-c-name").dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }));
-      copied = [...new Set(seen)];
-    };
-    render(table(0, 2));
-    render(table(2));
-    expect(copied.every(item => item === "c2")).toBe(true);
+    for (const starts of [[0, 2], [2]]) {
+      copied = [];
+      const attempt = vi.fn(() => {
+        seen.length = 0;
+        find("cell-c-name").dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }));
+        copied = [...new Set(seen)];
+      });
+      hooks.passive = attempt;
+      render(table(...starts));
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(copied).toEqual(["c2"]);
+    }
   });
 });
 

@@ -40,6 +40,8 @@ const columns: CominsTableColumn<Row>[] = [{ field: "id", label: "ID", width: 18
 const getRowId = (row: Row) => row.id;
 // 수명 경로 진단: paths는 imperative handle·폰트 감시·lazy load를, tree는 tree 표와 행 드래그를 켠다.
 const lifetimePaths = query.has("paths");
+// ref-removed는 소비자가 handle을 보유한 채 첫 교체부터 ref를 넘기지 않는 경우다.
+const refRemoved = query.has("ref-removed");
 const treeMode = query.has("tree");
 // public은 데이터를 가진 소비자 컴포넌트가 공개 hook과 팩토리를 직접 한 번씩 호출하는 경우다.
 const publicApi = query.has("public");
@@ -145,7 +147,7 @@ function Consumer() {
     getGroupId, getRowGroupId: getDragRowGroupId, groups, expandedGroupIds: groups.map(getGroupId), groupDraggable: true, onChangeGroups: setGroups,
   } : undefined, [groups]);
   const treeData = useMemo(() => treeMode ? [{ item: data[0]!, children: [{ item: data[1]! }] }, ...data.slice(2).map(item => ({ item }))] : null, [data]);
-  useLayoutEffect(() => { if (lifetimePaths) heldHandle = handleRef.current; }, [data]);
+  useLayoutEffect(() => { if (lifetimePaths) heldHandle = handleRef.current ?? heldHandle; }, [data]);
   return <>{Array.from({ length: tables }, (_, index) => <section key={index} data-testid={`retention-table-${index}`} style={{ height: 260 }}>
     {groupTable
       ? <CominsTable data={data} onChangeData={recordEdit} columns={columns} getRowId={getRowId} clipboardPaste rowGrouping={{ groups, getGroupId, getRowGroupId: getTableRowGroupId, expandedGroupIds }} style={{ height: 260 }} />
@@ -158,7 +160,7 @@ function Consumer() {
       : <CominsTable data={data} onChangeData={setData} columns={features ? featureColumns : columns} columnGroups={columnGroups} getRowId={getRowId} fillHandle={false} virtualized={size > 30} style={{ height: 260 }}
         expandedRowIds={strictDetails ? expanded : features ? featureExpanded : undefined} getRowDetailHeight={strictDetails ? autoHeight : undefined} rowDetail={strictDetails || features ? detail : undefined}
         {...(features ? { rowProps: featureRowProps, tableTransfer } : grouped || autoScroll ? { rowProps: featureRowProps, rowGrouping } : {})}
-        {...(lifetimePaths && index === 0 ? { ref: handleRef, getRowHeight: noRowHeight, lazyLoad: true, onLazyLoad: resolveLazyLoad, hasMoreRows: false } : {})} />}
+        {...(lifetimePaths && index === 0 ? { ref: refRemoved && commit > 0 ? null : handleRef, getRowHeight: noRowHeight, lazyLoad: true, onLazyLoad: resolveLazyLoad, hasMoreRows: false } : {})} />}
   </section>)}</>;
 }
 let changeVisibility: React.Dispatch<React.SetStateAction<boolean>> | null = null;
