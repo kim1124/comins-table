@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef, StrictMode, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { act, Activity, createRef, StrictMode, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -409,22 +409,27 @@ describe.each([false, true])("application callbacks and effects that change the 
       expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(count ? { result: "moved" } : { result: "rejected", reason: "stale-target" }));
     });
 
-  it("rejects a drop when the target unmounts while the result is compared", () => {
+  it.each(["unmounts", "is hidden", "receives new data", "receives new groups", "turns row grouping off"])("rejects a drop when the target %s while the result is compared", change => {
     const transferred = vi.fn(), after = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
     const source = rows("a:A"), target = rows("t:A"), sourceGrouping = grouping("A"), targetGroups = grouping("A B");
     let replace!: () => void, remove!: () => void, calls = Infinity, reads = -1;
     const canTransfer = () => { if (calls-- === 0) { flushSync(replace); reads = 0; } return true; };
     const first = (row: Row) => { if (row.id === "a" && reads >= 0 && ++reads === 1) flushSync(remove); return "A"; };
-    const second = () => "A";
+    const second = () => "A", newData = rows("x:A"), newGroups = [...targetGroups.groups].reverse();
     function App() {
       const [read, set] = useState(() => first);
-      const [shown, show] = useState(true);
+      const [changed, apply] = useState(false);
       replace = () => set(() => second);
-      remove = () => show(false);
+      remove = () => apply(true);
+      const is = (name: string) => changed && change === name;
       const common = { columns, getRowId, rowProps: { draggable: true } };
       return <>
         <CominsTable {...{ ...common, "data-testid": "source", data: source, rowGrouping: sourceGrouping, onAfterDragRow: after, tableTransfer: { coordinator, scope: "x", tableId: "source" } } as never} />
-        {shown && <CominsTable {...{ ...common, "data-testid": "target", data: target, rowGrouping: { ...targetGroups, getRowGroupId: read }, tableTransfer: { coordinator, canTransfer, scope: "x", tableId: "target" } } as never} />}
+        {!is("unmounts") && <Activity mode={is("is hidden") ? "hidden" : "visible"}>
+          <CominsTable {...{ ...common, "data-testid": "target", data: is("receives new data") ? newData : target,
+            rowGrouping: is("turns row grouping off") ? undefined : { ...targetGroups, groups: is("receives new groups") ? newGroups : targetGroups.groups, getRowGroupId: read },
+            tableTransfer: { coordinator, canTransfer, scope: "x", tableId: "target" } } as never} />
+        </Activity>}
       </>;
     }
     render(<App />);

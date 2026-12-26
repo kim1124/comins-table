@@ -6333,17 +6333,21 @@ function CominsTableInner<TData, TGroup>(
     setMoveState({ sourceRowId, valid: false });
     notifyTarget(pointerEvent, { valid: false });
   };
-  /** 옮긴 결과를 만드는 앱의 콜백이 두 표의 행이나 그룹을 바꿨으면 그 결과는 새 값을 덮어쓴다. */
-  const isUnchangedTransfer = (...snapshots: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]) =>
+  /** 옮긴 결과를 만드는 앱의 콜백이 두 표의 행이나 그룹을 바꿨으면 그 결과는 새 값을 덮어쓴다. 앱의 함수를 부르지 않는다. */
+  const hasSameTransferRows = (...snapshots: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]) =>
     snapshots.every(({ endpoint, instanceId }) => {
       const latest = getRegisteredTransferSnapshot(endpoint.tableId);
       if (!latest || latest.updating || latest.instanceId !== instanceId) return false;
       if (isCominsGroupedTransferEndpoint(endpoint) !== isCominsGroupedTransferEndpoint(latest.endpoint)) return false;
       const groups = isCominsGroupedTransferEndpoint(endpoint) ? endpoint.groups : [];
       const latestGroups = isCominsGroupedTransferEndpoint(latest.endpoint) ? latest.endpoint.groups : [];
-      return hasSameCominsRows(endpoint.data, latest.endpoint.data, false) && hasSameCominsRows(groups, latestGroups, false) &&
-        hasSameCominsTransferIdentities(endpoint, latest.endpoint);
+      return hasSameCominsRows(endpoint.data, latest.endpoint.data, false) && hasSameCominsRows(groups, latestGroups, false);
     });
+  /** ID와 그룹을 읽는 앱의 함수도 표를 바꿀 수 있어 행은 그 뒤에 다시 확인한다. */
+  const isUnchangedTransfer = (...snapshots: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]) =>
+    snapshots.every(snapshot => hasSameTransferRows(snapshot) &&
+      hasSameCominsTransferIdentities(snapshot.endpoint, getRegisteredTransferSnapshot(snapshot.endpoint.tableId)!.endpoint)) &&
+    hasSameTransferRows(...snapshots);
   /** 옮긴 행도 대상 표의 최신 함수가 앞선 확인 때마다와 같은 ID와 그룹으로 읽어야 한다. */
   const isCurrentTransferResult = (
     { target }: CominsTableTransferResult<TData, TGroup>,
@@ -6355,7 +6359,7 @@ function CominsTableInner<TData, TGroup>(
     return !!latest && hasSameCominsTransferIdentities(endpoint, isCominsGroupedTransferEndpoint(latest)
       ? { ...latest, data: target.data, groups: target.groups ?? latest.groups }
       : { ...latest, data: target.data });
-  });
+  }) && hasSameTransferRows(source, ...targets);
   const dropDraggedRow = (
     { sourceGroupId, sourceRowId }: CominsRowDragGesture<TData>,
     moveState: CominsRowMoveState | null,
