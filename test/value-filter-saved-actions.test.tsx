@@ -22,18 +22,20 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
   let params: CominsValueFilterPanelRenderParams<Row>;
   let model: CominsColumnFilterRule[];
   let changed: ReturnType<typeof vi.fn>;
+  let closed: ReturnType<typeof vi.fn>;
+  let onClose: (columnId: string | null) => void;
   const columns = [
     { field: "name", filter: { kind: "text", mode: "values", panel: { render: (next: typeof params) => { params = next; return null; } } } },
     { field: "city", filter: { kind: "text" } },
   ];
   const show = (data = rows("abc"), open = true, readOnly = false) => act(() => {
     const table = <CominsTable<Row> {...{ columns, data, getRowId, columnFiltering: {
-      model, openColumnId: open ? "name" : null, onChangeOpenColumnId: () => {}, onChangeModel: readOnly ? undefined : (next: CominsColumnFilterRule[]) => { model = next; changed(next); },
+      model, openColumnId: open ? "name" : null, onChangeOpenColumnId: onClose, onChangeModel: readOnly ? undefined : (next: CominsColumnFilterRule[]) => { model = next; changed(next); },
     } } as never} />;
     root.render(strict ? <StrictMode>{table}</StrictMode> : table);
   });
   const option = (from: typeof params, label: string) => from.options.find(item => item.label === label)!.id;
-  beforeEach(() => { model = []; changed = vi.fn(); });
+  beforeEach(() => { model = []; changed = vi.fn(); closed = vi.fn(); onClose = closed as never; });
 
   it("does not bring back another column's rule", () => {
     model = [cityRule];
@@ -65,6 +67,8 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
   it("uses the latest rows for all matching values", () => {
     show();
     const saved = params;
+    // 이전 행에 없던 "x"만 고른 상태다. 이전 행으로 계산하면 "x"가 남는다.
+    model = [{ columnId: "name", operator: "in", values: ["x"] }];
     show(rows("xy"));
     act(() => saved.actions.setVisibleSelected(false));
     expect(model).toEqual([{ columnId: "name", operator: "in", values: [] }]);
@@ -79,6 +83,32 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
     show(undefined, false);
     act(() => saved.actions.setOptionSelected(option(saved, "a"), false));
     expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c"] }]);
+  });
+  it("does nothing after the column gets a condition filter", () => {
+    show();
+    const saved = params;
+    const rule: CominsColumnFilterRule = { columnId: "name", operator: "equals", value: "a" };
+    model = [rule];
+    show();
+    act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.clear(); });
+    expect(changed).not.toHaveBeenCalled();
+  });
+  it("does nothing after the table is removed", () => {
+    show();
+    const saved = params;
+    act(() => root.render(null));
+    act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.clear(); saved.actions.close(); });
+    expect(changed).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
+  });
+  it("closes with the latest callback", () => {
+    show();
+    const saved = params, latest = vi.fn();
+    onClose = latest;
+    show();
+    act(() => saved.actions.close());
+    expect(closed).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledExactlyOnceWith(null);
   });
   it("does nothing after the filter becomes read-only", () => {
     show();

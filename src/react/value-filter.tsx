@@ -85,18 +85,22 @@ export function useValueFilter<TData>(input: {
   const base = useMemo(() => open && enabled ? getCominsColumnFilterOptions({ ...source, query: "" }) : null,
     [open, enabled, source.columnId, source.columns, source.rows, source.model]);
   const result = useMemo(() => base ? searchFilterOptions(base, query) : null, [base, query]);
-  // 앱이 보관한 이전 actions도 최신 필터 모델과 행에 적용한다.
-  const latestRef = useRef({ source, query, result, onChangeModel });
-  useInsertionEffect(() => { latestRef.current = { source, query, result, onChangeModel }; });
+  // 앱이 보관한 이전 actions도 최신 필터 모델과 행에 적용한다. 필터가 없어졌거나 조건 필터로 바뀌었으면 무시한다.
+  const latest = { source, query, result, close, onChangeModel: enabled ? onChangeModel : undefined };
+  const latestRef = useRef<typeof latest | null>(latest);
+  useInsertionEffect(() => {
+    latestRef.current = latest;
+    return () => { latestRef.current = null; };
+  });
   const apply = (action: CominsColumnFilterValuesAction) => {
+    if (!latestRef.current?.onChangeModel) return;
     const { source, query, result, onChangeModel } = latestRef.current;
-    if (!onChangeModel) return;
     const next = proposeCominsColumnFilterValues({ ...source, query, action }, result ?? getCominsColumnFilterOptions({ ...source, query }));
     if (next !== source.model) onChangeModel([...next]);
   };
   if (!result) return { params: null, searchRef };
   const actions = { setQuery, setOptionSelected: (id: string, checked: boolean) => apply({ type: "setOption", id, checked }),
-    setVisibleSelected: (checked: boolean) => apply({ type: "setVisible", checked }), clear: () => { if (latestRef.current.onChangeModel) { apply({ type: "clear" }); setQuery(""); } }, close };
+    setVisibleSelected: (checked: boolean) => apply({ type: "setVisible", checked }), clear: () => { if (latestRef.current?.onChangeModel) { apply({ type: "clear" }); setQuery(""); } }, close: () => latestRef.current?.close() };
   const getOptionProps: CominsValueFilterPanelRenderParams<TData>["getOptionProps"] = (option: CominsColumnFilterOption, options?: CominsFilterNativeOptions<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>> | CominsFilterCustomOptions<HTMLElement>) => {
     const getter = createCheckboxGetter({ id: `${id}-option-${encodeURIComponent(option.id)}`, label: option.label, checked: option.selected, disabled: readOnly, change: checked => actions.setOptionSelected(option.id, checked) });
     return options?.element === "custom" ? getter(options) : getter(options);

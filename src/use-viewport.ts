@@ -78,6 +78,8 @@ function useViewportController<T>(options: CominsViewportOptions<T>) {
   const onChangeData = useCallback((next: CominsViewportData<T>) => {
     if (activeInitial.current !== initial || next.revision !== initial.revision) return;
     if (next.changes.length) {
+      // dispatch ignores edits while hidden, so do not report them either.
+      if (!mounted.current) return;
       latest.current.onEdit?.(next.changes);
       dispatch({ type: "patch", changes: next.changes });
     } else {

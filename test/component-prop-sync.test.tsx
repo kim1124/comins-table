@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef, StrictMode, useLayoutEffect, useState, type ReactNode } from "react";
+import { act, createRef, Profiler, StrictMode, useLayoutEffect, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CominsTable, type CominsTableRef } from "../src";
@@ -128,14 +128,39 @@ describe.each([false, true])("displayed content follows the latest props (Strict
       const shown: boolean[] = [];
       let data = flags();
       const columns = flagColumns("checked", ({ checked }) => { data = flags(checked); paint(); });
-      const paint = () => root.render(<Parent><CominsTable<Flag> {...{ columns, data, getRowId } as never} /></Parent>);
+      // onRender는 DOM을 바꾼 커밋마다 불린다.
+      const paint = () => root.render(
+        <Profiler id="table" onRender={() => { if (box()) shown.push(on()); }}>
+          <Parent><CominsTable<Flag> {...{ columns, data, getRowId } as never} /></Parent>
+        </Profiler>,
+      );
       act(paint);
-      const observer = new MutationObserver(() => shown.push(on()));
-      observer.observe(host, { attributes: true, childList: true, subtree: true });
+      shown.length = 0;
       await act(async () => box().click());
-      observer.disconnect();
-      expect(on()).toBe(true);
+      expect(shown.length).toBeGreaterThan(1);
       expect(shown).not.toContain(false);
+    });
+    it("in a Tree, stays until the app gives a new tree", () => {
+      const columns = [{ field: "id", label: "ID", sort: true }, ...flagColumns()];
+      const tree = (items = flags()) => items.map(item => ({ item, children: [] }));
+      const data = tree();
+      show({ tree: true, columns, data });
+      toggle();
+      show({ tree: true, columns, data, className: "changed" });
+      expect(on()).toBe(true);
+      act(() => ref.current!.setSelectedRow(1));
+      act(() => ref.current!.setSortModel([{ columnId: "id", direction: "desc" }]));
+      expect(host.querySelector("[data-comins-row-data-index] [data-comins-cell-column-id='id']")!.textContent).toContain("b");
+      expect(on()).toBe(true);
+      show({ tree: true, columns, data: tree() });
+      expect(on()).toBe(false);
+    });
+    it("stays when a render passes the same rows in a new array", () => {
+      const columns = flagColumns(), data = flags();
+      show({ columns, data });
+      toggle();
+      show({ columns, data: [...data] });
+      expect(on()).toBe(true);
     });
     it("follows the header value when data is updated", () => {
       const columns = [{ field: "on", label: "On", header: { components: [{ type, props: { checked: false } }] } }];

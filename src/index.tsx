@@ -672,8 +672,7 @@ type CominsRowActions = Pick<CominsTableRef<unknown>, "copySelection" | "getSele
 
 type CominsHandleOwner<TData> = {
   current: {
-    implementations: WeakMap<object, CominsHandleImplementation<TData>>;
-    /** Used by handles taken before the Table was hidden. */
+    /** Methods of the latest handle, used by every handle taken earlier. */
     latest: CominsHandleImplementation<TData>;
     /** Row methods of the latest commit, used by every handle. */
     rowActions: CominsRowActions;
@@ -757,17 +756,24 @@ function createCominsExpansionOwnerEffect<TData, TGroup>(
   };
 }
 
+/** 같은 행 객체인지 비교한다. Tree의 정렬은 표시 순서만 바꾸므로 순서를 무시한다. */
+function hasSameCominsRows<TData>(previous: readonly TData[] | null, next: readonly TData[], ignoreOrder: boolean) {
+  if (previous === null || previous.length !== next.length) return false;
+  if (next.every((row, index) => row === previous[index])) return true;
+  if (!ignoreOrder) return false;
+  const rows = new Set(previous);
+  return next.every((row) => rows.has(row));
+}
+
 function exposeCominsHandle<TData>(
   owner: CominsHandleOwner<TData>,
   expansionOwner: TableLifecycleRef<CominsExpansionActions | null>,
   rowActions: CominsRowActions,
   implementation: CominsHandleImplementation<TData>,
 ): CominsTableRef<TData> {
-  // Copied methods capture only the owner and token. Unmount drops all implementations.
-  const token = {};
-  owner.current = { implementations: owner.current?.implementations ?? new WeakMap(), latest: implementation, rowActions };
-  owner.current.implementations.set(token, implementation);
-  const get = () => owner.current ? owner.current.implementations.get(token) ?? owner.current.latest : undefined;
+  // Copied methods capture only the owner and use its latest implementation, so they never retain replaced rows.
+  owner.current = { latest: implementation, rowActions };
+  const get = () => owner.current?.latest;
   const getRowActions = () => owner.current?.rowActions;
   // The owner is empty while the Table is unmounted or hidden.
   const getExpansion = () => owner.current ? expansionOwner.current : null;
@@ -1858,6 +1864,7 @@ type CominsGestureActions<TData> = {
     crossTarget: CominsCrossTableRowTarget | null, event: PointerEvent,
   ) => [CominsRowDragResult, CominsRowDragReason];
   hasRowGroup: (groupId: CominsRowId) => boolean;
+  canDragRowGroup: (groupId: CominsRowId) => boolean;
   updateRowGroupDragTarget: (gesture: CominsRowGroupDragGesture, x: number, y: number) => void;
   dropRowGroup: (
     sourceGroupId: CominsRowId, moveState: CominsRowGroupMoveState | null,
@@ -2069,14 +2076,17 @@ function createTablePointerGestureCleanupEffect<TData>(
   };
 }
 
-/** 자식의 layout effect는 부모보다 먼저 실행된다. 표 루트의 첫 자식으로 두어 다른 자식의 effect도 최신 동작을 쓰게 한다. */
+/**
+ * 표 루트의 첫 자식으로 두어 앞선 형제와 다른 자식의 effect도 최신 동작을 쓰게 한다.
+ * 숨기면 비우고 다시 보일 때는 layout effect만 실행되므로 양쪽에서 게시한다.
+ */
 function CominsGestureOwnerPublisher<TData>({ actions, ownerRef }: {
   actions: CominsGestureActions<TData>;
   ownerRef: TableLifecycleRef<CominsGestureActions<TData> | null>;
 }) {
-  useCominsLayoutEffect(() => {
-    ownerRef.current = actions;
-  });
+  const publish = () => { ownerRef.current = actions; };
+  useInsertionEffect(publish);
+  useCominsLayoutEffect(publish);
   return null;
 }
 
@@ -2260,9 +2270,9 @@ function createCominsRowDragGesture<TData>({
     ownerRef.current?.updateRowDragTarget(gesture, moveEvent.clientX, moveEvent.clientY, moveEvent);
   };
   const handlePointerUp = (upEvent: PointerEvent) => {
+    ownerRef.current?.updateRowDragTarget(gesture, upEvent.clientX, upEvent.clientY, upEvent);
+    // 마지막 콜백이 표를 다시 렌더링했을 수 있다.
     const owner = ownerRef.current;
-
-    owner?.updateRowDragTarget(gesture, upEvent.clientX, upEvent.clientY, upEvent);
     if (!owner || gesture.finished) return;
 
     const moveState = rowMoveStateRef.current;
@@ -2336,7 +2346,7 @@ function createCominsRowGroupDragGesture<TData>({
     },
   );
   const gesture: CominsRowGroupDragGesture = { autoScroll, crossTableDropTarget, finished: false, setMoveState, sourceGroupId };
-  const cleanup = () => {
+  const cleanup: TablePointerGestureCleanup = (unmounting = false) => {
     gesture.finished = true;
     window.removeEventListener("pointermove", handlePointerMove);
     window.removeEventListener("pointerup", handlePointerUp);
@@ -2353,11 +2363,10 @@ function createCominsRowGroupDragGesture<TData>({
     if (activePointerGestureCleanupRef.current === cleanup) {
       activePointerGestureCleanupRef.current = null;
     }
+    // unmount 정리에서는 렌더링을 예약하지 않는다.
+    if (!unmounting) setMoveState(null);
   };
-  const handlePointerCancel = () => {
-    cleanup();
-    setMoveState(null);
-  };
+  const handlePointerCancel = () => cleanup();
   const validateSource = () => {
     if (ownerRef.current?.hasRowGroup(sourceGroupId) === false) {
       handlePointerCancel();
@@ -2369,9 +2378,8 @@ function createCominsRowGroupDragGesture<TData>({
     }
   };
   const handlePointerUp = (upEvent: PointerEvent) => {
+    ownerRef.current?.updateRowGroupDragTarget(gesture, upEvent.clientX, upEvent.clientY);
     const owner = ownerRef.current;
-
-    owner?.updateRowGroupDragTarget(gesture, upEvent.clientX, upEvent.clientY);
     if (!owner || gesture.finished) return;
 
     const moveState = rowGroupMoveStateRef.current;
@@ -2995,9 +3003,11 @@ function useCominsRenderTable<TData>(
 }
 
 /** Rendered first so earlier handles are blocked before sibling cleanups, refs, and layout effects run. */
-function CominsRowsPending<TData>({ data, grouped, pagination, pendingRef, reconciledRef, tableRef }: {
+function CominsRowsPending<TData>({ data, grouped, pagination, pendingRef, projected, reconciledRef, tableRef }: {
   data: readonly TData[];
   grouped: boolean;
+  /** 그룹 표가 조정 전에 새 입력을 투영한 렌더. */
+  projected: boolean;
   pagination: unknown;
   pendingRef: { current: boolean };
   reconciledRef: { readonly current: { data: readonly TData[]; pagination: unknown } };
@@ -3006,7 +3016,10 @@ function CominsRowsPending<TData>({ data, grouped, pagination, pendingRef, recon
   useInsertionEffect(() => {
     // An urgent render can precede the reconciled update. Its effect has already run and will not unblock again.
     if (grouped) {
-      if (reconciledRef.current.data !== data || reconciledRef.current.pagination !== pagination) pendingRef.current = true;
+      const dataPending = reconciledRef.current.data !== data;
+      if (projected ? dataPending || reconciledRef.current.pagination !== pagination : dataPending && tableRef.current.rows !== data) {
+        pendingRef.current = true;
+      }
       return;
     }
     // Rows the table already has are not new. Tree and Viewport tables pass them back in a new array.
@@ -3273,6 +3286,7 @@ function CominsTableInner<TData, TGroup>(
   const rowsPendingRef = useRef(false);
   const rowDisabledRef = useRef(effectiveRowProps?.disabled);
   const stateRef = useRef(committedTable);
+  const rowsRevisionRef = useRef<{ revision: object; rows: readonly TData[] | null }>({ revision: {}, rows: null });
   const columnOrderHistoryRef = useRef(committedTable.columnOrder);
   const retiredColumnIdsRef = useRef<readonly string[]>([]);
   const stateInputRef = useRef({
@@ -4219,7 +4233,8 @@ function CominsTableInner<TData, TGroup>(
       return;
     }
 
-    const focusedDataIndex = state.rowIds.indexOf(focusedRowId);
+    // ID가 NaN인 행도 찾는다.
+    const focusedDataIndex = state.rowIds.findIndex((rowId) => rowId === focusedRowId || Object.is(rowId, focusedRowId));
     const leafGroup = [...orderedGroupModel.groupsById.values()].find((group) =>
       group.leafSourceIndexes.includes(focusedDataIndex),
     );
@@ -4256,12 +4271,20 @@ function CominsTableInner<TData, TGroup>(
   const rangeMembership = useMemo(() => cellSelection && state.selection.range
     ? getCellRangeMembership(visibleColumns, state.selection.range, selectionRowIds)
     : null, [cellSelection, state.selection.range, visibleColumns, selectionRowIds]);
-  const rowsRevision = useMemo(() => ({}), [state.rows]);
+  // Tree와 인라인 data는 행이 그대로여도 렌더마다 새 배열을 준다.
+  const rowsRevision = useMemo(
+    () => hasSameCominsRows(rowsRevisionRef.current.rows, state.rows, Boolean(treeContext)) ? rowsRevisionRef.current.revision : {},
+    [state.rows],
+  );
+  useCominsLayoutEffect(() => {
+    rowsRevisionRef.current = { revision: rowsRevision, rows: state.rows };
+  }, [rowsRevision, state.rows]);
   const visibleRowCount = projectedDataIndexes.length;
   const visibleSlotCount = viewportContext?.data.rowCount ?? groupingProjection?.entries.length ?? visibleRowCount;
   const { pageSize, maxPageIndex, effectivePageIndex, pageStartIndex } = getCorePageProjection(visibleRowCount, state.pagination);
   useEffect(() => {
-    if (!groupingProjection && !filteringRequested) {
+    // cellSelection을 끄면 아래 effect가 셀 선택을 모두 지우고 한 번만 알린다.
+    if (!cellSelection || (!groupingProjection && !filteringRequested)) {
       return;
     }
 
@@ -5105,7 +5128,7 @@ function CominsTableInner<TData, TGroup>(
     anchorRowId: CominsRowId,
     focusRowId: CominsRowId,
   ) => {
-    const visibleIds = groupingProjection?.visibleLeafRowIds ?? (filteringRequested ? selectionRowIds : null);
+    const visibleIds = groupingProjection || filteringRequested ? getSelectionRowOrder(current) : null;
     if (visibleIds) {
       const anchorIndex = visibleIds.indexOf(anchorRowId);
       const focusIndex = visibleIds.indexOf(focusRowId);
@@ -5688,7 +5711,8 @@ function CominsTableInner<TData, TGroup>(
       else projectedDataIndexes.forEach((index, visibleIndex) => visibleIndexes.set(current.rowIds[index], visibleIndex));
     }
     const applicationPayload = (payload: CominsCellComponentPayload<TData>) => {
-      const index = viewportContext ? viewportIndexById?.get(payload.row.id) ?? -1 : payload.row.dataIndex;
+      // 표가 조정한 행의 위치는 그 행과 함께 조정한 인덱스로 구한다.
+      const index = viewportContext ? stateInputRef.current.viewportIndices?.[payload.row.dataIndex] ?? -1 : payload.row.dataIndex;
       const visibleIndex = viewportContext ? index : visibleIndexes.get(payload.row.id) ?? payload.row.index;
       const disabled = resolveRowProp(rowDisabled, payload.row.data, visibleIndex) === true;
       return { ...payload, row: { ...payload.row, disabled, dataIndex: index, index: viewportContext ? index : payload.row.index } };
@@ -5710,12 +5734,10 @@ function CominsTableInner<TData, TGroup>(
     })) };
   };
   /** 화면에 나온 행 순서. `current`에 아직 그리지 않은 정렬이나 행이 있으면 그것을 그렸을 때의 순서를 구한다. */
-  const getSelectionRowOrder = (current: CominsTableState<TData> = state): readonly CominsRowId[] => {
-    if (
-      (current.rows === state.rows && current.rowIds === state.rowIds && current.columns === state.columns && current.sortModel === state.sortModel) ||
-      // 그룹 표의 첫 렌더는 조정 전에 새 행을 이미 투영했다.
-      (rowsPendingRef.current && groupingRequested)
-    ) {
+  const getSelectionRowOrder = (latest: CominsTableState<TData> = state): readonly CominsRowId[] => {
+    // 그룹 표의 첫 렌더는 조정 전에 새 행을 이미 투영했으므로 그 뒤에 바뀐 정렬만 반영한다.
+    const current = rowsPendingRef.current && groupingRequested ? { ...state, sortModel: latest.sortModel } : latest;
+    if (current.rows === state.rows && current.rowIds === state.rowIds && current.columns === state.columns && current.sortModel === state.sortModel) {
       return selectionRowIds;
     }
 
@@ -5923,7 +5945,8 @@ function CominsTableInner<TData, TGroup>(
     rangeDragMovedRef.current = false;
   };
   const viewportRowIdsMatch = !loadedViewportIndices || state.getRowId === getRowId;
-  useCominsLayoutEffect(() => {
+  // Cells can move the pointer in their layout effects, which run before the Table's.
+  useInsertionEffect(() => {
     // A new Viewport slot mapping can commit before the core reconciles its row IDs.
     rangeDragInputRef.current = cellSelection && viewportRowIdsMatch
       ? { rowIds: state.rowIds, viewportIndices: loadedViewportIndices }
@@ -6234,6 +6257,15 @@ function CominsTableInner<TData, TGroup>(
     setMoveState({ sourceRowId, valid: false });
     notifyTarget(pointerEvent, { valid: false });
   };
+  /** 옮긴 결과를 만드는 앱의 콜백이 두 표의 행이나 그룹을 바꿨으면 그 결과는 새 값을 덮어쓴다. */
+  const isUnchangedTransfer = (...snapshots: CominsTableTransferRegistrationSnapshot<TData, TGroup>[]) =>
+    snapshots.every(({ endpoint, instanceId }) => {
+      const latest = getRegisteredTransferSnapshot(endpoint.tableId);
+      if (!latest || latest.updating || latest.instanceId !== instanceId) return false;
+      const groups = isCominsGroupedTransferEndpoint(endpoint) ? endpoint.groups : [];
+      const latestGroups = isCominsGroupedTransferEndpoint(latest.endpoint) ? latest.endpoint.groups : [];
+      return hasSameCominsRows(endpoint.data, latest.endpoint.data, false) && hasSameCominsRows(groups, latestGroups, false);
+    });
   const dropDraggedRow = (
     { sourceGroupId, sourceRowId }: CominsRowDragGesture<TData>,
     moveState: CominsRowMoveState | null,
@@ -6286,6 +6318,7 @@ function CominsTableInner<TData, TGroup>(
         targetRowId: crossTarget.targetRowId,
       });
 
+      if (result && !isUnchangedTransfer(sourceSnapshot, targetSnapshot)) return ["rejected", "stale-target"];
       if (result && publishCrossTableTransfer(result, targetSnapshot.instanceId, "row", sourceRowId)) {
         return ["moved", "drop"];
       }
@@ -6320,6 +6353,7 @@ function CominsTableInner<TData, TGroup>(
     }
 
     if (groupingActive && rowGrouping && moveState.targetGroupId !== undefined) {
+      if (!hasRowGroup(moveState.targetGroupId)) return ["rejected", "stale-target"];
       const current = stateRef.current;
       const next = moveCominsRowToGroup(current, {
         getRowGroupId: rowGrouping.getRowGroupId,
@@ -6624,6 +6658,7 @@ function CominsTableInner<TData, TGroup>(
       });
 
       if (result) {
+        if (!isUnchangedTransfer(sourceSnapshot, targetSnapshot)) return;
         publishCrossTableTransfer(result, targetSnapshot.instanceId, "group", sourceGroupId);
       } else if (rejectedConflict.conflict) {
         const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
@@ -6686,21 +6721,15 @@ function CominsTableInner<TData, TGroup>(
       });
     }
   };
+  const canDragRowGroup = (groupId: CominsRowId) =>
+    Boolean(rowGrouping?.groupDraggable) &&
+    (typeof rowGrouping?.onChangeGroups === "function" || Boolean(normalizedTableTransfer)) &&
+    hasRowGroup(groupId);
   const beginRowGroupHandlePointerDrag = (
     event: React.PointerEvent<HTMLElement>,
     sourceGroupId: CominsRowId,
   ) => {
-    const onChangeGroups = rowGrouping?.onChangeGroups;
-    const crossTableEnabled = Boolean(normalizedTableTransfer);
-
-    if (
-      event.button !== 0 ||
-      !rowGrouping?.groupDraggable ||
-      (typeof onChangeGroups !== "function" && !crossTableEnabled) ||
-      !orderedGroupModel?.groupsById.has(sourceGroupId)
-    ) {
-      return;
-    }
+    if (event.button !== 0 || !canDragRowGroup(sourceGroupId)) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -6715,6 +6744,11 @@ function CominsTableInner<TData, TGroup>(
     });
 
     if (!registerActivePointerGesture(cleanup)) return;
+    // 앞선 제스처를 취소하는 콜백이 그룹이나 설정을 바꿨을 수 있다.
+    if (gestureOwnerRef.current?.canDragRowGroup(sourceGroupId) !== true) {
+      releaseActivePointerGesture(cleanup);
+      return;
+    }
     attach();
   };
   const movingColumn = movingColumnId
@@ -6930,6 +6964,8 @@ function CominsTableInner<TData, TGroup>(
       const firstColumn = Math.min(editingColumnIds.indexOf(anchor.columnId), editingColumnIds.indexOf(focus.columnId));
       if (firstRow >= 0 && firstColumn >= 0) target = { rowId: editingRowIds[firstRow]!, columnId: editingColumnIds[firstColumn]! };
     }
+    // 붙여넣기를 시작할 행이 지워졌으면 아래 행만 바꾸지 않는다.
+    if (!current.rowIds.includes(target.rowId)) return;
     try {
       const text = readCominsClipboardEvent(event.clipboardData);
       if (text === null) return;
@@ -7166,12 +7202,10 @@ function CominsTableInner<TData, TGroup>(
       style={{ ...theme?.style, ...style }}
       tabIndex={-1}
     >
-      {rowsPending || !groupingRequested ? (
-        <CominsRowsPending
-          data={effectiveData} grouped={groupingRequested} pagination={effectivePagination}
-          pendingRef={rowsPendingRef} reconciledRef={stateInputRef} tableRef={stateRef}
-        />
-      ) : null}
+      <CominsRowsPending
+        data={effectiveData} grouped={groupingRequested} pagination={effectivePagination} projected={rowsPending}
+        pendingRef={rowsPendingRef} reconciledRef={stateInputRef} tableRef={stateRef}
+      />
       <CominsGestureOwnerPublisher
         actions={{
           getCellAddressFromPoint,
@@ -7186,6 +7220,7 @@ function CominsTableInner<TData, TGroup>(
           updateRowDragTarget,
           dropDraggedRow,
           hasRowGroup,
+          canDragRowGroup,
           updateRowGroupDragTarget,
           dropRowGroup,
           watchCrossTableDropTarget,
@@ -7389,6 +7424,7 @@ function CominsTableInner<TData, TGroup>(
           grouped={groupingRequested}
           endpoint={transferEndpoint}
           inputRef={stateInputRef}
+          pendingRef={rowsPendingRef}
           instanceId={tableInstanceId}
           root={tableRootRef}
           tableRef={stateRef}
@@ -7543,7 +7579,7 @@ function CominsTreeTableInner<TData>(
     tree: false,
   };
 
-  return <CominsTableInner {...flatProps} tableRef={ref} treeContext={treeContext} />;
+  return <>{treeDrag.inputs}<CominsTableInner {...flatProps} tableRef={ref} treeContext={treeContext} /></>;
 }
 
 const ForwardedCominsTreeTableInner = forwardRef(CominsTreeTableInner) as <TData>(

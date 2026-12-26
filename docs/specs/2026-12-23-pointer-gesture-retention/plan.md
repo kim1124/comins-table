@@ -33,7 +33,7 @@
 - Q10(2026-12-26): Q9에서 남긴 네 건을 유지관리자가 정했다.
   - 고침: Infinite Scroll은 행 수가 같아도 행 객체가 하나라도 다른 새 `data`를 반영하면 `onLoadMore`를 다시 부를 수 있다. 요청 중에 `data`가 바뀌면 한 번 더 부를 수 있다. 행이 늘지 않은 실패 뒤의 재시도는 바꾸지 않았다.
   - 고침: `getSortModel`, `getSortState`, `getColumnLayout`, `getSelectedCells`는 화면을 그리기 전이나 꺼내 둔 뒤에도 최신 값을 반환한다. `copySelection`의 행 순서와 비활성 행 판단도 같은 순서를 쓴다. Tree는 정렬로 행 순서가 바뀌면 선택을 비우므로 순서를 미리 계산하지 않는다.
-  - 고침: `checked`를 받은 checkbox·toggle은 표가 새 행을 그릴 때 `checked` 값으로 돌아간다.
+  - 고침: `checked`를 받은 checkbox·toggle은 행 객체가 하나라도 바뀐 `data`를 그릴 때 `checked` 값으로 돌아간다. 같은 행을 담은 새 배열이나 Tree 정렬은 세지 않는다.
   - 유지: `clipboard`를 켜지 않은 표에서 셀 복사와 행 복사는 버퍼를 따로 쓴다. 셀에 붙여넣으면 나중에 행을 복사했어도 먼저 복사한 셀 값이 들어간다.
 
 ## 설계 보정(2026-12-24 Opus 반박 검토, 아래 본문보다 우선)

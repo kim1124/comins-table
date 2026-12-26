@@ -116,7 +116,7 @@ function createCominsColumnResizeGesture<TData>({
       { columnLayoutChanged: true },
     );
   };
-  const cleanup = () => {
+  const cleanup: PointerGestureCleanup = (unmounting = false) => {
     window.removeEventListener("pointermove", handlePointerMove);
     window.removeEventListener("pointerup", handlePointerUp);
     window.removeEventListener("pointercancel", handlePointerCancel);
@@ -125,6 +125,8 @@ function createCominsColumnResizeGesture<TData>({
     if (activePointerGestureCleanupRef.current === cleanup) {
       activePointerGestureCleanupRef.current = null;
     }
+    // Another gesture can replace this one. Unmounting must not schedule a render.
+    if (!unmounting) setResizingColumnId(null);
   };
   const handlePointerUp = () => {
     cleanup();
@@ -132,12 +134,8 @@ function createCominsColumnResizeGesture<TData>({
       // Releasing away from the handle makes the browser click the header itself.
       ownerRef.current?.suppressSortClickAfterResize(id);
     }
-    setResizingColumnId(null);
   };
-  const handlePointerCancel = () => {
-    cleanup();
-    setResizingColumnId(null);
-  };
+  const handlePointerCancel = () => cleanup();
   const attach = () => {
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
