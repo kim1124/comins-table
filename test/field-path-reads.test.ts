@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CominsSortModel, CominsTableRuntimeColumn } from "../src/core/model";
 import { getCominsFilteredRowIndexes, type CominsColumnFilterModel } from "../src/core/rows/filtering";
-import { orderCominsGroupModel, type CominsGroupModel } from "../src/core/rows/grouping";
+import { createCominsGroupModel, getCominsAggregateValue, orderCominsGroupModel, type CominsGroupModel, type CominsRowGroupAggregation } from "../src/core/rows/grouping";
 import { getSortedCoreTree } from "../src/core/rows/projection";
 import { getCominsColumnFilterOptions } from "../src/core/rows/values-filter";
 import type { CominsTableRuntimeColumn as ReactRuntimeColumn } from "../src/react-types";
@@ -112,6 +112,26 @@ describe("non-own __proto__ field reads (B3)", () => {
     for (const read of [readThroughTreeSort, readThroughGroupSort, readThroughSummary]) {
       expect(read(nested, field)).toEqual([undefined, undefined, undefined]);
     }
+  });
+
+  it.each([true, false])("group aggregates treat a non-own __proto__ field as empty (configured column: %s)", configured => {
+    const aggregate = (data: unknown[], field: string, aggregation: CominsRowGroupAggregation) => {
+      const column: Column = { id: field, field, label: field };
+      const model = createCominsGroupModel({
+        aggregationColumns: configured ? new Map([[field, column]]) : undefined,
+        aggregations: new Map([[field, aggregation]]), getRowGroupId: () => "g", groupIds: ["g"],
+        groupsById: new Map([["g", { group: {}, groupId: "g", groupIndex: 0 }]]),
+        rows: data.map((row, dataIndex) => ({ data: row, dataIndex })) as never,
+      });
+      return getCominsAggregateValue(model.groupsById.get("g")!.aggregationState.get(field)!);
+    };
+    // 배열의 prototype에는 숫자인 length가 있다.
+    for (const aggregation of ["sum", "avg", "min", "max"] as const) {
+      expect(aggregate([{ list: [1, 2] }], "list.__proto__.length", aggregation)).toBeNull();
+    }
+    const own = ['{"__proto__":{"x":5}}', '{"__proto__":{"x":7}}'].map(text => JSON.parse(text) as unknown);
+    expect(aggregate(own, "__proto__.x", "sum")).toBe(12);
+    expect(aggregate([{ meta: { amount: 2 } }, { meta: null }, { meta: { amount: 3 } }], "meta.amount", "sum")).toBe(5);
   });
 });
 

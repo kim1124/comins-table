@@ -30,7 +30,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 - For a row whose ID is `NaN`, an automatic-height row or automatic-height row detail stops being measured when it is removed, replaced, collapsed (details), or switched to a fixed height. Previously the old element stayed registered and observed until the table unmounted.
 - In React 18 development with `StrictMode`, automatic-height rows are measured from the first render. Previously they were not observed until the Table rendered again.
 - Corrected the feature manifest to record initial server HTML and hydration with matching initial data and props in React 18 and 19. React Server Components and Next.js App Router are outside the supported SSR contract. Streaming SSR integrations have not been validated.
-- Value-list and condition filters, tree and group sorting, and summary rows read a `field` path segment `__proto__` that is not an own property as empty, as copying does. Previously a text value list showed an `[object Object]` option, `isEmpty` skipped those rows, and sort comparators and summary aggregates received the object prototype or one of its inherited members.
+- Value-list and condition filters, tree and group sorting, group aggregates, and summary rows read a `field` path segment `__proto__` that is not an own property as empty, as copying does. Previously a text value list showed an `[object Object]` option, `isEmpty` skipped those rows, and sort comparators and summary aggregates received the object prototype or one of its inherited members.
 
 ### Performance
 

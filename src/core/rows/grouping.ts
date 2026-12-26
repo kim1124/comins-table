@@ -61,20 +61,6 @@ const COMINS_ROW_GROUP_AGGREGATIONS = new Set<CominsRowGroupAggregation>([
   "sum",
 ]);
 
-function getNestedFieldValue(value: unknown, field: string): unknown {
-  return field.split(".").reduce<unknown>((current, key) => {
-    if (current === null || current === undefined || typeof current !== "object") {
-      return undefined;
-    }
-
-    return (current as Record<string, unknown>)[key];
-  }, value);
-}
-
-function getColumnValue<TData>(row: TData, column: CominsTableRuntimeColumn<TData>) {
-  return getNestedFieldValue(row, column.field);
-}
-
 function createAggregateState(aggregation: CominsRowGroupAggregation): CominsAggregateState {
   switch (aggregation) {
     case "avg":
@@ -210,6 +196,8 @@ export function createCominsGroupModel<TData, TGroup>(input: {
     });
   }
 
+  const readFields = new Map([...input.aggregations.keys()].map((columnId) => [columnId, createCominsFieldPathReader()] as const));
+
   for (const sourceRow of input.rows) {
     const groupId = input.getRowGroupId(sourceRow.data, sourceRow.dataIndex);
     const group = groupsById.get(groupId);
@@ -221,12 +209,9 @@ export function createCominsGroupModel<TData, TGroup>(input: {
     (group.leafSourceIndexes as number[]).push(sourceRow.dataIndex);
 
     for (const [columnId, aggregateState] of group.aggregationState) {
-      const configuredColumn = input.aggregationColumns?.get(columnId);
-      const value = configuredColumn
-        ? getColumnValue(sourceRow.data, configuredColumn)
-        : getNestedFieldValue(sourceRow.data, columnId);
+      const field = input.aggregationColumns?.get(columnId)?.field ?? columnId;
 
-      updateAggregateState(aggregateState, value);
+      updateAggregateState(aggregateState, readFields.get(columnId)!(sourceRow.data, field));
     }
   }
 
