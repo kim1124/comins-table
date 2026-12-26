@@ -114,7 +114,7 @@ try {
     useEffect(() => { strictLifecycle.setups++; return () => { strictLifecycle.cleanups++; }; }, []);
     return createElement(root.CominsTable, {
       data: edited.rows, columns: state.columns, getRowId: row => row.id,
-      expandedRowIds: ["a"], getRowDetailHeight: () => "auto",
+      expandedRowIds: ["a"], getRowDetailHeight: () => "auto", getRowHeight: () => "auto",
       rowDetail: { render: () => createElement("div", { "data-testid": "strict-packed-detail" }, "Automatic detail") },
     });
   }
@@ -122,6 +122,10 @@ try {
   assert.deepEqual(strictLifecycle, { setups: 2, cleanups: 1 }, "StrictMode must replay setup-cleanup-setup");
   assert.ok(resizeDisconnects > beforeStrict.disconnects, "StrictMode replay must disconnect an actual observer");
   assert.ok(resizeObserves - beforeStrict.observes >= 4, "Viewport and detail observers must be restored after replay");
+  // React 18 StrictMode는 effect만 다시 실행하고 ref는 다시 부르지 않는다.
+  const autoRows = [...container.querySelectorAll("tr[data-comins-row-auto-height]")];
+  assert.ok(autoRows.length > 0, "The probe must render automatic-height rows");
+  for (const row of autoRows) assert.ok(resizeRecords.some(item => item.targets.has(row)), "Automatic-height rows must be observed after StrictMode replay");
   let delivered = 0;
   await act(async () => {
     for (const item of resizeRecords) {
