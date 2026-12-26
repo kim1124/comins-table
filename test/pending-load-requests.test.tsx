@@ -57,6 +57,50 @@ describe.each([false, true])("load requests during an update (StrictMode: %s)", 
     });
   });
 
+  describe("onLoadMore", () => {
+    const loader = () => {
+      const onLoadMore = vi.fn();
+      const show = (data: Row[], loadingMore = false) => render(
+        <Parent><CominsTable columns={columns} data={data} getRowId={getRowId} infiniteScroll hasMoreRows loadingMore={loadingMore} onLoadMore={onLoadMore} pagination={{ pageIndex: 0, pageSize: 100 }} /></Parent>,
+      );
+      return { onLoadMore, show, bottom: () => act(async () => scroll()) };
+    };
+    const first = rows(0, 5);
+    it.each([
+      ["other rows", rows(100, 105)],
+      ["the same IDs loaded again", rows(0, 5)],
+      ["the same first row", [first[0]!, ...rows(101, 105)]],
+    ])("asks again after a list of the same length replaces the rows: %s", async (_name, next) => {
+      const { onLoadMore, show, bottom } = loader();
+      await show(first);
+      await bottom();
+      await show(first, true);
+      await show(next);
+      await bottom();
+      await bottom();
+      expect(onLoadMore).toHaveBeenCalledTimes(2);
+    });
+    it("does not ask again when the same rows arrive in a new array", async () => {
+      const { onLoadMore, show, bottom } = loader();
+      await show(first);
+      await bottom();
+      await show([...first]);
+      await bottom();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+    });
+    it("keeps asking after appended rows and stops while loading", async () => {
+      const { onLoadMore, show, bottom } = loader();
+      await show(first);
+      await bottom();
+      await show([...first, ...rows(5, 10)], true);
+      await bottom();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+      await show([...first, ...rows(5, 10)]);
+      await bottom();
+      expect(onLoadMore).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("sends a Viewport request that has not started yet to the latest onViewportRequest", async () => {
     const calls: string[] = [];
     function Direct() {

@@ -88,6 +88,74 @@ describe.each([false, true])("displayed content follows the latest props (Strict
     });
   });
 
+  describe.each(["checkbox", "toggle"] as const)("a %s change the app did not accept", type => {
+    type Flag = { id: string; on: boolean };
+    const flags = (on = false): Flag[] => [{ id: "a", on }, { id: "b", on: false }];
+    const component = (key: string, onCheckedChange?: (payload: { checked: boolean }) => void) => ({ type, onCheckedChange, props: ({ value }: { value: unknown }) => ({ [key]: Boolean(value) }) });
+    const flagColumns = (key = "checked", onCheckedChange?: (payload: { checked: boolean }) => void) =>
+      [{ field: "on", label: "On", cell: { components: [component(key, onCheckedChange)] } }];
+    const box = () => host.querySelector<HTMLElement>("[data-testid='cell-a-on'] :is(input, button)")!;
+    const on = (element = box()) => element instanceof HTMLInputElement ? element.checked : element.getAttribute("aria-pressed") === "true";
+    const toggle = () => act(() => box().click());
+
+    it("returns to the row value when data is updated", () => {
+      const columns = flagColumns();
+      show({ columns, data: flags() });
+      for (let round = 0; round < 2; round += 1) {
+        toggle();
+        expect(on()).toBe(true);
+        show({ columns, data: flags() });
+        expect(on()).toBe(false);
+      }
+    });
+    it("returns to the row value when the update reuses the row object", () => {
+      const columns = flagColumns(), [first, second] = flags();
+      show({ columns, data: [first, second] });
+      toggle();
+      show({ columns, data: [first, { ...second! }] });
+      expect(on()).toBe(false);
+    });
+    it("stays while only the selection, sort, or other props change", () => {
+      const columns = flagColumns(), data = flags();
+      show({ columns, data });
+      toggle();
+      act(() => ref.current!.setSelectedRow(1));
+      act(() => ref.current!.setSortModel([{ columnId: "on", direction: "asc" }]));
+      show({ columns, data, className: "changed" });
+      expect(on()).toBe(true);
+    });
+    it("never shows the previous value while an accepted change is applied", async () => {
+      const shown: boolean[] = [];
+      let data = flags();
+      const columns = flagColumns("checked", ({ checked }) => { data = flags(checked); paint(); });
+      const paint = () => root.render(<Parent><CominsTable<Flag> {...{ columns, data, getRowId } as never} /></Parent>);
+      act(paint);
+      const observer = new MutationObserver(() => shown.push(on()));
+      observer.observe(host, { attributes: true, childList: true, subtree: true });
+      await act(async () => box().click());
+      observer.disconnect();
+      expect(on()).toBe(true);
+      expect(shown).not.toContain(false);
+    });
+    it("follows the header value when data is updated", () => {
+      const columns = [{ field: "on", label: "On", header: { components: [{ type, props: { checked: false } }] } }];
+      const header = () => host.querySelector<HTMLElement>("[data-comins-column-id='on'] :is(input[type='checkbox'], .comins-table__component-toggle)")!;
+      show({ columns, data: flags() });
+      act(() => header().click());
+      expect(on(header())).toBe(true);
+      show({ columns, data: flags() });
+      expect(on(header())).toBe(false);
+    });
+    it("keeps its own state when the app gives no checked value", () => {
+      const columns = flagColumns("defaultChecked");
+      if (type === "toggle") return;
+      show({ columns, data: flags() });
+      toggle();
+      show({ columns, data: flags() });
+      expect(on()).toBe(true);
+    });
+  });
+
   describe("a removed theme prop", () => {
     const themed = () => {
       const table = host.querySelector<HTMLElement>(".comins-table")!;

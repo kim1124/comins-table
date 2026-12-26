@@ -1,5 +1,5 @@
 import { useCominsLayoutEffect } from "./react/layout-effect";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type React from "react";
 
 import type {
@@ -11,6 +11,9 @@ import type {
   CominsHeaderComponentPayload,
   CominsVirtualListItem,
 } from "./react/core-compat";
+
+/** 표가 새 행을 그릴 때마다 바뀌는 값. 행을 붙잡지 않도록 내용 없는 객체를 쓴다. */
+export const CominsRowsRevisionContext = createContext<object | null>(null);
 
 type CominsAnyComponentPayload<TData, TValue> =
   | CominsCellComponentPayload<TData, TValue>
@@ -190,12 +193,14 @@ function CominsCheckboxComponent<TData, TValue>({
   const props = resolveComponentProps<React.InputHTMLAttributes<HTMLInputElement>>(component.props, payload);
   const { checked, defaultChecked, onChange, onClick, onKeyDown, onMouseDown, onPointerDown, style, ...inputProps } = props;
   const [optimisticChecked, setOptimisticChecked] = useState(Boolean(checked ?? defaultChecked));
+  const rowsRevision = useContext(CominsRowsRevisionContext);
 
+  // 앱이 반영하지 않은 변경은 checked가 그대로여도 새 행을 그릴 때 실제 값으로 되돌린다.
   useEffect(() => {
     if (checked !== undefined) {
       setOptimisticChecked(Boolean(checked));
     }
-  }, [checked]);
+  }, [checked, rowsRevision]);
 
   return (
     <input
@@ -244,12 +249,14 @@ function CominsToggleComponent<TData, TValue>({
   const { checked, ...buttonProps } = props;
   const { onClick, onKeyDown, onMouseDown, onPointerDown, ...restButtonProps } = buttonProps;
   const [optimisticChecked, setOptimisticChecked] = useState(Boolean(checked));
+  const rowsRevision = useContext(CominsRowsRevisionContext);
 
+  // 체크박스와 같은 기준으로 실제 값으로 되돌린다.
   useEffect(() => {
     if (checked !== undefined) {
       setOptimisticChecked(Boolean(checked));
     }
-  }, [checked]);
+  }, [checked, rowsRevision]);
 
   const buttonChildren =
     typeof buttonProps.children === "string" && (buttonProps.children === "ON" || buttonProps.children === "OFF")
