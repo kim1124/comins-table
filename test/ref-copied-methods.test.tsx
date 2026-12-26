@@ -388,6 +388,20 @@ describe.each([false, true])("ref methods called later (StrictMode: %s)", strict
     });
   });
 
+  it.skipIf(!("Activity" in React))("keep working after the ref is removed and the table is hidden and displayed again", async () => {
+    show({ data: rows("ab") }, "visible");
+    const old = { ...ref.current! };
+    const removed = (version: string) => ({ data: rows("ab", version), ref: null });
+    show(removed("2"), "visible");
+    show(removed("2"), "hidden");
+    expect(old.getColumnLayout().order).toEqual([]);
+    show(removed("3"), "hidden");
+    show(removed("3"), "visible");
+    act(() => old.setSelectedRow(1));
+    expect(old.getSelectedRows().map(row => row.name)).toEqual(["3b"]);
+    expect(await copy(old, "rows")).toBe("3b,b");
+  });
+
   describe.skipIf(!("Activity" in React))("the other methods taken before Activity hides the table", () => {
     const layout = { columns: { name: { width: 222 } }, order: ["id", "name"] };
     const sort = { columnId: "name", direction: "desc" as const };

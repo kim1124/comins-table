@@ -57,6 +57,18 @@ describe.each([false, true])("load requests during an update (StrictMode: %s)", 
     });
   });
 
+  it("asks the new onLazyLoad for the new rows when a sibling before the table scrolls it", async () => {
+    const calls: string[] = [];
+    let scrollNow = false;
+    function Sibling() { useLayoutEffect(() => { if (scrollNow) { scrollNow = false; scroll(); } }); return null; }
+    const show = (name: string, data: Row[]) => render(<><Sibling /><CominsTable columns={columns} data={data} getRowId={getRowId} lazyLoad hasMoreRows
+      onLazyLoad={({ offset, reason }) => { if (reason === "scroll") calls.push(`${name}:${offset}`); }} /></>);
+    await show("old", rows(0, 5));
+    scrollNow = true;
+    await show("new", rows(20, 23));
+    expect(calls).toEqual(["new:3"]);
+  });
+
   describe("onLoadMore", () => {
     const loader = () => {
       const onLoadMore = vi.fn();

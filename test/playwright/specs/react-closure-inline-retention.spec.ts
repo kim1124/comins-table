@@ -10,6 +10,8 @@ type Scenario = {
   query?: string;
   /** 놓지 않은 포인터 제스처를 만든다. */
   hold?: (page: Page) => Promise<void>;
+  /** 제스처를 끝낸다. 기본은 마우스 버튼을 놓는 것이다. */
+  release?: (page: Page) => Promise<void>;
   /**
    * 놓기 전에도 교체 전 데이터가 남지 않아야 한다. sourceRemoved는 시작 행이 사라진 뒤 제스처가 계속되는지다.
    * autoScrolls는 포인터를 멈춘 채 자동 스크롤이 도는 동안 검사한다.
@@ -35,7 +37,7 @@ const scenarios: Scenario[] = [
   { name: "column-move" },
   { name: "range-drag", hold: holdCellRange, beforeRelease: { sourceRemoved: "ends" } },
   { name: "column-move-drag", hold: holdColumnMove, beforeRelease: { sourceRemoved: "continues" } },
-  { name: "column-move-touch-wait", hold: holdTouchWait, beforeRelease: { sourceRemoved: "continues" } },
+  { name: "column-move-touch-wait", hold: holdTouchWait, release: releaseTouch, beforeRelease: { sourceRemoved: "continues" } },
   { name: "column-move-escape", hold: cancelColumnMove, beforeRelease: { sourceRemoved: "continues" } },
   { name: "group-move-drag", query: "column-groups", hold: holdGroupMove, beforeRelease: { sourceRemoved: "continues" } },
   { name: "column-resize-drag", hold: page => holdResize(page, "resize-value"), beforeRelease: { sourceRemoved: "continues" } },
@@ -143,6 +145,11 @@ async function holdTouchWait(page: Page) {
   await expect(page.locator("[data-column-placeholder]")).toHaveCount(0);
 }
 
+/** 시작한 포인터로 끝내야 대기 중이던 제스처가 정리된다. */
+async function releaseTouch(page: Page) {
+  await page.evaluate(() => { window.dispatchEvent(new PointerEvent("pointerup", { button: 0, buttons: 0, pointerId: 77, pointerType: "touch" })); });
+}
+
 async function holdGroupMove(page: Page) {
   await dragBetween(page, page.getByTestId("column-group-move-handle-pair"), page.getByTestId("header-group-pair"));
   await expect(page.getByTestId("header-group-pair")).toHaveAttribute("data-column-placeholder", "true");
@@ -184,7 +191,7 @@ async function editFirstRow(page: Page, prefix: string, value: string) {
 for (const { scenario, library } of cases) {
   test(`${library ? "built package" : "force-inlined production bundle"} releases replaced and unmounted data: ${scenario.name} @perf @memory-lifetime`, async ({ page }, testInfo) => {
     const site = await startProductionRetention({ forceInline: !library, library });
-    const { name, query, hold, beforeRelease } = scenario;
+    const { name, query, hold, release = (page: Page) => page.mouse.up(), beforeRelease } = scenario;
     const groupTable = name.startsWith("group-table"), edited = name === "group-table-edited";
     const session = await page.context().newCDPSession(page);
     try {
@@ -246,7 +253,8 @@ for (const { scenario, library } of cases) {
       if (beforeRelease) {
         expect(await page.evaluate(() => window.activeGestures())).toBe(idleListeners + Number(beforeRelease.sourceRemoved === "continues"));
       }
-      if (hold) await page.mouse.up();
+      if (hold) await release(page);
+      if (beforeRelease) expect(await page.evaluate(() => window.activeGestures()), "Releasing must end the gesture").toBe(idleListeners);
       await collectAfterJob(page, session);
       const snapshot = await page.evaluate(() => window.retention.inspect());
       await testInfo.attach("force-inline-retention", { body: JSON.stringify({ snapshot, provenance: site.provenance }), contentType: "application/json" });

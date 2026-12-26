@@ -141,20 +141,20 @@ describe("replacing data and groups in one batch", () => {
   });
 
   it("never passes new rows to previous column renderers, sorters, or aggregates", () => {
-    const mixed: string[] = [];
+    const mixed: string[] = [], compared: string[] = [];
     const generation = (name: string): Partial<TableProps> => {
       const check = (value: Row) => { if (!value.name.startsWith(name)) mixed.push(`${name} received ${value.name}`); };
       const id = name.toLowerCase();
       return {
         columns: [{
           field: "name",
-          sort: { compare: (_left: unknown, _right: unknown, params: { leftRow: Row; rightRow: Row }) => { check(params.leftRow); check(params.rightRow); return 0; } },
+          sort: (_left: unknown, _right: unknown, left: Row, right: Row) => { compared.push(name); check(left); check(right); return 0; },
           cell: { renderer: ({ row: value }: { row: { data: Row } }) => { check(value.data); return value.data.name; } },
         }, { field: "age", sort: true }] as unknown as CominsTableColumn<Row>[],
-        data: [row(`${id}1`, id, `${name}1`), row(`${id}2`, id, `${name}2`)],
+        data: [row(`${id}1`, id, `${name}1`, name === "A" ? 1 : 10), row(`${id}2`, id, `${name}2`, name === "A" ? 1 : 10)],
         rowGrouping: {
           ...grouping([group(id)]),
-          aggregations: { age: ({ rows }: { rows: readonly Row[] }) => { rows.forEach(check); return rows.length; } },
+          aggregations: { age: "sum" },
         } as TableProps["rowGrouping"],
       };
     };
@@ -162,9 +162,20 @@ describe("replacing data and groups in one batch", () => {
     render(recorded(table({ ...generation("A"), ref } as Partial<TableProps>)));
     act(() => ref.current!.setSortModel([{ columnId: "name", direction: "asc" }]));
     expect(mixed).toEqual([]);
-    const seen = replace(recorded(table({ ...generation("B"), ref } as Partial<TableProps>)));
+    expect(compared).toContain("A");
+    compared.length = 0;
+    const totals: (string | null | undefined)[] = [];
+    const seen = replace(<Profiler id="totals" onRender={() => {
+      commits.push(read());
+      totals.push(host.querySelector(".comins-row-group-aggregate")?.textContent);
+    }}>
+      {table({ ...generation("B"), ref } as Partial<TableProps>)}
+    </Profiler>);
 
     expect(mixed).toEqual([]);
+    expect(new Set(compared)).toEqual(new Set(["B"]));
+    expect(seen.length).toBeGreaterThan(0);
+    for (const total of totals) expect(total).toContain("20");
     for (const value of seen) expect(value).toEqual({ groups: ["b"], rows: ["b1:B1", "b2:B2"] });
     expect(ref.current!.getSortModel()).toEqual([{ columnId: "name", direction: "asc" }]);
   });
