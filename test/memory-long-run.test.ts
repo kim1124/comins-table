@@ -201,7 +201,7 @@ describe("long-run cleanup", () => {
   it("tells a page that does not answer from a reloaded one", async () => {
     expect(await readLongRunReload(async () => 1, 1, 1_000)).toBe(false);
     expect(await readLongRunReload(async () => 2, 1, 1_000)).toBe(true);
-    expect(await readLongRunReload(() => Promise.reject(new Error("closed")), 1, 1_000)).toBe(true);
+    expect(await readLongRunReload(() => Promise.reject(new Error("closed")), 1, 1_000)).toBeUndefined();
     expect(await readLongRunReload(() => new Promise(() => {}), 1, 5)).toBeUndefined();
   });
   it("reports a cleanup that fails or does not end", async () => {

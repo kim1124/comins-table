@@ -5760,6 +5760,12 @@ function CominsTableInner<TData, TGroup>(
       commitState((current) => pasteCominsRow(current, copiedRowRef.current!, { mode: "insert-after", targetRowId: entry.rowId }));
     }
   };
+  /** 새 columns에서 빠진 열이 아직 화면에 있으면 편집하지 않는다. */
+  const hasRemovedColumn = () => {
+    if (stateInputRef.current.columns === columnsRef.current) return false;
+    const latest = new Set(normalizeColumns(columnsRef.current).map(column => column.id));
+    return stateRef.current.columns.some(column => !latest.has(column.id));
+  };
   const getClipboardState = (
     current: CominsTableState<TData>, displayedRowIds?: readonly CominsRowId[],
     // 표가 조정한 행의 위치는 그 행과 함께 조정한 인덱스로 구한다.
@@ -5899,7 +5905,7 @@ function CominsTableInner<TData, TGroup>(
     if (isCopyPasteKey(event, "v") && (copiedRangeRef.current || copiedCellRef.current)) {
       event.preventDefault();
       event.stopPropagation();
-      if (rowsPendingRef.current) return;
+      if (rowsPendingRef.current || hasRemovedColumn()) return;
       if (viewportContext && copiedRangeRef.current) {
         const start = editingRowIds.indexOf(address.rowId);
         const end = start + copiedRangeRef.current.rows.length - 1;
@@ -6394,7 +6400,8 @@ function CominsTableInner<TData, TGroup>(
         return ["rejected", "invalid-target"];
       }
       if (!isUnchangedTransfer(sourceSnapshot, targetSnapshot)) return ["rejected", "stale-target"];
-      // 정책만 바꿨을 수도 있다.
+      // 정책만 바꿨을 수도 있다. 옮긴 행의 소속은 바꾸기 전 함수와 비교한다.
+      const checkedTarget = targetSnapshot;
       targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId)!;
 
       const rejectedConflict: {
@@ -6419,7 +6426,7 @@ function CominsTableInner<TData, TGroup>(
         targetRowId: crossTarget.targetRowId,
       });
 
-      if (result && !isCurrentTransferResult(result, sourceSnapshot, targetSnapshot)) return ["rejected", "stale-target"];
+      if (result && !isCurrentTransferResult(result, sourceSnapshot, checkedTarget)) return ["rejected", "stale-target"];
       if (result && publishCrossTableTransfer(result, targetSnapshot.instanceId, "row", sourceRowId)) {
         return ["moved", "drop"];
       }
@@ -6468,6 +6475,7 @@ function CominsTableInner<TData, TGroup>(
       // setRowGroupId가 행 배열은 두고 대상 그룹이나 행의 소속만 바꿨을 수도 있다.
       const latest = gestureOwnerRef.current;
       if (!isCurrentEdit(current) || !latest?.hasRowGroup(moveState.targetGroupId) ||
+          !latest.keepsRowGroups(rowGrouping.getRowGroupId, current.rows) ||
           !latest.keepsRowGroups(rowGrouping.getRowGroupId, next.rows)) return ["rejected", "stale-target"];
       const changed =
         current.rows.length !== next.rows.length ||
@@ -6764,7 +6772,8 @@ function CominsTableInner<TData, TGroup>(
       }
       if (!isGroupTransferAllowed(sourceSnapshot.endpoint, targetSnapshot, sourceGroupId, crossTarget.targetGroupId)) return;
       if (!isUnchangedTransfer(sourceSnapshot, targetSnapshot)) return;
-      // 정책만 바꿨을 수도 있다.
+      // 정책만 바꿨을 수도 있다. 옮긴 행의 소속은 바꾸기 전 함수와 비교한다.
+      const checkedTarget = targetSnapshot;
       targetSnapshot = getRegisteredTransferSnapshot(moveState.targetTableId)!;
 
       const rejectedConflict: {
@@ -6790,7 +6799,7 @@ function CominsTableInner<TData, TGroup>(
       });
 
       if (result) {
-        if (!isCurrentTransferResult(result, sourceSnapshot, targetSnapshot)) return;
+        if (!isCurrentTransferResult(result, sourceSnapshot, checkedTarget)) return;
         publishCrossTableTransfer(result, targetSnapshot.instanceId, "group", sourceGroupId);
       } else if (rejectedConflict.conflict) {
         const rejection: CominsTableTransferRejection<TData, TGroup> = Object.freeze({
@@ -7071,7 +7080,7 @@ function CominsTableInner<TData, TGroup>(
     releaseGesture: cleanup => { if (activePointerGestureCleanupRef.current === cleanup) activePointerGestureCleanupRef.current = null; },
     scrollHorizontal: delta => syncHorizontalScrollLeft((horizontalScrollbarRef.current?.scrollLeft ?? 0) + delta),
     onFill: (source, target) => {
-      if (rowsPendingRef.current || !canEditRange(source) || !canEditRange(target)) return false;
+      if (rowsPendingRef.current || hasRemovedColumn() || !canEditRange(source) || !canEditRange(target)) return false;
       try {
         const current = stateRef.current, clipboardState = getClipboardState(current);
         const next = fillCominsCellRange(clipboardState, { source, target }, editingRowIds);
@@ -7086,7 +7095,7 @@ function CominsTableInner<TData, TGroup>(
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-comins-cell-column-id]") : null;
     if (!element || element.closest("[data-comins-table-instance-id]") !== tableRootRef.current) return;
     event.preventDefault(); event.stopPropagation();
-    if (rowsPendingRef.current) return;
+    if (rowsPendingRef.current || hasRemovedColumn()) return;
     const current = stateRef.current;
     // The cell on screen can still show the previous row order.
     let target = { rowId: state.rowIds[Number(element.dataset.cominsDataIndex)]!, columnId: element.dataset.cominsCellColumnId! };

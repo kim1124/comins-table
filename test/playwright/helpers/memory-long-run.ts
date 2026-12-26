@@ -208,12 +208,12 @@ function describeRunProblems(run: LongRunProblems) {
   ];
 }
 
-/** 화면이 멈추면 읽기가 끝나지 않는다. 제한 시간까지 답이 없으면 undefined를 돌려준다. */
+/** 화면이 멈추면 읽기가 끝나지 않는다. 읽지 못했거나 제한 시간까지 답이 없으면 undefined를 돌려준다. */
 export async function readLongRunReload(readOrigin: () => Promise<number>, origin: number, timeoutMs: number): Promise<boolean | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      readOrigin().then(value => value !== origin, () => true),
+      readOrigin().then(value => value !== origin, () => undefined),
       new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
     ]);
   } finally { clearTimeout(timer); }

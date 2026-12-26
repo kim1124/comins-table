@@ -129,7 +129,7 @@ describe.each([false, true])("application callbacks and effects that change the 
       expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ result: "rejected", reason: "stale-target" }));
     });
 
-    it.each([["the row dropped on", { a: "A", b: "A", x: "A" }], ["the moved row", { a: "A", b: "A", x: "B", moved: "A" }]])("does not move a row when setRowGroupId changes the group of %s", (_, nextMembers) => {
+    it.each([["the row dropped on", { a: "A", b: "A", x: "A" }], ["the moved row", { a: "A", b: "A", x: "B", moved: "A" }], ["the row being moved", { a: "B", b: "A", x: "B", moved: "B" }]])("does not move a row when setRowGroupId changes the group of %s", (_, nextMembers) => {
       const changed = vi.fn(), after = vi.fn(), data = rows("a:A b:A x:B");
       let setMembers!: (members: Record<string, string>) => void;
       const setRowGroupId = vi.fn(({ row }: { row: Row }) => { flushSync(() => setMembers(nextMembers)); return { ...row, group: "moved" }; });
@@ -327,6 +327,32 @@ describe.each([false, true])("application callbacks and effects that change the 
     expect(refused).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("transfers a row only when the last canTransfer keeps its group in the target (changed: %s)", change => {
+    const transferred = vi.fn(), after = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
+    const source = rows("a:A"), target = rows("t:A"), sourceGrouping = grouping("A"), targetGroups = grouping("A B");
+    let setMember!: (group: string) => void, calls = Infinity;
+    const canTransfer = () => { if (calls-- === 0) flushSync(() => setMember(change ? "B" : "A")); return true; };
+    function App() {
+      const [member, set] = useState("A");
+      const [, update] = useState(0);
+      setMember = group => { set(group); update(value => value + 1); };
+      const common = { columns, getRowId, rowProps: { draggable: true } };
+      return <>
+        <CominsTable {...{ ...common, "data-testid": "source", data: source, rowGrouping: sourceGrouping, onAfterDragRow: after, tableTransfer: { coordinator, scope: "x", tableId: "source" } } as never} />
+        <CominsTable {...{ ...common, "data-testid": "target", data: target, rowGrouping: { ...targetGroups, getRowGroupId: (row: Row) => row.id === "a" ? member : "A" }, tableTransfer: { coordinator, canTransfer, scope: "x", tableId: "target" } } as never} />
+      </>;
+    }
+    render(<App />);
+    hit = () => find("row-t", "target");
+    fire(find("row-drag-handle-a", "source"), "pointerdown");
+    fire(window, "pointermove");
+    calls = 1;
+    fire(window, "pointerup");
+    expect(calls).toBeLessThan(0);
+    expect(transferred).toHaveBeenCalledTimes(change ? 0 : 1);
+    expect(after).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(change ? { result: "rejected", reason: "stale-target" } : { result: "moved" }));
+  });
+
   it.each([true, false])("transfers a group only when the target still puts its rows in that group (changed: %s)", change => {
     const transferred = vi.fn(), coordinator = createCominsTableTransferCoordinator<Row, Group>({ onTransfer: transferred });
     const source = rows("a b"), target = rows("t"), sourceGroups = grouping("A"), targetGroups = grouping("A B");
@@ -522,6 +548,24 @@ describe.each([false, true])("application callbacks and effects that change the 
     render(table(true));
     expect(attempt).toHaveReturnedWith(allowed);
     expect(changed).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
+
+  it.each(["fill", "paste"])("does not %s over columns from a parent's layout effect in the commit that removes one of them", by => {
+    const changed = vi.fn(), ref = createRef<CominsTableRef<Row>>(), data = rows("a b");
+    const table = (removed: boolean) => {
+      const last = { ...columns[1], cell: { validateFill: () => removed } };
+      return <CominsTable {...{ ref, columns: removed ? [last] : [columns[0], last], data, getRowId, onChangeData: changed, fillHandle: true, clipboardPaste: true } as never} />;
+    };
+    render(table(false));
+    fire(find("cell-a-name"), "click");
+    fire(find("cell-a-id"), "click", { shiftKey: true });
+    const { fillSelection } = ref.current!;
+    const attempt = vi.fn(() => { if (by === "fill") expect(fillSelection("right")).toBe(false); else paste("cell-a-name", "P\tQ"); });
+    hooks.parent = attempt;
+    render(table(true));
+    expect(attempt).toHaveBeenCalledOnce();
+    expect(attempt).toHaveReturned();
+    expect(changed).not.toHaveBeenCalled();
   });
 
   describe("a tree", () => {
