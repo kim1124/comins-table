@@ -1,6 +1,7 @@
 import { useEffect, useInsertionEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type Ref, type SyntheticEvent } from "react";
 import { getCominsColumnFilterOptions, proposeCominsColumnFilterValues, type CominsColumnFilterOptionsInput, type CominsColumnFilterRule, type CominsColumnFilterOption, type CominsColumnFilterValuesAction } from "../filtering";
 import { searchFilterOptions } from "../core/rows/values-filter";
+import { useCominsLayoutEffect } from "./layout-effect";
 import type { CominsTableRuntimeColumn } from "../react-types";
 import type { CominsFilterButtonGetter, CominsFilterCheckboxGetter, CominsFilterCustomOptions, CominsFilterNativeOptions, CominsValueFilterPanelRenderParams, CominsValueFilterPart, CominsValueFilterTriggerRenderParams } from "./value-filter-types";
 
@@ -92,15 +93,23 @@ export function useValueFilter<TData>(input: {
     latestRef.current = latest;
     return () => { latestRef.current = null; };
   });
+  // Activity가 숨기면 layout effect만 정리한다.
+  const hiddenRef = useRef(false);
+  useCominsLayoutEffect(() => {
+    hiddenRef.current = false;
+    return () => { hiddenRef.current = true; };
+  }, []);
+  const getLatest = () => hiddenRef.current ? null : latestRef.current;
   const apply = (action: CominsColumnFilterValuesAction) => {
-    if (!latestRef.current?.onChangeModel) return;
-    const { source, query, result, onChangeModel } = latestRef.current;
+    const current = getLatest();
+    if (!current?.onChangeModel) return;
+    const { source, query, result, onChangeModel } = current;
     const next = proposeCominsColumnFilterValues({ ...source, query, action }, result ?? getCominsColumnFilterOptions({ ...source, query }));
     if (next !== source.model) onChangeModel([...next]);
   };
   if (!result) return { params: null, searchRef };
   const actions = { setQuery, setOptionSelected: (id: string, checked: boolean) => apply({ type: "setOption", id, checked }),
-    setVisibleSelected: (checked: boolean) => apply({ type: "setVisible", checked }), clear: () => { if (latestRef.current?.onChangeModel) { apply({ type: "clear" }); setQuery(""); } }, close: () => latestRef.current?.close() };
+    setVisibleSelected: (checked: boolean) => apply({ type: "setVisible", checked }), clear: () => { if (getLatest()?.onChangeModel) { apply({ type: "clear" }); setQuery(""); } }, close: () => getLatest()?.close() };
   const getOptionProps: CominsValueFilterPanelRenderParams<TData>["getOptionProps"] = (option: CominsColumnFilterOption, options?: CominsFilterNativeOptions<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>> | CominsFilterCustomOptions<HTMLElement>) => {
     const getter = createCheckboxGetter({ id: `${id}-option-${encodeURIComponent(option.id)}`, label: option.label, checked: option.selected, disabled: readOnly, change: checked => actions.setOptionSelected(option.id, checked) });
     return options?.element === "custom" ? getter(options) : getter(options);
@@ -112,7 +121,7 @@ export function useValueFilter<TData>(input: {
     getOptionContainerProps: (option, options) => ({ ...visual(visual({ className: "comins-column-filter__option" }, partProps(column.filter?.option, { column, option, query, readOnly })), options?.props), "data-selected": option.selected ? "true" : undefined, "data-present": option.present ? "true" : "false" }),
     getSelectAllProps: createCheckboxGetter({ id: `${id}-all`, label: "Select all matching values", checked: result.visibleSelection, disabled: readOnly || !result.visibleOptionCount, change: actions.setVisibleSelected }),
     getClearProps: createFilterButtonGetter({ label: "Clear filter", disabled: readOnly || result.selectionMode === "all", click: () => { const search = searchRef.current; if (search?.isConnected) search.focus({ preventScroll: true }); actions.clear(); }, className: "comins-column-filter__clear" }),
-    getCloseProps: createFilterButtonGetter({ label: "Close filter", disabled: false, click: close, className: "comins-column-filter__clear" }),
+    getCloseProps: createFilterButtonGetter({ label: "Close filter", disabled: false, click: actions.close, className: "comins-column-filter__clear" }),
     renderOption: option => {
       const custom = column.filter?.option?.render?.({ column, option, query, readOnly });
       return custom !== undefined ? custom : <><span>{option.label}</span><small className="comins-column-filter__count">{option.count}</small></>;

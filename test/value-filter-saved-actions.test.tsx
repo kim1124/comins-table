@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import * as React from "react";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,8 @@ type Row = { id: string; name: string; city: string };
 const getRowId = (row: Row) => row.id;
 const rows = (names: string): Row[] => [...names].map((name, index) => ({ id: `${index}`, name, city: `c${name}` }));
 const cityRule: CominsColumnFilterRule = { columnId: "city", operator: "notEquals", value: "cc" };
+
+const Activity = (React as { Activity?: typeof React.Activity }).Activity;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -28,11 +31,12 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
     { field: "name", filter: { kind: "text", mode: "values", panel: { render: (next: typeof params) => { params = next; return null; } } } },
     { field: "city", filter: { kind: "text" } },
   ];
-  const show = (data = rows("abc"), open = true, readOnly = false) => act(() => {
+  const show = (data = rows("abc"), open = true, readOnly = false, mode?: "visible" | "hidden") => act(() => {
     const table = <CominsTable<Row> {...{ columns, data, getRowId, columnFiltering: {
       model, openColumnId: open ? "name" : null, onChangeOpenColumnId: onClose, onChangeModel: readOnly ? undefined : (next: CominsColumnFilterRule[]) => { model = next; changed(next); },
     } } as never} />;
-    root.render(strict ? <StrictMode>{table}</StrictMode> : table);
+    const Hidden = Activity!, content = mode ? <Hidden mode={mode}>{table}</Hidden> : table;
+    root.render(strict ? <StrictMode>{content}</StrictMode> : content);
   });
   const option = (from: typeof params, label: string) => from.options.find(item => item.label === label)!.id;
   beforeEach(() => { model = []; changed = vi.fn(); closed = vi.fn(); onClose = closed as never; });
@@ -109,6 +113,24 @@ describe.each([false, true])("value filter panel actions kept from an earlier re
     act(() => saved.actions.close());
     expect(closed).not.toHaveBeenCalled();
     expect(latest).toHaveBeenCalledExactlyOnceWith(null);
+    act(() => saved.getCloseProps().onClick!({} as never));
+    expect(closed).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledTimes(2);
+  });
+  it.skipIf(!Activity)("does nothing while the table is hidden", () => {
+    show(undefined, true, false, "visible");
+    const saved = params;
+    const run = () => act(() => { saved.actions.setOptionSelected(option(saved, "a"), false); saved.actions.close(); });
+    show(undefined, true, false, "hidden");
+    run();
+    show(rows("abcd"), true, false, "hidden");
+    run();
+    expect(changed).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
+    show(rows("abcd"), true, false, "visible");
+    run();
+    expect(model).toEqual([{ columnId: "name", operator: "in", values: ["b", "c", "d"] }]);
+    expect(closed).toHaveBeenCalledOnce();
   });
   it("does nothing after the filter becomes read-only", () => {
     show();
