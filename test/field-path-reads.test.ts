@@ -43,13 +43,18 @@ function readThroughSummary(rows: readonly unknown[], field: string) {
   resolveCominsSummaryValues(rows, columns, { columns: { c: ({ values }) => { seen = values; return null; } } });
   return [...seen];
 }
+/** 비교 콜백을 받지 못한 행은 `undefined` 값으로 보이므로, 모든 행이 전달됐는지 먼저 확인한다. */
+function comparedValues(rows: readonly unknown[], seen: ReadonlyMap<unknown, unknown>) {
+  expect(rows.filter(row => !seen.has(row)), "rows that never reached the sort callback").toEqual([]);
+  return rows.map(row => seen.get(row));
+}
 function readThroughTreeSort(rows: readonly unknown[], field: string) {
   const seen = new Map<unknown, unknown>();
   const columns: Column[] = [{ id: "c", field, label: "C", sort: (left, right, leftRow, rightRow) => {
     seen.set(leftRow, left); seen.set(rightRow, right); return 0;
   } }];
   getSortedCoreTree(rows.map(item => ({ item })), columns, [{ columnId: "c", direction: "asc" }]);
-  return rows.map(row => seen.get(row));
+  return comparedValues(rows, seen);
 }
 function groupModel(rowCount: number): CominsGroupModel<unknown> {
   return { groupIds: ["g"], groupsById: new Map([["g", {
@@ -62,7 +67,7 @@ function readThroughGroupSort(rows: readonly unknown[], field: string) {
     seen.set(leftRow, left); seen.set(rightRow, right); return 0;
   } }];
   orderCominsGroupModel({ columns, model: groupModel(rows.length), rows, sortModel: [{ columnId: "c", direction: "asc" }] });
-  return rows.map(row => seen.get(row));
+  return comparedValues(rows, seen);
 }
 
 const readers = {
@@ -116,14 +121,16 @@ describe("non-own __proto__ field reads (B3)", () => {
 
   it.each([true, false])("group aggregates treat a non-own __proto__ field as empty (configured column: %s)", configured => {
     const aggregate = (data: unknown[], field: string, aggregation: CominsRowGroupAggregation) => {
-      const column: Column = { id: field, field, label: field };
+      // 구성된 열은 ID와 field가 다르고, 행의 같은 이름 속성에 다른 숫자가 있어 field를 읽어야만 기대값이 나온다.
+      const columnId = configured ? "total" : field;
+      const column: Column = { id: columnId, field, label: field };
       const model = createCominsGroupModel({
-        aggregationColumns: configured ? new Map([[field, column]]) : undefined,
-        aggregations: new Map([[field, aggregation]]), getRowGroupId: () => "g", groupIds: ["g"],
+        aggregationColumns: configured ? new Map([[columnId, column]]) : undefined,
+        aggregations: new Map([[columnId, aggregation]]), getRowGroupId: () => "g", groupIds: ["g"],
         groupsById: new Map([["g", { group: {}, groupId: "g", groupIndex: 0 }]]),
-        rows: data.map((row, dataIndex) => ({ data: row, dataIndex })) as never,
+        rows: data.map((row, dataIndex) => ({ data: configured ? { ...(row as object), total: 1000 } : row, dataIndex })) as never,
       });
-      return getCominsAggregateValue(model.groupsById.get("g")!.aggregationState.get(field)!);
+      return getCominsAggregateValue(model.groupsById.get("g")!.aggregationState.get(columnId)!);
     };
     // 배열의 prototype에는 숫자인 length가 있다.
     for (const aggregation of ["sum", "avg", "min", "max"] as const) {
