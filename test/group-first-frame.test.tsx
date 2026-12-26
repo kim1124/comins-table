@@ -738,7 +738,10 @@ describe("mixed update priorities", () => {
     expect(ref.current!.getSortModel()).toEqual([{ columnId: "name", direction: "desc" }]);
   });
 
-  it("keeps a selection made in the same event as a replacement", () => {
+  it.each([
+    { does: "keeps", order: ["a", "b"], selected: ["b"] },
+    { does: "clears, when the row order changes,", order: ["b", "a"], selected: [] },
+  ])("$does a selection made in the same event as a replacement", ({ order, selected }) => {
     const ref = createRef<CominsTableRef<Row>>();
     let set!: (value: typeof before) => void;
     function Consumer() {
@@ -748,10 +751,10 @@ describe("mixed update priorities", () => {
     }
     render(<Consumer />);
     commits = [];
-    act(() => { ref.current!.setSelectedRow(1); set({ ...after, data: [row("b", "g2"), row("a", "g3")] }); });
+    act(() => { ref.current!.setSelectedRow(1); set({ ...after, data: order.map(id => row(id, id === "a" ? "g3" : "g2")) }); });
 
     for (const value of commits) expect(value).toEqual({ groups: ["g3", "g2"], rows: ["a:a", "b:b"] });
-    expect(ref.current!.getSortModel()).toEqual([]);
+    expect(ref.current!.getSelection().rowIds).toEqual(selected);
   });
 
   it("never mixes generations when a selection notification requests sorting and another replacement", () => {
