@@ -130,6 +130,7 @@ export function assessLongRunLatency(samples: readonly LongRunLatency[], elapsed
  */
 export function computeScrollLatency(input: { start: number; acted: number; nativeScrollAt?: number; end: number; commitsAtActed: number; commitsAtScroll?: number }): LongRunMeasurement {
   const { start, acted, nativeScrollAt, end, commitsAtActed, commitsAtScroll } = input;
+  if (!Number.isFinite(start) || !(acted >= start)) return { value: Number.NaN, reason: "invalid scroll start" };
   if (commitsAtScroll !== undefined && commitsAtScroll !== commitsAtActed) return { value: Number.NaN, reason: "commit before native scroll" };
   if (commitsAtScroll === undefined || nativeScrollAt === undefined || !(nativeScrollAt >= acted) || !(end >= nativeScrollAt)) return { value: Number.NaN, reason: "native scroll not observed before the end" };
   return { value: acted - start + end - nativeScrollAt };
@@ -138,17 +139,21 @@ export function computeScrollLatency(input: { start: number; acted: number; nati
 /**
  * 자동 높이 지연. 대상 행의 크기 변화가 전달된 뒤, 커밋이 두 frame 동안 멈추기 전 마지막 React 커밋(layout 포함)까지 잰다.
  * commitsAtResize는 크기 변화가 전달된 시점의 커밋 수다. 시계가 뭉개질 수 있어 시각이 아니라 순서로 그 뒤의 커밋을 가린다.
+ * windowAtResize·windowAtEnd는 Table이 렌더한 행 범위다. 클릭 전이 아니라 크기 변화가 전달된 시점과 비교해야 그 뒤의 커밋이 바꾼 것만 남는다.
  */
-export function computeAutoHeightLatency(input: { start: number; h0: number; h1: number; commitsAtResize?: number; commits: readonly number[]; windowChanged: boolean; settled: boolean }): LongRunMeasurement {
-  const { start, h0, h1, commitsAtResize, commits, windowChanged, settled } = input;
+export function computeAutoHeightLatency(input: { start: number; h0: number; h1: number; commitsAtResize?: number; commits: readonly number[]; windowAtResize?: string; windowAtEnd: string; viewportKept: boolean; settled: boolean }): LongRunMeasurement {
+  const { start, h0, h1, commitsAtResize, commits, windowAtResize, windowAtEnd, viewportKept, settled } = input;
+  if (!Number.isFinite(start)) return { value: Number.NaN, reason: "invalid automatic height start" };
   if (!(Math.abs(h1 - h0) > 0.5)) return { value: Number.NaN, reason: "row height did not change" };
-  if (commitsAtResize === undefined) return { value: Number.NaN, reason: "row resize not observed" };
+  if (commitsAtResize === undefined || windowAtResize === undefined) return { value: Number.NaN, reason: "row resize not observed" };
+  // slice는 음수를 끝에서부터 세고 NaN을 0으로 읽어, 크기 변화 전의 커밋을 뒤의 것으로 만든다.
+  if (!Number.isInteger(commitsAtResize) || commitsAtResize < 0) return { value: Number.NaN, reason: "invalid commit count at the row resize" };
   const after = commits.slice(commitsAtResize);
   if (!after.length) return { value: Number.NaN, reason: "no commit after the row resize" };
   // 앞 단계가 빠져도 멈추지 못한 것으로 끝나므로, 앞 단계의 사유를 먼저 본다.
   if (!settled) return { value: Number.NaN, reason: "table did not settle" };
   // 커밋만으로는 어느 컴포넌트가 바뀌었는지 모른다. 크기 변화 뒤 Table이 렌더하는 행 범위가 바뀌어야 높이 인덱스에 반영된 것으로 본다.
-  if (!windowChanged) return { value: Number.NaN, reason: "table window did not change" };
+  if (!viewportKept || windowAtResize === windowAtEnd) return { value: Number.NaN, reason: "table window did not change" };
   return { value: Math.max(...after) - start };
 }
 
@@ -190,7 +195,7 @@ export function findPowerProblems(state: string) {
 }
 
 /** 실행 자체의 문제. 값이 비어 있어도 aborted가 undefined가 아니면 중단된 실행이다. */
-export type LongRunProblems = { aborted?: string; reloaded: boolean; bundleProblem?: string; warmupProblems: readonly string[]; pageErrors: readonly string[] };
+export type LongRunProblems = { aborted?: string; reloaded: boolean; bundleProblem?: string; cleanupProblem?: string; warmupProblems: readonly string[]; pageErrors: readonly string[] };
 
 function describeRunProblems(run: LongRunProblems) {
   return [
@@ -198,8 +203,23 @@ function describeRunProblems(run: LongRunProblems) {
     ...(run.aborted === undefined ? [] : [`Run aborted: ${run.aborted || "no message"}`]),
     ...(run.reloaded ? ["The document reloaded"] : []),
     ...(run.bundleProblem === undefined ? [] : [run.bundleProblem]),
+    ...(run.cleanupProblem === undefined ? [] : [run.cleanupProblem]),
     ...(run.pageErrors.length ? [`${run.pageErrors.length} page errors`] : []),
   ];
+}
+
+/**
+ * 페이지를 정리한 뒤에 페이지 오류를 확정한다. 정리하는 동안 도착한 오류도 판정에 들어가야 한다.
+ * 정리가 실패하거나 끝나지 않아도 result.json을 남길 수 있게 예외 대신 사유를 돌려준다.
+ */
+export async function closeLongRunPage(errors: readonly string[], close: () => Promise<unknown>, timeoutMs: number): Promise<{ pageErrors: string[]; problem?: string }> {
+  let timer: ReturnType<typeof setTimeout> | undefined, problem: string | undefined;
+  try {
+    await Promise.race([close(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs); })]);
+  } catch (error) {
+    problem = `Page cleanup failed: ${error instanceof Error ? error.message : String(error)}`;
+  } finally { clearTimeout(timer); }
+  return { pageErrors: [...errors], problem };
 }
 
 /**
@@ -226,6 +246,12 @@ export function parseTrialMs(value: string | undefined) {
   const trialMs = Number(value);
   if (!(Number.isFinite(trialMs) && trialMs > 0)) throw new Error("MEMORY_LONG_TRIAL_MS must be a finite positive number");
   return trialMs;
+}
+
+/** 장시간 시험을 켰을 때만 예행 시간을 읽는다. 일반 E2E도 spec을 불러오므로 꺼진 상태에서 값을 검사하면 수집 전체가 실패한다. */
+export function readLongRunOptions(env: Readonly<Record<string, string | undefined>>) {
+  const enabled = env.MEMORY_LONG_RUN === "1";
+  return { enabled, trialMs: enabled ? parseTrialMs(env.MEMORY_LONG_TRIAL_MS) : undefined };
 }
 
 // 예행에서 정상인 사유: 짧은 시간, 모자란 표본, 예행 표시, 실행 환경의 전원·열 상태.

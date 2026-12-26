@@ -7,7 +7,7 @@ import { chromium, expect, test } from "@playwright/test";
 import { exerciseColumnGroupLayout } from "../helpers/column-group-layout-workload";
 import { createLoadingWorkload } from "../helpers/memory-loading-workload";
 import { noOptimizerArgs } from "../helpers/memory-growth";
-import { assessLongRunHeap, assessLongRunLatency, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, parseTrialMs, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
+import { assessLongRunHeap, assessLongRunLatency, closeLongRunPage, computeAutoHeightLatency, computeScrollLatency, explainUnmeasured, finalizeLongRunVerdict, findBundleProblem, findTrialDefects, longRunLatencyNames, longRunPowerUnavailable, readLongRunOptions, type LongRunLatency, type LongRunMeasurement, type LongRunSample } from "../helpers/memory-long-run";
 import { injectedByteLeakLength } from "../helpers/memory-sustained";
 import { readBrowserBundleEvidence } from "../helpers/memory-runtime";
 import { initializePlaygroundLocale } from "../helpers/playground-locale";
@@ -22,7 +22,7 @@ type CommitProbe = { injected: boolean; armed: boolean; count: number; commits: 
 const minute = 60_000, intervalMs = 5_000, warmup = 10;
 const runId = new Date().toISOString().replace(/[:.]/gu, "-");
 // 짧은 예행에서는 판정이 INVALID가 된다. 정식 시간은 환경 변수로 줄일 수 없다.
-const trialMs = parseTrialMs(process.env.MEMORY_LONG_TRIAL_MS);
+const { enabled, trialMs } = readLongRunOptions(process.env);
 
 // 읽지 못한 상태도 예외로 끝내지 않고 표식으로 남겨 result.json이 INVALID로 기록되게 한다.
 async function readPower() {
@@ -131,21 +131,24 @@ async function runLong(mode: Mode, baseURL: string) {
       }, interaction));
     };
     // 두 frame 동안 React 커밋이 없을 때까지 기다린다. 앞 조작의 반영이 측정에 섞이지 않게 한다.
+    // 3초 안에 멈추지 않으면 false다. 호출부는 조작을 실행하지 않고 측정 불가로 남긴다.
     const settle = () => page.evaluate(async () => {
       const probe = (window as unknown as { __cominsLongRunProbe: CommitProbe }).__cominsLongRunProbe;
       const until = performance.now() + 3_000;
       for (let quiet = 0; quiet < 2;) {
-        if (performance.now() > until) throw new Error("Long-run page did not settle");
+        if (performance.now() > until) return false;
         const count = probe.count;
         await new Promise(resolve => requestAnimationFrame(resolve));
         quiet = probe.count === count ? quiet + 1 : 0;
       }
+      return true;
     });
+    const unsettled: LongRunMeasurement = { value: Number.NaN, reason: "page did not settle before the measurement" };
     // 합성 scroll 이벤트를 보내지 않는다. 보내면 scroll 처리가 두 번 돌고 대기 구간 계산이 겹친다.
     const timedScroll = async (name: string, target: string, until: string) => {
       await page.mouse.move(0, 0);
       await page.locator(target).evaluate(element => element.scrollIntoView({ block: "center" }));
-      await settle();
+      if (!await settle()) return record(name, unsettled);
       const raw = await page.evaluate(async ({ target, until }) => {
         const element = document.querySelector<HTMLElement>(target)!;
         const probe = (window as unknown as { __cominsLongRunProbe: CommitProbe }).__cominsLongRunProbe;
@@ -193,7 +196,7 @@ async function runLong(mode: Mode, baseURL: string) {
     // 대상 행의 크기 변화가 Table에 전달되고, 그 뒤 커밋이 두 frame 동안 멈출 때까지 잰다. 100,000행 표는 sizer 높이가 상한에 묶여 sizer로는 판정할 수 없다.
     const timedAutoHeight = async (name: string, target: string) => {
       await page.locator(target).evaluate(element => element.scrollIntoView({ block: "center" }));
-      await settle();
+      if (!await settle()) return record(name, unsettled);
       record(name, computeAutoHeightLatency(await page.evaluate(async target => {
         const button = document.querySelector<HTMLElement>(target)!;
         const row = button.closest<HTMLElement>("tr[data-comins-row-data-index]");
@@ -205,11 +208,15 @@ async function runLong(mode: Mode, baseURL: string) {
         const viewport = row.closest<HTMLElement>('[data-testid="auto-height-viewport"]') ?? body;
         // 행 범위는 스크롤이나 뷰포트 높이로도 바뀐다. 측정 동안 둘이 그대로여야 높이 반영으로 본다.
         const frameOf = () => `${viewport.scrollTop}:${viewport.clientHeight}`;
-        const window0 = windowOf(), frame0 = frameOf();
+        const frame0 = frameOf();
         const h0 = row.getBoundingClientRect().height;
-        // 크기 변화가 전달된 시점의 커밋 수. 측정을 시작하기 전의 변화는 세지 않는다.
-        let commitsAtResize: number | undefined;
-        const resize = new ResizeObserver(() => { if (probe.armed && commitsAtResize === undefined && Math.abs(row.getBoundingClientRect().height - h0) > 0.5) commitsAtResize = probe.commits.length; });
+        // 크기 변화가 전달된 시점의 커밋 수와 행 범위. 측정을 시작하기 전의 변화는 세지 않는다.
+        let commitsAtResize: number | undefined, windowAtResize: string | undefined;
+        const resize = new ResizeObserver(() => {
+          if (!probe.armed || commitsAtResize !== undefined || !(Math.abs(row.getBoundingClientRect().height - h0) > 0.5)) return;
+          commitsAtResize = probe.commits.length;
+          windowAtResize = windowOf();
+        });
         resize.observe(row);
         await new Promise(resolve => requestAnimationFrame(resolve));
         probe.commits.length = 0;
@@ -224,7 +231,7 @@ async function runLong(mode: Mode, baseURL: string) {
             quiet = probe.count === count ? quiet + 1 : 0;
             if (commitsAtResize !== undefined && probe.commits.length > commitsAtResize && quiet >= 2) { settled = true; break; }
           }
-          return { start, h0, h1: row.isConnected ? row.getBoundingClientRect().height : Number.NaN, commitsAtResize, commits: [...probe.commits], windowChanged: body.isConnected && windowOf() !== window0 && frameOf() === frame0, settled };
+          return { start, h0, h1: row.isConnected ? row.getBoundingClientRect().height : Number.NaN, commitsAtResize, commits: [...probe.commits], windowAtResize, windowAtEnd: windowOf(), viewportKept: body.isConnected && frameOf() === frame0, settled };
         } finally {
           probe.armed = false;
           resize.disconnect();
@@ -396,16 +403,16 @@ async function runLong(mode: Mode, baseURL: string) {
     // 조작이 빠졌거나 잴 수 없었던 실행, 전원이나 열 조건이 깨졌거나 확인할 수 없는 실행, 예행은 합격도 불합격도 아니다.
     // 워밍업 표본은 판정에 들어가지 않으므로 그때 잴 수 없던 조작은 따로 INVALID 사유로 남긴다.
     const warmupProblems = Object.keys(unmeasured).filter(key => key.startsWith("warmup "));
-    // 마지막 주기의 확인 뒤에 난 페이지 오류도 판정에 들어가도록 여기서 한 번에 고정한다.
-    const pageErrors = [...errors];
-    const verdict = finalizeLongRunVerdict({ assessed, power: power.map(item => item.state), trial: trialMs !== undefined, samples: interactions, names: longRunLatencyNames, run: { aborted, reloaded, bundleProblem, warmupProblems, pageErrors } });
+    // 마지막 주기의 확인 뒤나 정리 중에 난 페이지 오류도 판정에 들어가도록, 페이지를 닫은 뒤 한 번에 고정한다.
+    const { pageErrors, problem: cleanupProblem } = await closeLongRunPage(errors, async () => { await loading.dispose(); await frame(); await page.close(); }, 30_000);
+    const verdict = finalizeLongRunVerdict({ assessed, power: power.map(item => item.state), trial: trialMs !== undefined, samples: interactions, names: longRunLatencyNames, run: { aborted, reloaded, bundleProblem, cleanupProblem, warmupProblems, pageErrors } });
     await writeFile(path.join(directory, "result.json"), JSON.stringify({ ...config, finishedAt: new Date().toISOString(), elapsedMs, cycles: interactions.length, verdict, unmeasured, power, errors: pageErrors }, null, 2));
     console.log(`${mode} verdict ${JSON.stringify(verdict)}`);
     expect(aborted, "The run must finish every cycle").toBeUndefined();
     expect(reloaded, "The document must not reload").toBe(false);
     expect(pageErrors, "The page must not throw").toEqual([]);
     expect(bundleProblem, "Bundle files must stay the same during the run").toBeUndefined();
-    await loading.dispose();
+    expect(cleanupProblem, "The page must close cleanly").toBeUndefined();
     return verdict;
   } finally {
     await browser.close();
@@ -413,7 +420,7 @@ async function runLong(mode: Mode, baseURL: string) {
 }
 
 // 약 2시간 20분이 걸리므로 일반 E2E와 test:perf에 등록하지 않는다.
-if (process.env.MEMORY_LONG_RUN === "1") {
+if (enabled) {
   const expected = { heap: "PASS", "heap-control": "FAIL", latency: "PASS" } as const;
   for (const mode of ["heap", "heap-control", "latency"] as const) {
     test(`long run ${mode}${trialMs === undefined ? "" : " (trial, not evidence)"} @memory-long`, async ({ baseURL }) => {
