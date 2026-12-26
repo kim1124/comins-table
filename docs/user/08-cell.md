@@ -81,7 +81,7 @@ Clipboard guards are configured through column `props.copyable`, `props.pasteabl
 }
 ```
 
-A `checkbox` or `toggle` shows the changed state as soon as it is pressed. When `props.checked` is set, it follows `checked` again the next time the Table renders new `data`, so a change the application did not apply is undone at that point. If other `data` can arrive while a save is pending, pass the pending value as `checked`.
+A `checkbox` or `toggle` shows the changed state as soon as it is pressed. When `props.checked` is set, it follows `checked` again the next time the Table renders `data` in which any Row object changed, so a change the application did not apply is undone at that point. Sorting or selecting alone keeps the pressed state. Header `checkbox` and `toggle` components behave the same way. If other `data` can arrive while a save is pending, pass the pending value as `checked`.
 
 ## Input commit timing
 

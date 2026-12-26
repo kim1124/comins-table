@@ -756,6 +756,15 @@ function createCominsExpansionOwnerEffect<TData, TGroup>(
   };
 }
 
+/** 같은 행 객체인지 비교한다. Tree의 정렬은 표시 순서만 바꾸므로 순서를 무시한다. */
+function hasSameCominsRows<TData>(previous: readonly TData[] | null, next: readonly TData[], ignoreOrder: boolean) {
+  if (previous === null || previous.length !== next.length) return false;
+  if (next.every((row, index) => row === previous[index])) return true;
+  if (!ignoreOrder) return false;
+  const rows = new Set(previous);
+  return next.every((row) => rows.has(row));
+}
+
 function exposeCominsHandle<TData>(
   owner: CominsHandleOwner<TData>,
   expansionOwner: TableLifecycleRef<CominsExpansionActions | null>,
@@ -3299,6 +3308,7 @@ function CominsTableInner<TData, TGroup>(
   const rowsPendingRef = useRef(false);
   const rowDisabledRef = useRef(effectiveRowProps?.disabled);
   const stateRef = useRef(committedTable);
+  const rowsRevisionRef = useRef<{ revision: object; rows: readonly TData[] | null }>({ revision: {}, rows: null });
   const columnOrderHistoryRef = useRef(committedTable.columnOrder);
   const retiredColumnIdsRef = useRef<readonly string[]>([]);
   const stateInputRef = useRef({
@@ -4280,7 +4290,14 @@ function CominsTableInner<TData, TGroup>(
   const rangeMembership = useMemo(() => cellSelection && state.selection.range
     ? getCellRangeMembership(visibleColumns, state.selection.range, selectionRowIds)
     : null, [cellSelection, state.selection.range, visibleColumns, selectionRowIds]);
-  const rowsRevision = useMemo(() => ({}), [state.rows]);
+  // Tree와 인라인 data는 행이 그대로여도 렌더마다 새 배열을 준다.
+  const rowsRevision = useMemo(
+    () => hasSameCominsRows(rowsRevisionRef.current.rows, state.rows, Boolean(treeContext)) ? rowsRevisionRef.current.revision : {},
+    [state.rows],
+  );
+  useCominsLayoutEffect(() => {
+    rowsRevisionRef.current = { revision: rowsRevision, rows: state.rows };
+  }, [rowsRevision, state.rows]);
   const visibleRowCount = projectedDataIndexes.length;
   const visibleSlotCount = viewportContext?.data.rowCount ?? groupingProjection?.entries.length ?? visibleRowCount;
   const { pageSize, maxPageIndex, effectivePageIndex, pageStartIndex } = getCorePageProjection(visibleRowCount, state.pagination);
