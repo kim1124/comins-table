@@ -130,6 +130,8 @@ export function watchCominsTableTransfer<TData, TGroup>(
 type TransferElementRef = { current: HTMLElement | null };
 /** inputRef는 표가 마지막으로 조정한 입력, tableRef는 아직 그리지 않았을 수 있는 최신 표 상태다. */
 type TransferTableRefs<TData> = {
+  /** 표가 행의 DOM을 바꾸는 동안 참이다. 이때 snapshot은 이전 커밋의 행과 그룹이다. */
+  domUpdatingRef: { readonly current: boolean };
   inputRef: { readonly current: { data: readonly TData[] } };
   /** 새 행을 받은 커밋에서 표가 조정하기 전까지 참이다. */
   pendingRef: { readonly current: boolean };
@@ -141,7 +143,7 @@ type TransferCommit<TData, TGroup> =
 
 function createTransferRegistration<TData, TGroup>(
   snapshot: { current: TransferCommit<TData, TGroup> | null },
-  { inputRef, pendingRef, tableRef }: TransferTableRefs<TData>,
+  { domUpdatingRef, inputRef, pendingRef, tableRef }: TransferTableRefs<TData>,
   root: TransferElementRef,
   viewport: TransferElementRef,
 ): CominsTableTransferRegistration<TData, TGroup> {
@@ -155,6 +157,7 @@ function createTransferRegistration<TData, TGroup>(
       // 그룹 표는 받은 행을 조정하기 전에 그린다. 그 사이의 조정 전 행은 옮겨도 되지만, 조정한 뒤 바꾼 행은 옮기지 않는다.
       const unreconciled = grouped ? pending && tableRef.current.rows === inputRef.current.data : false;
       const updating =
+        domUpdatingRef.current ||
         // 새 행을 받았지만 이 snapshot은 아직 이전 커밋의 것이다.
         (pendingRef.current && !pending) ||
         (!grouped && pending && tableRef.current.rows !== data) ||
@@ -165,7 +168,7 @@ function createTransferRegistration<TData, TGroup>(
 }
 
 export function CominsTableTransferRegistrationEffects<TData, TGroup>({
-  config, data, endpoint, grouped, inputRef, instanceId, pendingRef, root, tableRef, viewport,
+  config, data, domUpdatingRef, endpoint, grouped, inputRef, instanceId, pendingRef, root, tableRef, viewport,
 }: {
   config: CominsTableTransferConfig<TData, TGroup>;
   data: readonly TData[];
@@ -183,8 +186,8 @@ export function CominsTableTransferRegistrationEffects<TData, TGroup>({
 
   const { coordinator, scope, tableId } = config;
   useCominsLayoutEffect(() => CominsLifetime.registerCominsTableTransfer(
-    coordinator, scope, tableId, CominsLifetime.createTransferRegistration(snapshot, { inputRef, pendingRef, tableRef }, root, viewport),
-  ), [coordinator, scope, tableId, inputRef, pendingRef, tableRef, root, viewport]);
+    coordinator, scope, tableId, CominsLifetime.createTransferRegistration(snapshot, { domUpdatingRef, inputRef, pendingRef, tableRef }, root, viewport),
+  ), [coordinator, scope, tableId, domUpdatingRef, inputRef, pendingRef, tableRef, root, viewport]);
   return null;
 }
 
