@@ -41,7 +41,7 @@ Before 1.0, breaking changes bump the minor version (0.Y.0) and other changes bu
 ### Changed
 
 - `canTransfer` is called once more when a Row or Group is dropped on another Table, so do not count on the number of calls.
-- A fill or paste is discarded when an application callback it calls replaces the Rows in `data`. A drop is discarded when such a callback replaces those Rows, removes the destination Group, or changes which Rows belong to a Group. A drop on another Table is also discarded when the callback changes the `groups` of either Table. See Fixed for the results that are reported.
+- A fill, paste, or drop can be discarded when an application callback it calls changes the Table before the edit finishes, for example by replacing `data`, removing the destination Group, or changing which Rows belong to a Group. Avoid changing the Table from these callbacks. See Fixed for the results that are reported.
 - `onLoadMore` can be called again after the Rows in `data` change, even when the Row count stays the same. A new array with the same Row objects in the same order does not cause another call. Use `loadingMore` together with a synchronous guard to prevent duplicate requests, as shown in the Infinite Scroll guide.
 
 ## 0.2.6 - 2026-12-19
