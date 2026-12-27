@@ -14,6 +14,8 @@ A React data table backed by the framework-neutral TypeScript `comins-table/core
 · [Comins Brand](https://comins-website.vercel.app/ko/)
 · [Changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md)
 
+0.2.7 fixes edits, drops, and `ref` methods that could use previous rows or callbacks while `data` was being replaced, and releases table data held by drags and saved `ref` methods. It adds no new API. See the [changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md).
+
 0.2.6 releases table data after replacement or unmounting in cases where 0.2.5 kept it in memory, including applications bundled with a minifier that inlines single-use functions, such as the one in Vite 8.4.4. See the [changelog](https://github.com/kim1124/comins-table/blob/main/CHANGELOG.md) for the affected cases.
 
 It also reduces repeated work when sorting, filtering,
