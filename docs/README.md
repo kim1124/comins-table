@@ -1,6 +1,8 @@
 # Comins Table Documentation
 
-These guides cover **0.2.6**. The [0.2.0 Core migration](user/26-migration-0.2.0.md) remains the entry-point and state-contract migration reference; see the [changelog](../CHANGELOG.md) for version history.
+These guides cover **0.2.7**. The [0.2.0 Core migration](user/26-migration-0.2.0.md) remains the entry-point and state-contract migration reference; see the [changelog](../CHANGELOG.md) for version history.
+
+Version 0.2.7 fixes edits, drops, and `ref` methods that could use previous rows or callbacks while `data` was being replaced, and releases table data held by drags and saved `ref` methods. It adds no new API.
 
 Version 0.2.6 fixes cases where table data stayed in memory after replacement or unmounting, reduces repeated work when sorting, filtering, pasting, and filling large row sets, keeps `__proto__` field path segments as row data, and includes these guides in the npm package.
 
@@ -12,13 +14,13 @@ Version 0.2.2 introduced the standard `render` API: [English migration](user/27-
 
 Version 0.2.1 added framework-neutral CSV import, Tree/Group export metadata, and React Tree slots. [English migration](user/26-migration-0.2.0.md) · [한국어 마이그레이션](ko/26-migration-0.2.0.md).
 
-[Design contract](../DESIGN.md) · [Componentization guide](https://github.com/kim1124/comins-table/blob/dca072583d26afb425921f3da4f4397bdab7b867/docs/design/componentization.md) · [Canonical Feature Manifest](https://github.com/kim1124/comins-table/blob/dca072583d26afb425921f3da4f4397bdab7b867/docs/feature-manifest.json)
+[Design contract](../DESIGN.md) · [Componentization guide](https://github.com/kim1124/comins-table/blob/2ccf3ef52e43a07ca1a8c5ac9434d538da97f87a/docs/design/componentization.md) · [Canonical Feature Manifest](https://github.com/kim1124/comins-table/blob/2ccf3ef52e43a07ca1a8c5ac9434d538da97f87a/docs/feature-manifest.json)
 
 Comins Table documentation is organized by feature and language. Every guide links a runnable local Playground route and the matching guide in the other language.
 
-## Version 0.2.6
+## Version 0.2.7
 
-The 0.2.6 guides cover CSV import, structured export, Tree slots, typed external TSV paste, atomic Fill Handle editing, Tree and cross-table drag, automatic heights, bounded Viewport loading, and separate Row/Cell selection.
+The 0.2.7 guides cover CSV import, structured export, Tree slots, typed external TSV paste, atomic Fill Handle editing, Tree and cross-table drag, automatic heights, bounded Viewport loading, and separate Row/Cell selection.
 
 | Topic | English | 한국어 |
 | --- | --- | --- |
@@ -59,4 +61,4 @@ Open [http://127.0.0.1:4002/docs/getting-started](http://127.0.0.1:4002/docs/get
 | Data Loading And Performance | Pagination, fixed/variable-height virtualization, automatic Row heights, Viewport Datasource, Infinite Scroll, Lazy Load |
 | API And Utilities | Ref API, Core helpers, export |
 
-For release history, see the [CHANGELOG](../CHANGELOG.md). For vulnerability reporting, see the [Security Policy](https://github.com/kim1124/comins-table/blob/dca072583d26afb425921f3da4f4397bdab7b867/SECURITY.md).
+For release history, see the [CHANGELOG](../CHANGELOG.md). For vulnerability reporting, see the [Security Policy](https://github.com/kim1124/comins-table/blob/2ccf3ef52e43a07ca1a8c5ac9434d538da97f87a/SECURITY.md).
