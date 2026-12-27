@@ -46,10 +46,17 @@ Rows support click, double click, keyboard payloads, context menus, selection, a
 `onBeforeRowDrag`, `onRowDrag`, and `onAfterDragRow` expose the handle gesture without taking model ownership away from `onChangeData` or the Cross-Table Coordinator.
 
 - `onBeforeRowDrag(payload)` runs before pointer listeners are registered. Return `false` to cancel the gesture; a cancelled-before-start gesture does not call the later lifecycle callbacks.
-- `onRowDrag(payload)` runs only when `CominsRowDragTarget` identity or validity changes. It is not a raw pointer-move stream.
+- `onRowDrag(payload)` runs only when `CominsRowDragTarget` identity or validity changes. It is not a raw pointer-move stream. Moving from a Row to the Header or empty area of the same Table reports a target with `valid: false`, which `onAfterDragRow` also reports if the drag ends there.
 - `onAfterDragRow(payload)` runs once for every started gesture with `CominsRowDragResult` (`moved`, `cancelled`, or `rejected`) and a `CominsRowDragReason` such as `drop`, `unchanged`, `invalid-target`, `duplicate-id`, `escape`, or `blur`.
+- Replacing `data` does not stop a drag. If the dragged Row is no longer in `data`, the drag is cancelled immediately with `result: "cancelled"` and `reason: "stale-target"`. A Row that is only hidden by sorting, a collapsed Group, pagination, virtualization, or filtering keeps its drag.
 
 `CominsBeforeRowDragPayload`, `CominsRowDragPayload`, and `CominsAfterDragRowPayload` keep the typed source Row, optional source Group/Table identity, pointer event, and target identity. Returning `false` from the before callback never mutates Rows. Same-Table, cross-Group, and Cross-Table Row gestures use the same lifecycle contract; Cross-Table model updates still belong to the Coordinator.
+
+`onRowDrag` and `onAfterDragRow` always use the callbacks from the latest render, and their `row` is the current Row, not the one from the start of the drag. When the Row was removed, `row` holds its last value. `row.index` is the position across all pages. While a collapsed Group or filtering hides the dragged Row, it keeps the last position the Row was displayed at.
+
+A drop can also end with `result: "rejected"` and `reason: "stale-target"` when it lands while the Table is still applying new `data`. Passing a new array on every render counts as new `data` even if its contents are the same, so keep the array reference stable while the Rows do not change.
+
+Without `getRowId`, a Row's ID is its position in `data`, so the Table cannot tell that a Row in the middle was removed: the drag continues with the Row that took its position. Provide `getRowId` when `data` can change during a drag.
 
 With the default `rowSelectionOnClick={true}`, opening a Row or Cell context menu preserves the current single or multiple Row selection when the target Row is already selected. Opening it on an unselected Row switches to that Row exclusively; Cell context menus apply the same Row policy before updating Cell focus.
 
@@ -92,7 +99,7 @@ function MovableTable({ rows }: { rows: PersonRow[] }) {
 }
 ```
 
-The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`. In a paginated, non-virtual Table, both indexes start at 0 on the current page, and Rows on other pages keep their order. A virtualized Table uses positions in all sorted Rows. Nothing happens when either index is outside these Rows.
+The live [`/api/ref`](http://127.0.0.1:4002/api/ref) example shows `setMoveTargetRow(2, 0)` clearing active sorting and committing the moved visible Row order through controlled `onChangeData`. In a paginated, non-virtual Table, both indexes start at 0 on the current page, and Rows on other pages keep their order. A virtualized Table uses positions in all sorted Rows. Nothing happens when either index is outside these Rows, or while the Table has received new `data` but has not applied it yet.
 
 When `columnFiltering` is configured, Row Drag and `setMoveTargetRow` are disabled because movement through a potentially partial projection is ambiguous. Group Drag remains a separate Group-model operation in the supported Row Grouping combination.
 

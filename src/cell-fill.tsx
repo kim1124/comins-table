@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type EffectCallback, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useInsertionEffect, useMemo, useRef, useState, type EffectCallback, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import type { CominsCellAddress, CominsCellRange, CominsRowId, CominsTableState } from "./react/core-compat";
 import { getCominsDragAutoScrollVelocity, getCoreCellBounds as bounds, getCoreCellRange as rangeOf, resolveCoreFillTarget } from "./core/selection/navigation";
 import { applyCominsDragScroll, captureCominsPointer, focusCominsPointerTarget, registerCominsPointerListeners, startCominsPointerFrames } from "./browser/pointer";
-import { useCominsLayoutEffect } from "./react/layout-effect";
 
 function createCellFillCancelEffect(cancelRef: RefObject<(() => void) | null>): EffectCallback {
   return () => () => cancelRef.current?.();
@@ -24,7 +23,8 @@ export function useCominsCellFill<TData>(options: {
   scrollHorizontal: (delta: number) => void;
 }) {
   const latest = useRef(options);
-  useCominsLayoutEffect(() => { latest.current = options; });
+  // 표보다 앞선 형제의 layout effect도 이 커밋의 설정으로 채우거나 막는다.
+  useInsertionEffect(() => { latest.current = options; });
   const cancelRef = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);

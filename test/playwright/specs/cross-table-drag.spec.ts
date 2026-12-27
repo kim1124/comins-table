@@ -188,3 +188,68 @@ test("Cross-Table Group Drag moves the full bundle and preserves another empty s
   await expect(right.getByTestId("row-group-a")).toBeVisible();
   await expect(right.getByTestId("group-drag-handle-left-a")).toBeFocused();
 });
+
+type TransferFrame = Record<"left" | "right", { groups: string[]; rows: string[] }>;
+
+test("Cross-Table Group Drag paints the bundle and its Rows together in every frame", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ height: 1000, width: 1400 });
+  await page.goto("/examples/cross-table-drag");
+
+  const tables = {
+    left: page.getByTestId("cross-table-group-left"),
+    right: page.getByTestId("cross-table-group-right"),
+  };
+  await expect(tables.left.getByTestId("row-group-a")).toBeVisible();
+
+  // 드롭한 pointerup부터 이어지는 animation frame마다 화면을 읽는다.
+  await page.evaluate(() => {
+    const read = (side: string) => {
+      const view = document.querySelector(`[data-testid="cross-table-group-${side}"]`)!;
+      const ids = (selector: string, prefix: string) => Array.from(
+        view.querySelectorAll<HTMLElement>(selector), (element) => element.dataset.testid!.slice(prefix.length),
+      );
+      return {
+        groups: ids("tr[data-testid^='group-row-']", "group-row-"),
+        rows: ids("tr[data-comins-row-data-index]", "row-"),
+      };
+    };
+    const target = window as unknown as { recordTransferFrames: () => Promise<unknown[]> };
+    target.recordTransferFrames = () => new Promise((resolve) => {
+      window.addEventListener("pointerup", () => {
+        const frames: unknown[] = [];
+        const record = () => {
+          frames.push({ left: read("left"), right: read("right") });
+          if (frames.length < 8) requestAnimationFrame(record);
+          else resolve(frames);
+        };
+        requestAnimationFrame(record);
+      }, { capture: true, once: true });
+    });
+  });
+
+  for (let move = 0; move < 60; move += 1) {
+    const [from, to] = move % 2 === 0 ? ["left", "right"] as const : ["right", "left"] as const;
+    const target = to === "right" ? "group-row-right-a" : "group-row-left-empty";
+    // 기록기를 먼저 설치하고, 끝을 기다리는 약속은 드래그 뒤에 읽는다.
+    await page.evaluate(() => {
+      const target = window as unknown as { recordTransferFrames: () => Promise<unknown[]>; transferFrames: Promise<unknown[]> };
+      target.transferFrames = target.recordTransferFrames();
+    });
+    await dragPointer(page, tables[from].getByTestId("group-drag-handle-left-a"), tables[to].getByTestId(target), 0.1);
+    const frames = await page.evaluate(() => (
+      window as unknown as { transferFrames: Promise<unknown[]> }
+    ).transferFrames) as TransferFrame[];
+
+    expect(frames).toHaveLength(8);
+    frames.forEach((frame, index) => {
+      const label = `move ${move + 1} (${from} to ${to}), frame ${index + 1}`;
+      expect(frame[to].groups, label).toContain("left-a");
+      expect(frame[to].rows, label).toContain("group-a");
+      expect(frame[from].groups, label).not.toContain("left-a");
+      expect(frame[from].rows, label).not.toContain("group-a");
+      expect(frame, label).toEqual(frames.at(-1));
+    });
+    await expect(tables[to].getByTestId("group-drag-handle-left-a")).toBeFocused();
+  }
+});

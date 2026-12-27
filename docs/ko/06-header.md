@@ -72,7 +72,7 @@ function sortByNameAndAge() {
 - `Shift`와 click 또는 `Enter`/`Space`를 함께 사용하면 새 `asc` 조건 추가, 기존 조건 방향 변경, `desc` 조건 제거를 수행한다.
 - Header 숫자 badge는 1부터 시작하는 비교 우선순위다. 중간 조건을 제거하면 이후 우선순위가 자동으로 당겨진다.
 - `getSortModel()`/`setSortModel(model)`은 전체 모델을 조회·복원한다. 기존 `getSortState()`/`setSortState(rule)`은 단일 호환 API이며 `setSortState`는 전체 모델을 하나의 조건으로 교체한다.
-- `clearSort()`는 전체 조건을 제거한다. `onChangeSort`는 첫 번째 조건을, `onChangeSortModel`은 전체 모델 변경을 관찰한다.
+- `clearSort()`는 전체 조건을 제거한다. `onChangeSort`는 첫 번째 조건을, `onChangeSortModel`은 전체 모델 변경을 관찰한다. 이 callback 안에서 정렬을 다시 바꾸면 새 값을 알린 뒤 이전 값을 알리지 않는다.
 - 숨겨진 sortable Column의 조건은 유지하고, 제거되거나 `sort: false`가 된 Column의 조건은 모델에서 제거한다.
 - 2 Depth Parent Header는 정렬되지 않으며 sortable child Column은 동일하게 복수 정렬에 참여한다.
 - Tree Grid는 parent와 descendant를 평탄화하지 않고 각 sibling 집합에 같은 복합 comparator를 적용한다.

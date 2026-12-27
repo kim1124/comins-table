@@ -24,7 +24,7 @@ it("retires copied table handles and methods when their table unmounts", async (
     act(() => root.render(table("id")));
     const latest = ref.current!;
     expect(latest.getColumnLayout().order).toEqual(["id"]);
-    expect(copiedLayout().order).toEqual(["name"]);
+    expect(copiedLayout().order).toEqual(["id"]);
 
     act(() => root.unmount());
     mounted = false;

@@ -24,7 +24,10 @@ globalThis.ResizeObserver = dom.window.ResizeObserver = ControlledResizeObserver
 const browserErrors = [];
 dom.window.addEventListener("error", event => browserErrors.push(event.error ?? event.message));
 // React detects input-event support at import time; initialize the browser first.
-const { createElement, act, version, StrictMode, useEffect } = await import("react");
+const React = await import("react");
+const { createElement, version, StrictMode, useEffect } = React;
+// React.act는 18.3부터 있다. 지원 하한인 18.0에서는 react-dom/test-utils의 act를 쓴다.
+const act = React.act ?? (await import("react-dom/test-utils")).act;
 const { createRoot } = await import("react-dom/client");
 const root = await import("comins-table");
 const core = await import("comins-table/core");
@@ -114,7 +117,8 @@ try {
     useEffect(() => { strictLifecycle.setups++; return () => { strictLifecycle.cleanups++; }; }, []);
     return createElement(root.CominsTable, {
       data: edited.rows, columns: state.columns, getRowId: row => row.id,
-      expandedRowIds: ["a"], getRowDetailHeight: () => "auto",
+      virtualized: true, rowHeight: 36,
+      expandedRowIds: ["a"], getRowDetailHeight: () => "auto", getRowHeight: () => "auto",
       rowDetail: { render: () => createElement("div", { "data-testid": "strict-packed-detail" }, "Automatic detail") },
     });
   }
@@ -122,6 +126,20 @@ try {
   assert.deepEqual(strictLifecycle, { setups: 2, cleanups: 1 }, "StrictMode must replay setup-cleanup-setup");
   assert.ok(resizeDisconnects > beforeStrict.disconnects, "StrictMode replay must disconnect an actual observer");
   assert.ok(resizeObserves - beforeStrict.observes >= 4, "Viewport and detail observers must be restored after replay");
+  // React 18 StrictMode는 effect만 다시 실행하고 ref는 다시 부르지 않는다.
+  const autoRows = [...container.querySelectorAll("tr[data-comins-row-auto-height]")];
+  assert.ok(autoRows.length > 0, "The probe must render automatic-height rows");
+  for (const row of autoRows) assert.ok(resizeRecords.some(item => item.targets.has(row)), "Automatic-height rows must be observed after StrictMode replay");
+  // 자동 높이 행은 getBoundingClientRect 높이로 측정한다. 다른 렌더 없이 첫 알림만으로 가상 스크롤 높이에 반영돼야 한다.
+  const sizerHeight = () => Number.parseFloat(container.querySelector(".comins-table__body-virtual-sizer").style.height);
+  const [autoRow] = autoRows;
+  autoRow.getBoundingClientRect = () => ({ width: 300, height: 80 });
+  const estimatedHeight = sizerHeight();
+  await act(async () => {
+    const { observer } = resizeRecords.find(item => item.targets.has(autoRow));
+    observer.deref().callback([{ target: autoRow, contentRect: { height: 80, width: 300 }, borderBoxSize: [{ blockSize: 80, inlineSize: 300 }] }], observer.deref());
+  });
+  assert.equal(sizerHeight() - estimatedHeight, 80 - 36, "The first automatic row notification must update the virtual scroll height");
   let delivered = 0;
   await act(async () => {
     for (const item of resizeRecords) {

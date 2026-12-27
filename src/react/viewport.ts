@@ -93,6 +93,8 @@ export function useCominsViewportRequests<T>(input: {
     const session = owner?.session;
     if (!owner || !data || !onRequest || !session) return;
     const { active, executor } = session;
+    // 아직 시작하지 않은 요청은 최신 콜백으로 보낸다.
+    for (const entry of active.values()) if (entry.onRequest) entry.onRequest = onRequest;
     const range = { startIndex: start, endIndex: end };
     const retained = reduceCominsViewportData(data, { type: "retain", range });
     if (retained !== data) onChangeData?.(retained);

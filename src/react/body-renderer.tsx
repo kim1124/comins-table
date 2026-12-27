@@ -12,7 +12,8 @@ import type { useCominsTreeDrag } from "../tree-drag";
 import type { useCominsCellFill } from "../cell-fill";
 import type { useCominsCellTooltip } from "./cell-tooltip";
 import type { createCominsDetailFocusRestorer } from "../browser/scroll";
-import type { CominsHeaderRenderEnvironment } from "./header-renderer";
+import type { CominsColumnResizeActions, CominsHeaderRenderEnvironment } from "./header-renderer";
+import type { CominsDetailElementRegister } from "./detail-registry";
 import { CominsRowDetailRow, CominsRowDetailToggle, createCominsRowDetailToggleHandler, type CominsRowDetailToggleOwner } from "../row-detail";
 import { CominsTableIconButton } from "../table-icons";
 import { isCominsCellInSelectedRange, isCominsCellSelected, selectCell, selectCellRange, selectRow, selectRows, updateCominsRows } from "./core-compat";
@@ -42,7 +43,7 @@ type CominsBodyRenderHelpers<TData> = {
   getCominsTransferIdentity: (id: CominsRowId) => string;
   createDisclosureElementRef: (elementsRef: MutableRef<Map<CominsRowId, HTMLButtonElement>>, rowId: CominsRowId) => (element: HTMLButtonElement | null) => void;
   createAutoHeightRowRef: (
-    register: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void,
+    register: CominsDetailElementRegister,
     rowId: CominsRowId,
   ) => (element: HTMLTableRowElement | null) => void;
   resolveRowProps: (props: CominsTableRowProps<TData> | undefined, row: TData, index: number) => RowRuntimeProps;
@@ -94,19 +95,24 @@ export type CominsBodyRenderEnvironment<TData, TGroup> = {
   isRowExpandable: ((params: CominsRowDetailParams<TData>) => boolean) | undefined;
   effectiveExpandedRowIdSet: ReadonlySet<CominsRowId>;
   rowDetailIdPrefix: string;
-  registerDetailElement: (rowId: CominsRowId, mode: "auto" | "fixed", element: HTMLElement | null, kind?: "row") => void;
+  registerDetailElement: CominsDetailElementRegister;
   treeContext: TreeRenderContext<TData> | undefined;
   rowSelectionOnClick: boolean;
   selectRowFromInteraction: (event: Pick<React.KeyboardEvent | React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">, entry: RowEntry<TData>) => void;
   onClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
-  commitState: CominsHeaderRenderEnvironment<TData>["commitState"];
+  commitState: CominsColumnResizeActions<TData>["commitState"];
+  /** 아직 그리지 않았을 수 있는 최신 상태. */
+  stateRef: { readonly current: CominsTableState<TData> };
+  acceptsRowChanges: () => boolean;
+  /** 조정이 끝났지만 아직 다시 그리지 않은 표에서는 화면에 남은 행이 이미 없을 수 있다. */
+  isCurrentRow: (rowId: CominsRowId) => boolean;
   lastRowAnchorRef: MutableRef<CominsRowId | null>;
   onContextMenuRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
   onDoubleClickRow: ((payload: CominsRowEventPayload<TData>) => void) | undefined;
   handleRowKeyDown: (event: React.KeyboardEvent<HTMLTableRowElement>, entry: RowEntry<TData>, disabled: boolean) => void;
   getRowHeight: ((params: CominsRowHeightParams<TData>) => CominsRowHeight | undefined) | undefined;
   cellSelection: boolean;
-  getSelectionRowOrder: () => readonly CominsRowId[];
+  getSelectionRowOrder: (current?: CominsTableState<TData>) => readonly CominsRowId[];
   cellTooltip: ReturnType<typeof useCominsCellTooltip>;
   cellFill: ReturnType<typeof useCominsCellFill<TData>>;
   onClickCell: ((payload: CominsCellEventPayload<TData>) => void) | undefined;
@@ -183,6 +189,7 @@ function appendCominsBodySlot<TData, TGroup>(
     selectRowFromInteraction,
     onClickRow,
     commitState,
+    isCurrentRow,
     lastRowAnchorRef,
     onContextMenuRow,
     onDoubleClickRow,
@@ -458,8 +465,10 @@ function appendCominsBodySlot<TData, TGroup>(
           return;
         }
 
-        if (rowSelectionOnClick) commitState((current) => selectRowForContextMenu(current, entry.rowId));
-        lastRowAnchorRef.current = entry.rowId;
+        if (isCurrentRow(entry.rowId)) {
+          if (rowSelectionOnClick) commitState((current) => selectRowForContextMenu(current, entry.rowId));
+          lastRowAnchorRef.current = entry.rowId;
+        }
         onContextMenuRow?.(createRowPayload(event, entry));
       }}
       onDoubleClick={(event) => {
@@ -507,8 +516,8 @@ function selectCellFromClick<TData, TGroup>(
   address: CominsCellAddress,
   cellDisabled: boolean,
 ): boolean {
-  const { cellSelection, commitState, getVisibleRowIdsBetween, isLoadedCellRange,
-    lastCellAnchorRef, lastRowAnchorRef, rangeDragMovedRef, rowSelectionOnClick, state } = env;
+  const { cellSelection, commitState, getSelectionRowOrder, getVisibleRowIdsBetween, isCurrentRow, isLoadedCellRange,
+    lastCellAnchorRef, lastRowAnchorRef, rangeDragMovedRef, rowSelectionOnClick, state, stateRef, viewportContext, visibleColumns } = env;
   if (cellDisabled) {
     event.preventDefault();
     event.stopPropagation();
@@ -522,10 +531,14 @@ function selectCellFromClick<TData, TGroup>(
     return false;
   }
 
-  const anchor = cellSelection ? (state.selection.cell ?? lastCellAnchorRef.current) : null;
+  const lastAnchor = cellSelection && event.shiftKey ? (state.selection.cell ?? lastCellAnchorRef.current) : null;
+  // 사라졌거나 숨은 셀에서 시작하는 범위는 아무 셀도 고르지 못한다. Viewport 행은 아직 읽지 않았을 뿐일 수 있어 아래에서 거절한다.
+  const anchor = lastAnchor && visibleColumns.some(column => column.id === lastAnchor.columnId) &&
+    (viewportContext || (isCurrentRow(lastAnchor.rowId) && getSelectionRowOrder(stateRef.current).includes(lastAnchor.rowId))) ? lastAnchor : null;
 
-  if (event.shiftKey && anchor) {
-    if (!isLoadedCellRange(anchor.rowId, address.rowId)) { event.preventDefault(); event.stopPropagation(); return false; }
+  if (anchor) {
+    if (!isCurrentRow(address.rowId)) return false;
+    if (!isCurrentRow(anchor.rowId) || !isLoadedCellRange(anchor.rowId, address.rowId)) { event.preventDefault(); event.stopPropagation(); return false; }
     (event as React.MouseEvent<HTMLTableCellElement> & { __cominsCellSelectionHandled?: boolean })
       .__cominsCellSelectionHandled = true;
     lastCellAnchorRef.current = anchor;
@@ -543,6 +556,8 @@ function selectCellFromClick<TData, TGroup>(
     lastRowAnchorRef.current = address.rowId;
     return false;
   }
+
+  if (!isCurrentRow(address.rowId)) return true;
 
   if (cellSelection) {
     lastCellAnchorRef.current = address;
@@ -573,7 +588,7 @@ function selectCellFromContextMenu<TData, TGroup>(
   address: CominsCellAddress,
   cellDisabled: boolean,
 ): boolean {
-  const { cellSelection, commitState, getSelectionRowOrder, lastCellAnchorRef,
+  const { cellSelection, commitState, getSelectionRowOrder, isCurrentRow, lastCellAnchorRef,
     lastRowAnchorRef, rowSelectionOnClick } = env;
   const { selectRowForContextMenu } = env.helpers;
   if ((event.target as Element).closest(".comins-row-detail-expander")) {
@@ -587,10 +602,12 @@ function selectCellFromContextMenu<TData, TGroup>(
     return false;
   }
 
+  if (!isCurrentRow(address.rowId)) return true;
+
   commitState((current) => {
     const nextRows = rowSelectionOnClick ? selectRowForContextMenu(current, address.rowId) : current;
     const alreadySelected = isCominsCellSelected(current, address)
-      || isCominsCellInSelectedRange(current, address, getSelectionRowOrder());
+      || isCominsCellInSelectedRange(current, address, getSelectionRowOrder(current));
     return cellSelection && !alreadySelected ? selectCell(nextRows, address) : nextRows;
   });
   lastRowAnchorRef.current = address.rowId;
@@ -768,6 +785,8 @@ export function renderCominsDataCell<TData, TGroup>(
     selectRowFromInteraction,
     onClickRow,
     commitState,
+    acceptsRowChanges,
+    isCurrentRow,
     lastRowAnchorRef,
     onContextMenuRow,
     onDoubleClickRow,
@@ -827,10 +846,15 @@ export function renderCominsDataCell<TData, TGroup>(
   const cellStyle = cellPayload ? getRenderableCellStyle(cellProps, cellPayload) : undefined;
   const hasCellComponents = Boolean(column.cell?.components?.length);
   const componentInteraction: CominsBuiltInComponentInteraction | undefined = hasCellComponents ? {
+    acceptsRowChanges,
     cellDisabled,
     requestRowSelection: ({ event, mode }) => {
       if (cellDisabled) {
         return false;
+      }
+
+      if (!isCurrentRow(entry.rowId)) {
+        return true;
       }
 
       if (mode === "exclusive") {

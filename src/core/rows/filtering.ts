@@ -1,5 +1,6 @@
 import { getDateDayValue, isEmptyFilterValue, normalizeFilterOptionValue } from "./filter-value";
 import type { CominsColumnFilterValue } from "../model";
+import { getCominsFieldPathValue } from "../state/access";
 import type {
   CominsCellFormatParams,
   CominsTableRuntimeColumn,
@@ -103,16 +104,6 @@ const operatorsByKind = {
 
 export function getCominsColumnFilterOperators(kind: CominsColumnFilterKind) {
   return [...operatorsByKind[kind]];
-}
-
-function getNestedFieldValue(value: unknown, path: string[]): unknown {
-  return path.reduce<unknown>((current, key) => {
-    if (current === null || current === undefined || typeof current !== "object") {
-      return undefined;
-    }
-
-    return (current as Record<string, unknown>)[key];
-  }, value);
 }
 
 function normalizeRuleValue(
@@ -269,7 +260,7 @@ function matchesRule<TData>(
   rule: CominsNormalizedColumnFilterRule<TData>,
   path: string[],
 ) {
-  const defaultValue = getNestedFieldValue(sourceRow.data, path);
+  const defaultValue = getCominsFieldPathValue(sourceRow.data, path);
   const value = rule.config.getValue
     ? rule.config.getValue({
         column: rule.column,

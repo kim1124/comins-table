@@ -64,7 +64,7 @@ navigate(nextPath);
 
 `releaseFocus`는 0.2.4부터 `CominsTableRef`의 필수 멤버입니다. 이 타입을 구현하거나 mock으로 만드는 코드에는 추가해야 합니다.
 
-Table이 Unmount된 뒤에 보관한 Ref 객체나 메서드는 더 이상 Table에 접근하지 않습니다. 명령은 아무 동작도 하지 않고, `copySelection()`은 `null`로 완료되며, `fillSelection()`과 `releaseFocus()`는 `false`를, 조회 메서드는 빈 결과를 반환합니다. 레이아웃이나 정렬 모델이 나중에 필요하면 Unmount 전에 저장합니다.
+Table이 Unmount된 뒤에 보관한 Ref 객체나 메서드는 더 이상 Table에 접근하지 않습니다. 명령은 아무 동작도 하지 않고, `copySelection()`은 `null`로 완료되며, `fillSelection()`과 `releaseFocus()`는 `false`를, 조회 메서드는 빈 결과를 반환합니다. 레이아웃이나 정렬 모델이 나중에 필요하면 Unmount 전에 저장합니다. Table이 Mount된 동안에는 `ref.current`에서 미리 꺼내 둔 `setSelectedRow`, `setSelectedRows`, `setMoveTargetRow`, `copySelection`도 호출 시점의 Row, 페이지, 그룹, 필터, Column을 기준으로 동작합니다. `getColumnLayout`, `getSortModel`, `getSortState`, `getSelectedCells`도 꺼내 둔 시점과 관계없이 최신 값을 반환합니다. 정렬이나 열 배치를 바꾼 같은 이벤트나 변경 콜백 안에서 읽어도 화면을 다시 그리기 전에 바뀐 값을 반환합니다. 단, Tree의 `getSelectedCells`는 정렬한 이벤트 안에서 정렬 전 범위를 반환하며, 정렬로 Row 순서가 바뀌면 선택은 초기화됩니다.
 
 선택, 복사, Fill과 펼침 제어는 [Selection](10-selection.md), [Clipboard](09-clipboard.md), [Tree Grid](17-tree-grid.md)를 참고합니다.
 

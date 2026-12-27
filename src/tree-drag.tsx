@@ -1,5 +1,5 @@
 import { useCominsLayoutEffect } from "./react/layout-effect";
-import { useRef, useState } from "react";
+import { useInsertionEffect, useRef, useState } from "react";
 import type React from "react";
 import type { CominsRowId } from "./core";
 import type { CominsEventRow, CominsRowDragReason, CominsRowDragResult, CominsRowDragTarget, CominsTableRowProps } from "./index";
@@ -88,12 +88,28 @@ function createTreeDragLifetimeEffect(
   };
 }
 
+/** 표보다 먼저 두어, 표 안에서 이 커밋의 layout cleanup이 드롭해도 이전 트리를 쓰지 않게 한다. */
+export function CominsTreeDragInputs<T>({ committed, options, pendingRef }: {
+  committed: { current: Options<T> };
+  options: Options<T>;
+  pendingRef: { current: boolean };
+}) {
+  useInsertionEffect(() => {
+    pendingRef.current = treeDragInputsChanged(committed.current, options);
+    // 같은 트리면 앞선 형제의 layout effect도 이 커밋의 콜백을 쓴다.
+    if (!pendingRef.current) committed.current = options;
+  });
+  return null;
+}
+
 export function useCominsTreeDrag<T>(options: Options<T>) {
   const mounted = useRef(true);
   const gestureVersion = useRef(0);
   const mountVersion = useRef(0);
   const finishRef = useRef<FinishTreeDrag | null>(null);
   const committed = useRef(options);
+  // Only a flag: keeping the received options here would hold on to another tree.
+  const inputsPending = useRef(false);
   const gesture = useRef<Gesture<T> | null>(null);
   const navigateRef = useRef<((id: CominsRowId) => void) | null>(null);
   const pendingFocus = useRef<{
@@ -112,6 +128,11 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
   const finish = (commit: boolean, event: PointerEvent | KeyboardEvent | null, reason: CominsRowDragReason, pointerToken?: symbol) => {
     const current = gesture.current;
     if (!current) return;
+    // An earlier sibling's layout effect can drop before this commit's layout effect cancels the drag.
+    if (commit && inputsPending.current) {
+      commit = false;
+      reason = "stale-target";
+    }
     gesture.current = null;
     current.cleanup();
     setPreview(null);
@@ -183,6 +204,12 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
     }
 
     if (!handle) {
+      // 사라진 행을 기다리면 나중에 같은 ID가 돌아왔을 때 사용자가 옮긴 포커스를 가져온다.
+      if (!rowIds.some(id => isSameTreeRowId(id, focus.id))) {
+        pendingFocus.current = null;
+        pendingScrollTop.current = null;
+        return;
+      }
       navigateRef.current?.(focus.id);
       return;
     }
@@ -200,6 +227,7 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
       finish(false, null, "stale-target");
     }
     committed.current = options;
+    inputsPending.current = false;
   });
   // Keep the mount cleanup independent of the first render's drag inputs.
   useCominsLayoutEffect(CominsLifetime.createTreeDragLifetimeEffect(mounted, mountVersion, finishRef), []);
@@ -345,7 +373,8 @@ export function useCominsTreeDrag<T>(options: Options<T>) {
     }
   };
 
-  return { announcement, navigateRef, pendingScrollTop, restoreFocus, onPointerDown, onKeyDown, preview };
+  const inputs = <CominsTreeDragInputs committed={committed} options={options} pendingRef={inputsPending} />;
+  return { announcement, inputs, navigateRef, pendingScrollTop, restoreFocus, onPointerDown, onKeyDown, preview };
 }
 
 // Minifiers inline single-use functions into render, so their closures would retain its data.

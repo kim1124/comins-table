@@ -34,10 +34,17 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 `onBeforeRowDrag`, `onRowDrag`, `onAfterDragRow`는 `onChangeData` 또는 Cross-Table Coordinator의 model 소유권을 변경하지 않고 handle gesture를 관찰하고 제어한다.
 
 - `onBeforeRowDrag(payload)`는 pointer listener 등록 전에 실행한다. `false`를 반환하면 gesture를 시작하지 않으며 이후 callback도 호출하지 않는다.
-- `onRowDrag(payload)`는 raw pointer move마다 실행하지 않고 `CominsRowDragTarget`의 identity 또는 validity가 바뀔 때만 실행한다.
+- `onRowDrag(payload)`는 raw pointer move마다 실행하지 않고 `CominsRowDragTarget`의 identity 또는 validity가 바뀔 때만 실행한다. Row에서 같은 Table의 Header나 빈 영역으로 나가면 `valid: false`인 target을 알리고, 그곳에서 drag가 끝나면 `onAfterDragRow`도 같은 target을 전달한다.
 - `onAfterDragRow(payload)`는 시작된 gesture마다 정확히 한 번 실행하며 `CominsRowDragResult` (`moved`, `cancelled`, `rejected`)와 `CominsRowDragReason` (`drop`, `unchanged`, `invalid-target`, `duplicate-id`, `escape`, `blur` 등)을 전달한다.
+- `data`를 교체해도 drag는 계속된다. 끌던 Row가 `data`에서 사라지면 `result: "cancelled"`, `reason: "stale-target"`으로 즉시 취소한다. 정렬, 접힌 Group, pagination, 가상화, filter 때문에 화면에서만 빠진 Row는 취소하지 않는다.
 
 `CominsBeforeRowDragPayload`, `CominsRowDragPayload`, `CominsAfterDragRowPayload`는 typed source Row, 선택적인 source Group/Table identity, pointer event와 target identity를 유지한다. 같은 Table, 다른 Group, Cross-Table Row gesture가 같은 lifecycle 계약을 사용하지만 Cross-Table model 변경은 계속 Coordinator가 소유한다.
+
+`onRowDrag`와 `onAfterDragRow`는 항상 최신 render의 callback을 호출하고, `row`는 drag를 시작할 때의 Row가 아니라 현재 Row다. Row가 사라졌으면 `row`는 마지막 값이다. `row.index`는 모든 page를 통틀어 센 위치다. 접힌 Group이나 filter로 끌던 Row가 빠져 있는 동안에는 마지막으로 보이던 위치를 유지한다.
+
+새 `data`가 화면에 모두 반영되기 전에 놓으면 `result: "rejected"`, `reason: "stale-target"`으로 끝날 수 있다. render마다 새 배열을 넘기면 내용이 같아도 새 `data`로 보므로, Row가 바뀌지 않았으면 같은 배열 참조를 유지한다.
+
+`getRowId`가 없으면 `data` 안의 위치가 Row ID이므로 중간 Row가 삭제된 것을 알 수 없다. 이때 drag는 그 위치로 옮겨 온 Row로 계속된다. drag 중에 `data`가 바뀔 수 있으면 `getRowId`를 지정한다.
 
 ## rowProps.draggable
 
@@ -62,7 +69,7 @@ Row 위치 이동은 cell range drag와 충돌하지 않도록 첫 번째 cell �
 
 `setMoveTargetRow(targetIdx, sourceIdx)`는 현재 화면에 보이는 row index 기준으로 source row를 target 위치로 이동한다.
 sort가 적용된 상태에서는 sort를 해제한 뒤 이동 결과를 data 순서에 반영한다.
-pagination을 사용하는 비가상 테이블에서 두 index는 현재 페이지 기준으로 0부터 시작하며 다른 페이지의 Row 순서는 유지한다. 가상화 테이블은 정렬된 전체 Row의 위치를 사용한다. 어느 한쪽이라도 이 범위를 벗어나면 아무 동작도 하지 않는다.
+pagination을 사용하는 비가상 테이블에서 두 index는 현재 페이지 기준으로 0부터 시작하며 다른 페이지의 Row 순서는 유지한다. 가상화 테이블은 정렬된 전체 Row의 위치를 사용한다. 어느 한쪽이라도 이 범위를 벗어나거나, Table이 새 `data`를 받았지만 아직 적용하지 않았으면 아무 동작도 하지 않는다.
 
 <!-- comins-doc-example: move-row -->
 ```tsx

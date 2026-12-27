@@ -369,6 +369,7 @@
         "src/react/row-font.ts",
         "src/react/header-renderer.tsx",
         "src/react/body-renderer.tsx",
+        "src/react/detail-registry.ts",
         "src/browser/measurements.ts",
         "src/browser/scroll.ts",
         "src/browser/clipboard.ts",

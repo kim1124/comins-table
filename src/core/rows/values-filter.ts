@@ -1,4 +1,5 @@
 import type { CominsColumnFilterValue, CominsTableRuntimeColumn } from "../model";
+import { createCominsFieldPathReader } from "../state/access";
 import { normalizeFilterOptionValue } from "./filter-value";
 import { getCominsFilteredRowIndexes, normalizeCominsColumnFilterModel, type CominsColumnFilterModel, type CominsColumnFilteringSourceRow, type CominsColumnFilterRule } from "./filtering";
 
@@ -43,8 +44,9 @@ export function getCominsColumnFilterOptions<TData>(input: CominsColumnFilterOpt
       label: config.getOptionLabel ? config.getOptionLabel(normalized.value) : normalized.label,
       count, present, selected: !own || own.keys.has(normalized.key) });
   };
+  const readField = createCominsFieldPathReader();
   for (const row of rows) {
-    const value = column.field.split(".").reduce<unknown>((value, key) => value !== null && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined, row.data);
+    const value = readField(row.data, column.field);
     add(config.getValue ? config.getValue({ column, row: row.data, rowId: row.id, value }) : value, true, matching.has(row.dataIndex) ? 1 : 0);
   }
   own?.values.forEach(value => add(value, false, 0));

@@ -84,7 +84,7 @@ tableRef.current?.expand(); // expand all branches
 tableRef.current?.fold(); // fold all branches
 ```
 
-Expanding a descendant is blocked while an ancestor remains folded. Include the folded ancestor and descendant in the same `expand` call when both must open together. The methods are safe no-ops on a flat table.
+Expanding a descendant is blocked while an ancestor remains folded. Include the folded ancestor and descendant in the same `expand` call when both must open together. The methods are safe no-ops on a flat table. Methods taken from `ref.current` and called later use the latest `data` and `onChangeData`; calls while the Table is unmounted or hidden by React `Activity` are ignored.
 
 ## Styles, components, and renderers
 
@@ -124,7 +124,7 @@ A collapsed parent accepts an inside drop without automatically expanding. Sorti
 
 After a keyboard move or cancellation, an available matching drag handle is brought into view and receives focus. Pointer moves preserve the Table viewport scroll position at drop. Releasing the pointer on an unchanged starting handle restores focus for subsequent keyboard input.
 
-Tree callbacks use `CominsBeforeTreeRowDragPayload`, `CominsTreeRowDragPayload` and `CominsAfterTreeRowDragPayload`; their events include keyboard gestures. Returning false before a gesture starts cancels it without an after callback. A started gesture ends once. If move preparation disconnects the Table, the active gesture cancels. If the Table disconnects before a drop is approved, it cancels without proposing data changes. Target metadata includes `tree.parentId`, `tree.beforeRowId` and `tree.position`.
+Tree callbacks use `CominsBeforeTreeRowDragPayload`, `CominsTreeRowDragPayload` and `CominsAfterTreeRowDragPayload`; their events include keyboard gestures. Returning false before a gesture starts cancels it without an after callback. A started gesture ends once. If move preparation disconnects the Table, the active gesture cancels. If the Table disconnects before a drop is approved, it cancels without proposing data changes. A drop that lands before the Table takes in a new `data` tree also ends as `cancelled` with `stale-target`. Target metadata includes `tree.parentId`, `tree.beforeRowId` and `tree.position`.
 
 `moveCominsTreeNode(nodes, rowId, destination, getRowId, { allowReparent })` exposes the immutable operation. `CominsTreeMoveDestination` uses `parentId: null` for the root and `beforeRowId: null` for the sibling-list end. It returns the original reference for unchanged or invalid moves and rejects duplicate IDs. IDs must remain stable when positions change.
 

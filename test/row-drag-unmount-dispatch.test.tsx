@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef } from "react";
+import { act, Activity, createRef, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -158,3 +158,32 @@ it.each(["before", "target"] as const)(
     }
   },
 );
+
+it.each([false, true])("resets drag state only when a table hidden during a drag is shown again (StrictMode: %s)", strict => {
+  const show = (mode: "visible" | "hidden") => {
+    const table = <Activity mode={mode}>
+      <CominsTable columns={[{ field: "name" }]} data={rows} getRowId={row => row.id} rowProps={{ draggable: true }} />
+    </Activity>;
+    act(() => root!.render(strict ? <StrictMode>{table}</StrictMode> : table));
+  };
+  const callsToReconnect = () => {
+    dispatchObservation.unmounting = true;
+    try { show("hidden"); } finally { dispatchObservation.unmounting = false; }
+    const before = dispatchObservation.totalCalls;
+    show("visible");
+    return dispatchObservation.totalCalls - before;
+  };
+  show("visible");
+  const idle = callsToReconnect();
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true, value: () => host.querySelector("[data-testid='cell-b-name']"),
+  });
+  act(() => host.querySelector("[data-testid='row-drag-handle-a']")!.dispatchEvent(new MouseEvent("pointerdown", {
+    bubbles: true, cancelable: true, button: 0, buttons: 1,
+  })));
+  expect(host.querySelector("[data-testid='row-move-placeholder']")).not.toBeNull();
+  expect(callsToReconnect()).toBe(idle + 2);
+  expect(host.querySelector("[data-testid='row-move-placeholder']")).toBeNull();
+  expect(callsToReconnect()).toBe(idle);
+  expect(dispatchObservation.callsDuringUnmount).toEqual([]);
+});

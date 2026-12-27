@@ -142,6 +142,25 @@ it("uses sorted visible order and disabled Row guards in one callback", () => {
   expect(changed.mock.calls[0]![0].map((row: typeof rows[number]) => row.value)).toEqual(["third", "first", "b"]);
 });
 
+it("evaluates index-based disabled Row guards by sorted and filtered visible index during paste", () => {
+  // Data index 1 is "a", unfiltered sorted index 1 is "ab", and filtered sorted index 1 is "b".
+  const data = [{ id: 0, value: "ab" }, { id: 1, value: "a" }, { id: 2, value: "c" }, { id: 3, value: "b" }];
+  const disabled = vi.fn((_row: typeof data[number], index: number) => index === 1);
+  // Only guard calls made before the batch commits; the later body render re-sorts the pasted values.
+  let guardCalls: (typeof disabled.mock.calls)[number][] = [];
+  const changed = vi.fn((_rows: typeof data) => { guardCalls = disabled.mock.calls.slice(); }), ref = createRef<CominsTableRef<typeof data[number]>>();
+  mount(<CominsTable clipboardPaste data={data} ref={ref} columns={[{ ...columns[0]!, filter: { kind: "text" as const } }]} getRowId={id}
+    columnFiltering={{ model: [{ columnId: "value", operator: "notEquals", value: "ab" }] }} rowProps={{ disabled }} onChangeData={changed} />);
+  act(() => ref.current!.setSortState({ columnId: "value", direction: "asc" }));
+  disabled.mockClear();
+  expect(paste(cell(1), "first\nblocked\nthird").defaultPrevented).toBe(true);
+  const indexesById = new Map<number, Set<number>>();
+  for (const [row, index] of guardCalls) indexesById.set(row.id, (indexesById.get(row.id) ?? new Set()).add(index));
+  expect(indexesById).toEqual(new Map([[1, new Set([0])], [3, new Set([1])], [2, new Set([2])]]));
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls[0]![0].map((row: typeof data[number]) => row.value)).toEqual(["ab", "first", "third", "b"]);
+});
+
 it("does not intercept Ctrl+V for its old internal buffer when OS paste is enabled", () => {
   const changed = vi.fn();
   mount(<CominsTable clipboardPaste data={rows} columns={columns} getRowId={id} onChangeData={changed} />);

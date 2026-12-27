@@ -84,6 +84,7 @@ describe("cross-table transfer", () => {
         endpoint,
         instanceId: "instance-left",
         root: null,
+        updating: false,
         viewport: null,
       }),
     };

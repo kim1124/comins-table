@@ -84,7 +84,7 @@ tableRef.current?.expand(); // 전체 branch 펼치기
 tableRef.current?.fold(); // 전체 branch 접기
 ```
 
-상위 node가 접힌 상태에서는 하위 node만 펼치는 요청을 차단한다. 접힌 상위와 하위를 함께 열어야 하면 같은 `expand` 호출의 배열에 두 id를 모두 포함한다. Flat Table에서 이 method를 호출하면 안전하게 아무 작업도 하지 않는다.
+상위 node가 접힌 상태에서는 하위 node만 펼치는 요청을 차단한다. 접힌 상위와 하위를 함께 열어야 하면 같은 `expand` 호출의 배열에 두 id를 모두 포함한다. Flat Table에서 이 method를 호출하면 안전하게 아무 작업도 하지 않는다. `ref.current`에서 꺼내 두었다가 나중에 호출해도 최신 `data`와 `onChangeData`를 사용하며, 표가 언마운트됐거나 React `Activity`로 숨겨진 동안의 호출은 무시한다.
 
 ## Style, Component, Renderer
 
@@ -124,7 +124,7 @@ Column Filtering도 flat-data projection이므로 Tree Grid prop branch와 결�
 
 키보드 이동이나 취소 후 복구 대상 핸들이 렌더되면 해당 핸들을 노출하고 포커스를 돌려줍니다. 포인터 이동은 drop 직전 Table viewport의 스크롤 위치를 보존합니다. 움직이지 않은 시작 핸들에서 포인터를 놓으면 이어지는 키보드 입력을 받을 수 있도록 포커스를 복원합니다.
 
-Tree callback 타입은 `CominsBeforeTreeRowDragPayload`, `CominsTreeRowDragPayload`, `CominsAfterTreeRowDragPayload`이며 키보드 이벤트도 포함합니다. 시작 전 false 반환은 after callback 없이 취소하고, 시작된 gesture는 한 번 종료합니다. 이동을 준비하는 중 표 연결이 끊기면 제스처를 취소합니다. 드롭 승인 전 표 연결이 끊기면 데이터 변경을 제안하지 않고 취소합니다. target metadata에 `tree.parentId`, `tree.beforeRowId`, `tree.position`을 전달합니다.
+Tree callback 타입은 `CominsBeforeTreeRowDragPayload`, `CominsTreeRowDragPayload`, `CominsAfterTreeRowDragPayload`이며 키보드 이벤트도 포함합니다. 시작 전 false 반환은 after callback 없이 취소하고, 시작된 gesture는 한 번 종료합니다. 이동을 준비하는 중 표 연결이 끊기면 제스처를 취소합니다. 드롭 승인 전 표 연결이 끊기면 데이터 변경을 제안하지 않고 취소합니다. 표가 새 `data` 트리를 반영하기 전에 드롭해도 `cancelled`/`stale-target`으로 끝냅니다. target metadata에 `tree.parentId`, `tree.beforeRowId`, `tree.position`을 전달합니다.
 
 `moveCominsTreeNode(nodes, rowId, destination, getRowId, { allowReparent })`는 immutable 이동 연산입니다. `CominsTreeMoveDestination`의 `parentId: null`은 루트, `beforeRowId: null`은 형제 배열 끝입니다. 변화가 없거나 유효하지 않은 이동은 원본 참조를 반환하고 중복 ID는 거부합니다. 위치가 바뀌어도 ID는 유지되어야 합니다.
 

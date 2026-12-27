@@ -6,6 +6,8 @@ Set `virtualized` for large row sets.
 
 For large fixed-height lists, use a stable `getRowId` across sorting and editing. The number `1` and the string `"1"` identify different rows. When rows change order and the anchor row remains, the table preserves the row and its scroll offset. With automatic heights, measurements of visible rows can adjust the position.
 
+Virtualized Rows are reused as `data` changes or the Table scrolls. If a component rendered in a Cell has internal state, give it `row.id` as its `key`, for example `cell: { render: ({ row }) => <Editor key={row.id} row={row} /> }`, so that another Row does not take over that state. React converts keys to strings, so if your IDs mix `1` and `"1"`, include the type: ``key={`${typeof row.id}:${row.id}`}``. State is discarded when the Row leaves the mounted range; keep state that must survive in the application.
+
 <!-- comins-doc-example: virtualization -->
 ```tsx
 const data: Row[] = Array.from({ length: 100000 }, (_value, index) => ({

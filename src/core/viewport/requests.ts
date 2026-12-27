@@ -27,9 +27,13 @@ export function planViewportRequests<T>(input: {
   const consumedRetryStarts: number[] = [];
   const startRanges: CominsViewportRange[] = [];
   for (const index of needed) {
-    if (activeStarts.size >= max) break;
-    if (activeStarts.has(index)) continue;
     const retry = retryStarts.has(index);
+    if (activeStarts.has(index)) {
+      // 실행 중인 요청이 재시도를 대신한다. 이미 실패한 요청이면 끝난 뒤에 다시 요청하도록 남긴다.
+      if (retry && !input.active.some(entry => entry.request.startIndex === index && data.requests.some(request => request.requestId === entry.request.requestId && request.status === "error"))) consumedRetryStarts.push(index);
+      continue;
+    }
+    if (activeStarts.size >= max) continue;
     if (!retry && (data.blocks.some(block => block.startIndex === index) || data.requests.some(request => request.startIndex === index))) continue;
     if (retry) consumedRetryStarts.push(index);
     activeStarts.add(index);

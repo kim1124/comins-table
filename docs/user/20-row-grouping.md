@@ -64,6 +64,8 @@ Applications own Group add, update, and delete controls. Keeping a Group object 
 
 Set `groupDraggable` and provide `onChangeGroups` to enable the library-owned Group Drag handle. A successful drop reorders `groups` and reports stable IDs plus `fromIndex` and `toIndex`. The application must write the next array back to controlled state.
 
+If `groups` or `onChangeGroups` changes during a Group Drag, the drop uses the latest values, so a Group deleted during the drag does not come back. If the dragged Group itself is removed, the drag ends immediately without calling `onChangeGroups`.
+
 Use the exported pure `moveCominsRowGroup` helper to produce the same before/after result from application JavaScript without pointer interaction.
 
 Grouped `rowProps.draggable` uses the existing Row Drag handle. A same-Group drop reorders `data`. A cross-Group drop also calls `setRowGroupId`; it is valid only when `setRowGroupId` and `onChangeData` are both available. Dropping on a Group Row appends to that Group, so empty and collapsed Groups remain usable targets.
@@ -88,7 +90,7 @@ tableRef.current?.expandGroups(["east"]);
 tableRef.current?.foldGroups(["west"]);
 ```
 
-Omitting IDs targets all current Groups. An empty ID array is a no-op and unknown IDs are ignored. Tree Grid continues to use the separate `expand` and `fold` methods.
+Omitting IDs targets all current Groups. An empty ID array is a no-op and unknown IDs are ignored. Methods taken from `ref.current` and called later use the latest Groups, `expandedGroupIds` and callback; calls while the Table is unmounted or hidden by React `Activity` are ignored. Tree Grid continues to use the separate `expand` and `fold` methods.
 
 ## Group Row and custom content
 

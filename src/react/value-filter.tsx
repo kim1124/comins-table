@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type Ref, type SyntheticEvent } from "react";
+import { useEffect, useInsertionEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type Ref, type SyntheticEvent } from "react";
 import { getCominsColumnFilterOptions, proposeCominsColumnFilterValues, type CominsColumnFilterOptionsInput, type CominsColumnFilterRule, type CominsColumnFilterOption, type CominsColumnFilterValuesAction } from "../filtering";
 import { searchFilterOptions } from "../core/rows/values-filter";
+import { useCominsLayoutEffect } from "./layout-effect";
 import type { CominsTableRuntimeColumn } from "../react-types";
 import type { CominsFilterButtonGetter, CominsFilterCheckboxGetter, CominsFilterCustomOptions, CominsFilterNativeOptions, CominsValueFilterPanelRenderParams, CominsValueFilterPart, CominsValueFilterTriggerRenderParams } from "./value-filter-types";
 
@@ -20,6 +21,39 @@ function createSearchRefInstaller(ref: { current: HTMLInputElement | null }) {
 // React가 종료된 Fiber.ref를 잠시 유지해도 변경 콜백과 원본 행을 함께 잡지 않는다.
 function createIndeterminateInstaller(indeterminate: boolean) {
   return (node: HTMLInputElement | null) => { if (node) node.indeterminate = indeterminate; };
+}
+// 의존성이 없는 effect는 첫 렌더의 함수를 계속 잡으므로 원본 행이 있는 렌더 밖에서 만든다. Activity가 숨기면 layout effect만 정리한다.
+function createHiddenEffect(hiddenRef: { current: boolean }) {
+  return () => {
+    hiddenRef.current = false;
+    return () => { hiddenRef.current = true; };
+  };
+}
+type LatestValueFilter<TData> = {
+  source: CominsColumnFilterOptionsInput<TData>; query: string; result: ReturnType<typeof getCominsColumnFilterOptions> | null;
+  close: () => void; onChangeModel?: (model: CominsColumnFilterRule[]) => void;
+};
+/** 앱이 보관한 이전 actions도 최신 필터 모델과 행에 적용하고, 이전 렌더의 행은 잡지 않는다. */
+function createValueFilterActions<TData>(
+  latestRef: { readonly current: LatestValueFilter<TData> | null }, hiddenRef: { readonly current: boolean }, updateQuery: (query: string) => void,
+): CominsValueFilterPanelRenderParams<TData>["actions"] {
+  const getLatest = () => hiddenRef.current ? null : latestRef.current;
+  // 닫힌 동안에는 result가 없다. 그때의 검색어는 다음에 열 때 남는다.
+  const setQuery = (query: string) => { if (getLatest()?.result) updateQuery(query); };
+  const apply = (action: CominsColumnFilterValuesAction) => {
+    const current = getLatest();
+    if (!current?.onChangeModel) return;
+    const { source, query, result, onChangeModel } = current;
+    const next = proposeCominsColumnFilterValues({ ...source, query, action }, result ?? getCominsColumnFilterOptions({ ...source, query }));
+    if (next !== source.model) onChangeModel([...next]);
+  };
+  return {
+    setQuery,
+    setOptionSelected: (id, checked) => apply({ type: "setOption", id, checked }),
+    setVisibleSelected: checked => apply({ type: "setVisible", checked }),
+    clear: () => { if (getLatest()?.onChangeModel) { apply({ type: "clear" }); setQuery(""); } },
+    close: () => getLatest()?.close(),
+  };
 }
 function eventHandler<E extends SyntheticEvent>(user: ((event: E) => void) | undefined, internal: (event: E) => void) {
   return (event: E) => { user?.(event); if (!event.defaultPrevented) internal(event); };
@@ -85,26 +119,29 @@ export function useValueFilter<TData>(input: {
   const base = useMemo(() => open && enabled ? getCominsColumnFilterOptions({ ...source, query: "" }) : null,
     [open, enabled, source.columnId, source.columns, source.rows, source.model]);
   const result = useMemo(() => base ? searchFilterOptions(base, query) : null, [base, query]);
-  const apply = (action: CominsColumnFilterValuesAction) => {
-    if (readOnly) return;
-    const next = proposeCominsColumnFilterValues({ ...source, query, action }, result);
-    if (next !== source.model) onChangeModel?.([...next]);
-  };
+  // 조건 필터로 바뀌었으면 보관한 actions를 모두 무시한다.
+  const latest = enabled ? { source, query, result, close, onChangeModel } : null;
+  const latestRef = useRef<LatestValueFilter<TData> | null>(latest);
+  useInsertionEffect(() => {
+    latestRef.current = latest;
+    return () => { latestRef.current = null; };
+  });
+  const hiddenRef = useRef(false);
+  useCominsLayoutEffect(CominsLifetime.createHiddenEffect(hiddenRef), []);
   if (!result) return { params: null, searchRef };
-  const actions = { setQuery, setOptionSelected: (id: string, checked: boolean) => apply({ type: "setOption", id, checked }),
-    setVisibleSelected: (checked: boolean) => apply({ type: "setVisible", checked }), clear: () => { if (!readOnly) { apply({ type: "clear" }); setQuery(""); } }, close };
+  const actions = CominsLifetime.createValueFilterActions(latestRef, hiddenRef, setQuery);
   const getOptionProps: CominsValueFilterPanelRenderParams<TData>["getOptionProps"] = (option: CominsColumnFilterOption, options?: CominsFilterNativeOptions<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>> | CominsFilterCustomOptions<HTMLElement>) => {
     const getter = createCheckboxGetter({ id: `${id}-option-${encodeURIComponent(option.id)}`, label: option.label, checked: option.selected, disabled: readOnly, change: checked => actions.setOptionSelected(option.id, checked) });
     return options?.element === "custom" ? getter(options) : getter(options);
   };
   const params: CominsValueFilterPanelRenderParams<TData> = { ...result, column, query, readOnly, actions,
     getSearchInputProps: (options = {}) => ({ ...options.props, type: "search", value: query, "aria-label": "Search filter values", className: ["comins-column-filter__search", options.props?.className].filter(Boolean).join(" "),
-      ref: CominsLifetime.bindRef(options.ref, CominsLifetime.createSearchRefInstaller(searchRef)), onChange: eventHandler(options.props?.onChange, event => setQuery(event.currentTarget.value)) }),
+      ref: CominsLifetime.bindRef(options.ref, CominsLifetime.createSearchRefInstaller(searchRef)), onChange: eventHandler(options.props?.onChange, event => actions.setQuery(event.currentTarget.value)) }),
     getOptionProps,
     getOptionContainerProps: (option, options) => ({ ...visual(visual({ className: "comins-column-filter__option" }, partProps(column.filter?.option, { column, option, query, readOnly })), options?.props), "data-selected": option.selected ? "true" : undefined, "data-present": option.present ? "true" : "false" }),
     getSelectAllProps: createCheckboxGetter({ id: `${id}-all`, label: "Select all matching values", checked: result.visibleSelection, disabled: readOnly || !result.visibleOptionCount, change: actions.setVisibleSelected }),
     getClearProps: createFilterButtonGetter({ label: "Clear filter", disabled: readOnly || result.selectionMode === "all", click: () => { const search = searchRef.current; if (search?.isConnected) search.focus({ preventScroll: true }); actions.clear(); }, className: "comins-column-filter__clear" }),
-    getCloseProps: createFilterButtonGetter({ label: "Close filter", disabled: false, click: close, className: "comins-column-filter__clear" }),
+    getCloseProps: createFilterButtonGetter({ label: "Close filter", disabled: false, click: actions.close, className: "comins-column-filter__clear" }),
     renderOption: option => {
       const custom = column.filter?.option?.render?.({ column, option, query, readOnly });
       return custom !== undefined ? custom : <><span>{option.label}</span><small className="comins-column-filter__count">{option.count}</small></>;
@@ -167,4 +204,6 @@ const CominsLifetime = Object.freeze({
   bindRef,
   createSearchRefInstaller,
   createIndeterminateInstaller,
+  createHiddenEffect,
+  createValueFilterActions,
 });
