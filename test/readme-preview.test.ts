@@ -88,15 +88,17 @@ describe("README preview contract", () => {
 
   it("keeps a concise README structure and preserves detailed contracts in guides", () => {
     const readme = readFileSync("README.md", "utf8");
+    const { version } = JSON.parse(readFileSync("package.json", "utf8"));
     expect(readme.match(/^## .+$/gmu)).toEqual([
-      "## Highlights", "## Installation", "## Quick Start", "## Documentation",
-      "## Run the Playground locally", "## Version and support", "## License and support",
+      "## Demo", `## What's new in ${version}`, "## Installation", "## Quick Start", "## Features",
+      "## Browser support and limits", "## Documentation", "## Run the Playground locally",
+      "## License and support",
     ]);
     const migration = readFileSync("docs/user/26-migration-0.2.0.md", "utf8");
     for (const entry of ["comins-table", "comins-table/core", "comins-table/clipboard", "comins-table/selection", "comins-table/styles.css"]) {
       expect(migration).toContain(`\`${entry}\``);
     }
-    const support = getReadmeSection(readme, "Version and support");
+    const support = getReadmeSection(readme, "Browser support and limits");
     for (const term of ["hydration", "SSR", "Vue", "Chrome and Edge", "Firefox and Safari", "telemetry"]) {
       expect(support).toContain(term);
     }
