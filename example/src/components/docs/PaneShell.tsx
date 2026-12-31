@@ -38,6 +38,8 @@ const centerMin = 420;
 // The widest module shell uses 112px horizontal content padding + 32px gap;
 // allow a further 16px for a scrollbar so the center remains readable.
 const layoutReserve = 160;
+const wideExampleReserve = 64 + 32; // Article padding and column gap.
+const wideExampleMin = 1062; // 1000px table viewport + 62px pane chrome.
 const collapsedAsideRail = 44;
 const keyStep = 16;
 const largeKeyStep = 64;
@@ -52,19 +54,39 @@ export function createPaneShell(): PaneShell {
   const listeners = new Set<() => void>();
 
   const paneElement = (pane: PaneId) => root?.querySelector<HTMLElement>(`[data-cx-pg-pane="${pane}"]`) ?? null;
+  const visibleWideAside = () => {
+    const aside = paneElement("aside");
+    return aside?.closest("[data-wide-example]") && aside.getClientRects().length > 0 ? aside : null;
+  };
   const measure = (pane: PaneId) => {
     const state = snapshot[pane];
-    if (state.width !== null) return state.width;
     const element = paneElement(pane);
+    // The CSS floor may override a smaller preference saved on another route.
+    if (pane === "aside" && !state.collapsed && visibleWideAside()) return Math.round(element!.getBoundingClientRect().width);
+    if (state.width !== null) return state.width;
     const width = element ? Math.round(element.getBoundingClientRect().width) : 0;
     return width > 0 ? width : state.size;
   };
   const bounds = (pane: PaneId) => {
-    const { max, min } = limits[pane];
+    const { max, min: normalMin } = limits[pane];
+    const min = pane === "aside" && visibleWideAside() ? wideExampleMin : normalMin;
     if (!root) return { max, min };
     const other: PaneId = pane === "nav" ? "aside" : "nav";
     const otherWidth = snapshot[other].collapsed ? (other === "aside" ? collapsedAsideRail : 0) : measure(other);
-    return { max: Math.max(min, Math.min(max, root.clientWidth - otherWidth - centerMin - layoutReserve)), min };
+    let available = root.clientWidth - otherWidth - layoutReserve;
+    const aside = paneElement("aside");
+    const wideArticle = aside?.closest<HTMLElement>("[data-wide-example]");
+    if (wideArticle && aside) {
+      if (aside.getClientRects().length > 0) {
+        // The article already excludes the navigation and content scrollbar.
+        available = wideArticle.clientWidth - wideExampleReserve;
+        if (pane === "nav") available += (snapshot.nav.collapsed ? 0 : measure("nav")) - otherWidth;
+      } else if (pane === "nav") {
+        // The stacked example takes no space alongside the navigation.
+        available += otherWidth;
+      }
+    }
+    return { max: Math.max(min, Math.min(max, available - centerMin)), min };
   };
   const apply = () => {
     if (!root) return;
@@ -96,7 +118,9 @@ export function createPaneShell(): PaneShell {
   const remeasure = () => {
     for (const pane of paneIds) {
       if (snapshot[pane].collapsed) continue;
-      if (snapshot[pane].width !== null) resizeTo(pane, snapshot[pane].width ?? 0);
+      // Adapt the wide route in CSS without replacing the normal-route preference.
+      if (pane === "aside" && paneElement(pane)?.closest("[data-wide-example]")) update(pane, { size: measure(pane) });
+      else if (snapshot[pane].width !== null) resizeTo(pane, snapshot[pane].width ?? 0);
       else update(pane, { size: measure(pane) });
     }
   };

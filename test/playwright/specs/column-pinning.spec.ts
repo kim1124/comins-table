@@ -420,3 +420,93 @@ test("Column Pinning keeps an actively resized pinned Header Group atomic", asyn
   expect(afterHeader!.width).toBeGreaterThan(beforeHeader!.width + 300);
   expect(afterHeader!.width + rightStatus!.width + rightId!.width).toBeLessThanOrEqual(clientWidth - 47);
 });
+
+test("Column Pinning stacks until the content can fit the explanation and wide table", async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 1440 });
+  await page.goto("/examples/column-pinning");
+
+  const content = page.locator(".docs-shell__content");
+  const article = content.locator(".docs-article");
+  const explanation = article.locator(".docs-article__main");
+  const aside = article.locator(".docs-article__aside");
+  const navigation = page.locator("#docs-navigation-pane");
+  const viewport = page.getByTestId("column-pinning-viewport");
+  const table = viewport.locator("xpath=..");
+  const noHorizontalOverflow = () => content.evaluate(element => (
+    element.scrollWidth <= element.clientWidth && document.documentElement.scrollWidth <= window.innerWidth
+  ));
+
+  await expect(article).toHaveCSS("display", "block");
+  await expect(aside).toHaveCSS("display", "contents");
+  await expect(page.getByRole("button", { name: "Toggle example panel" })).toBeHidden();
+  await expect(navigation).toBeVisible();
+  await expect.poll(() => viewport.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(1000);
+  await expect.poll(noHorizontalOverflow).toBe(true);
+  const instanceId = await table.getAttribute("data-comins-table-instance-id");
+  expect(instanceId).toBeTruthy();
+
+  await page.setViewportSize({ height: 1000, width: 1920 });
+
+  await expect(article).toHaveCSS("display", "grid");
+  await expect(navigation).toBeVisible();
+  await expect(page.getByRole("button", { name: "Toggle example panel" })).toBeVisible();
+  await expect.poll(() => explanation.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(420);
+  await expect.poll(() => viewport.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(1000);
+  await expect.poll(noHorizontalOverflow).toBe(true);
+  await expect(table).toHaveAttribute("data-comins-table-instance-id", instanceId!);
+
+  await page.getByRole("button", { name: "Toggle example panel" }).click();
+  await expect(page.getByRole("button", { name: "Toggle example panel" })).toHaveAttribute("aria-expanded", "false");
+  await page.setViewportSize({ height: 1000, width: 1440 });
+  await expect(article).toHaveCSS("display", "block");
+  await expect(viewport).toBeVisible();
+  await expect.poll(() => viewport.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(1000);
+  await expect(table).toHaveAttribute("data-comins-table-instance-id", instanceId!);
+  await page.setViewportSize({ height: 1000, width: 1920 });
+  await expect(page.getByRole("button", { name: "Toggle example panel" })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("Normal examples keep their desktop panes and collapse state after visiting Column Pinning", async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 1440 });
+  await page.goto("/docs/getting-started");
+
+  const content = page.locator(".docs-shell__content");
+  const article = content.locator(".docs-article");
+  const navigation = page.locator("#docs-navigation-pane");
+  const toggle = page.getByRole("button", { name: "Toggle example panel" });
+
+  await expect(navigation).toBeVisible();
+  await expect(article).toHaveCSS("display", "grid");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => content.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await toggle.click();
+
+  await navigation.locator('a[href="/examples/column-pinning"]').click();
+  await expect(toggle).toBeHidden();
+  await expect(page.getByTestId("column-pinning-viewport")).toBeVisible();
+
+  await navigation.locator('a[href="/docs/getting-started"]').click();
+  await expect(article).toHaveCSS("display", "grid");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("Column Pinning protects the wide canvas from a narrow example width saved on another route", async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 1920 });
+  await page.goto("/docs/getting-started");
+  const navigation = page.locator("#docs-navigation-pane");
+  const resize = page.getByRole("separator", { name: "Resize example panel" });
+  await resize.focus();
+  await resize.press("Home");
+  await expect(resize).toHaveAttribute("aria-valuenow", "360");
+  await navigation.locator('a[href="/examples/column-pinning"]').click();
+  const viewport = page.getByTestId("column-pinning-viewport");
+  await expect(page.locator(".docs-article")).toHaveCSS("display", "grid");
+  await expect.poll(() => viewport.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(1000);
+  await resize.focus();
+  const minimum = Number(await resize.getAttribute("aria-valuemin"));
+  expect(minimum).toBeGreaterThanOrEqual(1062);
+  await expect.poll(async () => Number(await resize.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(minimum);
+  await navigation.locator('a[href="/docs/getting-started"]').click();
+  await resize.focus();
+  await expect(resize).toHaveAttribute("aria-valuenow", "360");
+});

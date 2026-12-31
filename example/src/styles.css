@@ -3075,8 +3075,7 @@ body {
 .value-filter-trigger { cursor:pointer; font-size:12px; }
 
 /* ---------- Docs pane shell (cx-pg-): Comins Docs style on wide desktop ----------
-   Below 105rem the wrappers use `display: contents` and every pane control is hidden,
-   so the existing stacked layout, sizes and test viewports (<= 1600px) stay unchanged.
+   Below 90rem the wrappers use `display: contents` and every pane control is hidden.
    On wide desktop: left navigation | center explanation/API | right code + live example.
    Both side panes start expanded; collapse/resize state lives on `.docs-shell` only. */
 .docs-article__main,
@@ -3293,6 +3292,48 @@ body {
   .docs-shell[data-cx-pg-resizing] * {
     cursor: col-resize !important;
     user-select: none !important;
+  }
+
+  .docs-shell__content:has(> [data-wide-example]) {
+    container: wide-example / inline-size;
+  }
+
+  .docs-article[data-wide-example] {
+    --cx-pg-aside-default: 1100px;
+  }
+
+  /* Keep a narrow width selected on a different route from shrinking the
+     wide table; the stored preference remains available on ordinary pages. */
+  .docs-shell:not([data-cx-pg-aside="collapsed"]) .docs-article[data-wide-example] {
+    grid-template-columns: minmax(0, 1fr) max(1062px, var(--cx-pg-aside-w, var(--cx-pg-aside-default)));
+  }
+
+  /* The side-by-side layout needs 1100px for the example, 420px for the
+     explanation, a 32px gap, and 64px of article padding. */
+  @container wide-example (width < 1616px) {
+    .docs-article[data-wide-example] {
+      display: block;
+      max-width: 1180px;
+      padding: 32px 32px 56px;
+    }
+
+    [data-wide-example] :is(.docs-article__main, .docs-article__aside, .cx-pg-aside__body) {
+      display: contents;
+    }
+
+    .docs-article[data-wide-example] .cx-pg-aside__body {
+      pointer-events: auto;
+      position: static;
+      visibility: visible;
+    }
+
+    .docs-article[data-wide-example] :is(.cx-pg-aside__bar, .cx-pg-resizer--aside) {
+      display: none;
+    }
+
+    [data-wide-example] .cx-pg-aside__body > .docs-live {
+      margin-top: 28px;
+    }
   }
 }
 

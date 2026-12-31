@@ -35,11 +35,11 @@ export function DocsArticle({ page }: DocsArticleProps) {
 
   const hasAside = Boolean(page.featureId) || page.codeSamples.length > 0;
 
-  // The center column keeps the explanation and API. The example pane keeps the
-  // existing code and live example in their original DOM order; below the wide
-  // breakpoint both wrappers use `display: contents`, so the stacked flow is unchanged.
   return (
-    <article className={hasAside ? "docs-article docs-article--with-aside" : "docs-article"}>
+    <article
+      className={hasAside ? "docs-article docs-article--with-aside" : "docs-article"}
+      data-wide-example={routePath === "/examples/column-pinning" ? "" : undefined}
+    >
       <div className="docs-article__main">
         {[
           <header className="docs-article__header" key="header">
