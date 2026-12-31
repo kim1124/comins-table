@@ -60,7 +60,7 @@ export const DocsSidebarView = memo(function DocsSidebarView({ groups, location,
   };
 
   return (
-    <aside className="docs-sidebar">
+    <aside className="docs-sidebar" data-cx-pg-pane="nav" id="docs-navigation-pane">
       <nav aria-label={text(playgroundMessages.docsNavigation)} onClick={handleNavigation}>
         {groups.map((group) => (
           <section className="docs-sidebar__group" key={group.category}>
