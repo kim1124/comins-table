@@ -39,7 +39,8 @@ const centerMin = 420;
 // allow a further 16px for a scrollbar so the center remains readable.
 const layoutReserve = 160;
 const wideExampleReserve = 64 + 32; // Article padding and column gap.
-const wideExampleMin = 1062; // 1000px table viewport + 62px pane chrome.
+const wideExampleMin = 1100; // 1000px table viewport + 62px pane chrome + 38px for two scrollbar gutters.
+const wideExampleMax = 1280;
 const collapsedAsideRail = 44;
 const keyStep = 16;
 const largeKeyStep = 64;
@@ -47,6 +48,7 @@ const largeKeyStep = 64;
 export function createPaneShell(): PaneShell {
   let root: HTMLElement | null = null;
   let cancelDrag: (() => void) | null = null;
+  let wideAsideWidth: number | null = null;
   let snapshot: PaneSnapshot = {
     aside: { collapsed: false, size: limits.aside.min, width: null },
     nav: { collapsed: false, size: limits.nav.min, width: null },
@@ -68,8 +70,8 @@ export function createPaneShell(): PaneShell {
     return width > 0 ? width : state.size;
   };
   const bounds = (pane: PaneId) => {
-    const { max, min: normalMin } = limits[pane];
-    const min = pane === "aside" && visibleWideAside() ? wideExampleMin : normalMin;
+    const isWideAside = pane === "aside" && visibleWideAside() !== null;
+    const { min, max } = isWideAside ? { min: wideExampleMin, max: wideExampleMax } : limits[pane];
     if (!root) return { max, min };
     const other: PaneId = pane === "nav" ? "aside" : "nav";
     const otherWidth = snapshot[other].collapsed ? (other === "aside" ? collapsedAsideRail : 0) : measure(other);
@@ -109,6 +111,12 @@ export function createPaneShell(): PaneShell {
   const resizeTo = (pane: PaneId, width: number) => {
     const { max, min } = bounds(pane);
     const next = Math.round(Math.min(max, Math.max(min, width)));
+    if (pane === "aside" && visibleWideAside()) {
+      wideAsideWidth = next;
+      root?.style.setProperty("--cx-pg-wide-aside-w", `${next}px`);
+      update(pane, { collapsed: false, size: next });
+      return;
+    }
     update(pane, { collapsed: false, size: next, width: next });
   };
   const toggle = (pane: PaneId) => {
@@ -200,6 +208,7 @@ export function createPaneShell(): PaneShell {
   return {
     attach(element) {
       root = element;
+      if (wideAsideWidth !== null) element.style.setProperty("--cx-pg-wide-aside-w", `${wideAsideWidth}px`);
       apply();
       remeasure();
       element.addEventListener("click", onClick);

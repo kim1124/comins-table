@@ -510,3 +510,68 @@ test("Column Pinning protects the wide canvas from a narrow example width saved 
   await resize.focus();
   await expect(resize).toHaveAttribute("aria-valuenow", "360");
 });
+
+const classicScrollbarTest = test.extend({
+  launchOptions: async ({ launchOptions }, use) => {
+    await use({
+      ...launchOptions,
+      args: [...(launchOptions.args ?? []), "--disable-features=OverlayScrollbar"],
+      ignoreDefaultArgs: ["--hide-scrollbars"],
+    });
+  },
+});
+
+classicScrollbarTest("Column Pinning keeps the wide canvas usable with classic scrollbars", async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 1920 });
+  await page.goto("/docs/getting-started");
+  const navigation = page.locator("#docs-navigation-pane");
+  const resize = page.getByRole("separator", { name: "Resize example panel" });
+  await resize.focus();
+  await resize.press("Home");
+  await expect(resize).toHaveAttribute("aria-valuenow", "360");
+
+  await navigation.locator('a[href="/examples/column-pinning"]').click();
+  const article = page.locator(".docs-article");
+  const viewport = page.getByTestId("column-pinning-viewport");
+  const scrollbarGutter = (surface: Locator) => surface.evaluate((element: HTMLElement) => {
+    const style = getComputedStyle(element);
+    return element.offsetWidth - element.clientWidth
+      - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+  });
+  await expect(article).toHaveCSS("display", "grid");
+  await expect.poll(() => scrollbarGutter(article.locator(".cx-pg-aside__body"))).toBeGreaterThan(0);
+  await expect.poll(() => scrollbarGutter(viewport)).toBeGreaterThan(0);
+  await expect.poll(() => viewport.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(1000);
+
+  await page.setViewportSize({ height: 1000, width: 2200 });
+  await resize.focus();
+  await expect(resize).toHaveAttribute("aria-valuemin", "1100");
+  await resize.press("End");
+  await expect(resize).toHaveAttribute("aria-valuenow", "1280");
+  await expect(article.locator(".docs-article__aside")).toHaveCSS("width", "1280px");
+  await expect.poll(() => article.locator(".docs-article__main").evaluate(element => element.clientWidth))
+    .toBeGreaterThanOrEqual(420);
+
+  await page.setViewportSize({ height: 1000, width: 1920 });
+  const checkResizedGeometry = async () => {
+    await expect.poll(() => article.locator(".docs-article__main").evaluate(element => element.clientWidth))
+      .toBeGreaterThanOrEqual(420);
+    await expect.poll(() => viewport.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(1000);
+    await expect.poll(async () => {
+      const width = await article.locator(".docs-article__aside").evaluate(element => Math.round(element.getBoundingClientRect().width));
+      return width === Number(await resize.getAttribute("aria-valuenow"))
+        && width <= Number(await resize.getAttribute("aria-valuemax"));
+    }).toBe(true);
+  };
+  await checkResizedGeometry();
+  const toggle = page.getByRole("button", { name: "Toggle example panel" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await checkResizedGeometry();
+
+  await navigation.locator('a[href="/docs/getting-started"]').click();
+  await resize.focus();
+  await expect(resize).toHaveAttribute("aria-valuenow", "360");
+});

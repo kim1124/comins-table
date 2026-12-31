@@ -3300,17 +3300,28 @@ body {
 
   .docs-article[data-wide-example] {
     --cx-pg-aside-default: 1100px;
+    /* Leave 420px for the explanation, 32px for the gap, and 64px for padding. */
+    --cx-pg-wide-aside-size: clamp(
+      var(--cx-pg-aside-default),
+      var(--cx-pg-wide-aside-w, var(--cx-pg-aside-default)),
+      min(1280px, calc(100cqw - 516px))
+    );
   }
 
-  /* Keep a narrow width selected on a different route from shrinking the
-     wide table; the stored preference remains available on ordinary pages. */
   .docs-shell:not([data-cx-pg-aside="collapsed"]) .docs-article[data-wide-example] {
-    grid-template-columns: minmax(0, 1fr) max(1062px, var(--cx-pg-aside-w, var(--cx-pg-aside-default)));
+    /* Grid percentages use the article's actual content box, unlike cqw,
+       which may include the outer classic scrollbar in Chromium. */
+    grid-template-columns: minmax(0, 1fr) min(var(--cx-pg-wide-aside-size), calc(100% - 452px));
+  }
+
+  .docs-shell[data-cx-pg-aside="collapsed"] .docs-article[data-wide-example] .cx-pg-aside__body {
+    width: calc(var(--cx-pg-wide-aside-size) - 2px);
   }
 
   /* The side-by-side layout needs 1100px for the example, 420px for the
-     explanation, a 32px gap, and 64px of article padding. */
-  @container wide-example (width < 1616px) {
+     explanation, a 32px gap, 64px of article padding, and up to 20px
+     for the outer content scrollbar. */
+  @container wide-example (width < 1636px) {
     .docs-article[data-wide-example] {
       display: block;
       max-width: 1180px;
