@@ -2,11 +2,14 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { createRoutesFromElements, Navigate, Route, Router, useLocation, useRoutes, type Location, type NavigationType, type Navigator, type RouteObject } from "react-router";
 
 import { createDocsNavGroups, createDocsPages } from "../../docs/docsRoutes";
-import { usePlaygroundLocale } from "../../i18n/playground-locale";
+import { defineLocalizedText, usePlaygroundLocale } from "../../i18n/playground-locale";
 import { ReadmeDemoPage } from "../../readme/ReadmeDemoPage";
 import { DocsArticle } from "./DocsArticle";
 import { DocsSidebar, DocsSidebarView } from "./DocsSidebar";
 import { DocsTopNav } from "./DocsTopNav";
+import { PaneResizer, PaneShellProvider, usePaneShell } from "./PaneShell";
+
+const navResizeLabel = defineLocalizedText("탐색 패널 너비 조절", "Resize navigation panel");
 
 function DocsRoutes({ routes }: { routes: RouteObject[] }) {
   return useRoutes(routes);
@@ -26,10 +29,11 @@ type DirectDocsNavigation = {
 
 export function DirectDocsShell({ location, navigation }: { location: Location; navigation?: DirectDocsNavigation }) {
   const contentRef = useRef<HTMLElement>(null);
+  const [paneShell, shellRef] = usePaneShell();
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [location.key, location.pathname]);
-  const { locale } = usePlaygroundLocale();
+  const { locale, text } = usePlaygroundLocale();
   const docsPages = useMemo(() => createDocsPages(locale), [locale]);
   const docsNavGroups = useMemo(() => createDocsNavGroups(createDocsPages("en")), []);
 
@@ -68,12 +72,14 @@ export function DirectDocsShell({ location, navigation }: { location: Location; 
   const fallback = page ? null : <DocsRoutes key={location.pathname} routes={getFallbackRoutes()} />;
 
   return (
-    <div className="docs-shell">
+    <div className="docs-shell" ref={shellRef}>
+      <PaneShellProvider shell={paneShell}>
       <DocsTopNav pages={docsPages} navigateToResult={navigation?.navigateSearch} />
       <div className="docs-shell__body">
         {navigation
           ? <DocsSidebarView groups={docsNavGroups} location={location} navigate={navigation.navigate} rootHref={navigation.rootHref} />
           : <DocsSidebar groups={docsNavGroups} />}
+        <PaneResizer controls="docs-navigation-pane" label={text(navResizeLabel)} pane="nav" />
         <main className="docs-shell__content" ref={contentRef}>
           {page ?? (navigation
             ? <Router basename={navigation.rootHref} location={location} navigationType={navigation.navigationType} navigator={navigation.navigator} useTransitions={false}>
@@ -82,6 +88,7 @@ export function DirectDocsShell({ location, navigation }: { location: Location; 
             : fallback)}
         </main>
       </div>
+      </PaneShellProvider>
     </div>
   );
 }

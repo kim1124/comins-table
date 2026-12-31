@@ -6,6 +6,9 @@ import { searchDataTableDocs, type DataTableSearchItem } from "../../docs/search
 import type { DocsPage } from "../../docs/types";
 import { playgroundMessages } from "../../i18n/messages";
 import { defineLocalizedText, usePlaygroundLocale } from "../../i18n/playground-locale";
+import { PaneToggle } from "./PaneShell";
+
+const navToggleLabel = defineLocalizedText("탐색 패널 접기/펼치기", "Toggle navigation panel");
 
 interface DocsTopNavProps {
   pages: DocsPage[];
@@ -32,6 +35,7 @@ export const DocsTopNav = memo(function DocsTopNav({ pages, navigateToResult }: 
   return (
     <header className="docs-top-nav">
       <div className="docs-top-nav__brand">
+        <PaneToggle controls="docs-navigation-pane" label={text(navToggleLabel)} pane="nav" />
         <img src="/comins-symbol.svg" width="32" height="32" alt="" style={{ flexShrink: 0, alignSelf: "center" }} />
         <div style={{ display: "grid", gap: 2 }}>
           <strong>{"comins-table"}</strong>

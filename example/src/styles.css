@@ -3074,6 +3074,286 @@ body {
 .value-filter-check:focus-visible, .value-filter-trigger:focus-visible { outline:2px solid var(--comins-table-component-focus); }
 .value-filter-trigger { cursor:pointer; font-size:12px; }
 
+/* ---------- Docs pane shell (cx-pg-): Comins Docs style on wide desktop ----------
+   Below 90rem the wrappers use `display: contents` and every pane control is hidden.
+   On wide desktop: left navigation | center explanation/API | right code + live example.
+   Both side panes start expanded; collapse/resize state lives on `.docs-shell` only. */
+.docs-article__main,
+.docs-article__aside,
+.cx-pg-aside__body {
+  display: contents;
+}
+
+.cx-pg-aside__bar,
+.cx-pg-toggle,
+.cx-pg-resizer {
+  display: none;
+}
+
+@media (min-width: 90rem) {
+  .docs-shell {
+    --cx-pg-header-h: 64px;
+    --cx-pg-nav-default: 280px;
+    --cx-pg-aside-default: clamp(520px, 40vw, 880px);
+  }
+
+  .docs-top-nav__brand {
+    align-items: center;
+  }
+
+  .docs-shell__body {
+    grid-template-columns: var(--cx-pg-nav-w, var(--cx-pg-nav-default)) minmax(0, 1fr);
+  }
+
+  .docs-shell[data-cx-pg-nav="collapsed"] .docs-shell__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .docs-shell[data-cx-pg-nav="collapsed"] .docs-sidebar {
+    display: none;
+  }
+
+  .docs-article {
+    max-width: none;
+    padding: 28px 32px 48px;
+  }
+
+  .docs-article--with-aside {
+    align-items: start;
+    column-gap: 32px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--cx-pg-aside-w, var(--cx-pg-aside-default));
+  }
+
+  .docs-shell[data-cx-pg-aside="collapsed"] .docs-article--with-aside {
+    grid-template-columns: minmax(0, 1fr) 2.75rem;
+  }
+
+  .docs-article__main {
+    display: block;
+    min-width: 0;
+  }
+
+  .docs-article__aside {
+    background: #ffffff;
+    border: 1px solid #d7eee6;
+    border-radius: 14px;
+    box-shadow: 0 18px 40px -28px rgb(5 46 35 / 45%);
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - var(--cx-pg-header-h) - 32px);
+    min-width: 0;
+    position: sticky;
+    top: 16px;
+  }
+
+  .cx-pg-aside__bar {
+    align-items: center;
+    background: #f1fbf7;
+    border-bottom: 1px solid #d7eee6;
+    border-radius: 14px 14px 0 0;
+    display: flex;
+    gap: 8px;
+    padding: 6px 6px 6px 14px;
+  }
+
+  .cx-pg-aside__title {
+    color: #24463b;
+    flex: 1;
+    font-size: 12px;
+    font-weight: 900;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cx-pg-aside__body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 4px 16px 16px;
+  }
+
+  /* The live example leads the pane; code samples follow it. */
+  .cx-pg-aside__body > .docs-live {
+    margin-top: 12px;
+    order: -1;
+  }
+
+  .cx-pg-aside__body > .docs-code {
+    flex: 0 0 auto;
+  }
+
+  /* Collapsed: a rail with the toggle. The body keeps its width off-screen so the
+     mounted example is neither unmounted nor resized. */
+  .docs-shell[data-cx-pg-aside="collapsed"] .cx-pg-aside__bar {
+    border-bottom: 0;
+    border-radius: 14px;
+    justify-content: center;
+    padding: 6px 0;
+  }
+
+  .docs-shell[data-cx-pg-aside="collapsed"] .cx-pg-aside__title {
+    display: none;
+  }
+
+  .docs-shell[data-cx-pg-aside="collapsed"] .cx-pg-aside__body {
+    height: calc(100vh - var(--cx-pg-header-h) - 32px);
+    pointer-events: none;
+    position: absolute;
+    right: 0;
+    top: 0;
+    visibility: hidden;
+    width: calc(var(--cx-pg-aside-w, var(--cx-pg-aside-default)) - 2px);
+  }
+
+  .cx-pg-toggle {
+    align-self: center;
+    background: #ffffff;
+    border: 1px solid #d7eee6;
+    border-radius: 8px;
+    color: #4c5f58;
+    cursor: pointer;
+    display: inline-grid;
+    flex: none;
+    height: 32px;
+    padding: 0;
+    place-items: center;
+    width: 32px;
+  }
+
+  .cx-pg-toggle:hover {
+    border-color: #10b981;
+    color: #047857;
+  }
+
+  .cx-pg-toggle[aria-expanded="false"] {
+    background: #e8f7ef;
+    color: #047857;
+  }
+
+  .cx-pg-toggle:focus-visible,
+  .cx-pg-resizer:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid #10b981;
+    outline-offset: 2px;
+  }
+
+  .cx-pg-resizer {
+    align-items: center;
+    cursor: col-resize;
+    display: flex;
+    justify-content: center;
+    touch-action: none;
+    width: 12px;
+    z-index: 5;
+  }
+
+  .cx-pg-resizer::before {
+    background: #cfe3db;
+    border-radius: 99px;
+    content: "";
+    height: 44px;
+    transition: background 150ms ease, height 150ms ease;
+    width: 3px;
+  }
+
+  .cx-pg-resizer:hover::before,
+  .cx-pg-resizer:focus-visible::before,
+  .cx-pg-resizer.cx-pg-dragging::before {
+    background: #10b981;
+    height: 72px;
+  }
+
+  .cx-pg-resizer--nav {
+    bottom: 0;
+    left: calc(var(--cx-pg-nav-w, var(--cx-pg-nav-default)) - 6px);
+    position: fixed;
+    top: var(--cx-pg-header-h);
+  }
+
+  .cx-pg-resizer--aside {
+    bottom: 0;
+    left: -22px;
+    position: absolute;
+    top: 0;
+  }
+
+  .docs-shell[data-cx-pg-nav="collapsed"] .cx-pg-resizer--nav,
+  .docs-shell[data-cx-pg-aside="collapsed"] .cx-pg-resizer--aside {
+    display: none;
+  }
+
+  .docs-shell[data-cx-pg-resizing],
+  .docs-shell[data-cx-pg-resizing] * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+
+  .docs-shell__content:has(> [data-wide-example]) {
+    container: wide-example / inline-size;
+  }
+
+  .docs-article[data-wide-example] {
+    --cx-pg-aside-default: 1100px;
+    /* Leave 420px for the explanation, 32px for the gap, and 64px for padding. */
+    --cx-pg-wide-aside-size: clamp(
+      var(--cx-pg-aside-default),
+      var(--cx-pg-wide-aside-w, var(--cx-pg-aside-default)),
+      min(1280px, calc(100cqw - 516px))
+    );
+  }
+
+  .docs-shell:not([data-cx-pg-aside="collapsed"]) .docs-article[data-wide-example] {
+    /* Grid percentages use the article's actual content box, unlike cqw,
+       which may include the outer classic scrollbar in Chromium. */
+    grid-template-columns: minmax(0, 1fr) min(var(--cx-pg-wide-aside-size), calc(100% - 452px));
+  }
+
+  .docs-shell[data-cx-pg-aside="collapsed"] .docs-article[data-wide-example] .cx-pg-aside__body {
+    width: calc(var(--cx-pg-wide-aside-size) - 2px);
+  }
+
+  /* The side-by-side layout needs 1100px for the example, 420px for the
+     explanation, a 32px gap, 64px of article padding, and up to 20px
+     for the outer content scrollbar. */
+  @container wide-example (width < 1636px) {
+    .docs-article[data-wide-example] {
+      display: block;
+      max-width: 1180px;
+      padding: 32px 32px 56px;
+    }
+
+    [data-wide-example] :is(.docs-article__main, .docs-article__aside, .cx-pg-aside__body) {
+      display: contents;
+    }
+
+    .docs-article[data-wide-example] .cx-pg-aside__body {
+      pointer-events: auto;
+      position: static;
+      visibility: visible;
+    }
+
+    .docs-article[data-wide-example] :is(.cx-pg-aside__bar, .cx-pg-resizer--aside) {
+      display: none;
+    }
+
+    [data-wide-example] .cx-pg-aside__body > .docs-live {
+      margin-top: 28px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-pg-resizer::before {
+    transition: none;
+  }
+}
+
 /* Avoid per-element paged-media UA queries on scrolling screens; retain print rules. */
 @media screen and (overflow-block: scroll) {
   :where(
